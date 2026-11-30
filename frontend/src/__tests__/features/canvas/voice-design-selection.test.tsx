@@ -429,6 +429,49 @@ it('preserves inputs, previous preview and selected reference when regeneration 
   expect(calls[calls.length - 1]).toEqual(first);
 });
 
+it('音色设计草稿按画布节点隔离：节点 A 的试听不会出现在节点 B', async () => {
+  const data: AudioNodeData = { audioUrl: null, audioKind: 'speech', voiceDesignOpen: true };
+  useCanvasStore.getState().setCanvasData(
+    [
+      { id: 'audio-a', type: CANVAS_NODE_TYPES.audio, position: { x: 0, y: 0 }, data },
+      { id: 'audio-b', type: CANVAS_NODE_TYPES.audio, position: { x: 0, y: 400 }, data },
+    ],
+    [],
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const panel = (nodeId: string) => (
+    <QueryClientProvider client={client}>
+      <ReactFlowProvider>
+        <AudioOperationsPanel key={nodeId} nodeId={nodeId} data={data} />
+      </ReactFlowProvider>
+    </QueryClientProvider>
+  );
+  const view = render(panel('audio-a'));
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: '生成模型' })).toHaveTextContent(designModels[0].label),
+  );
+  fireEvent.change(screen.getByLabelText('音色描述', { exact: true }), {
+    target: { value: '温柔，明亮的青年声音' },
+  });
+  fireEvent.change(screen.getByLabelText('试听文本', { exact: true }), { target: { value: text } });
+  const generateButton = await screen.findByRole('button', { name: '生成试听' });
+  await waitFor(() => expect(generateButton).toBeEnabled());
+  fireEvent.click(generateButton);
+  await screen.findByText('3.0 秒', { exact: true });
+
+  view.rerender(panel('audio-b'));
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: '生成模型' })).toHaveTextContent(designModels[0].label),
+  );
+  expect(screen.queryByText('3.0 秒', { exact: true })).toBeNull();
+  expect(screen.getByLabelText('音色描述', { exact: true })).toHaveValue('');
+
+  // 切回 A：A 自己的草稿仍在。
+  view.rerender(panel('audio-a'));
+  expect(await screen.findByText('3.0 秒', { exact: true })).toBeTruthy();
+  expect(calls).toHaveLength(1);
+});
+
 it('文生音色：派生节点直接打开表单，上游文本作为音色描述引用并拼进生成请求', async () => {
   const data: AudioNodeData = {
     audioUrl: null,

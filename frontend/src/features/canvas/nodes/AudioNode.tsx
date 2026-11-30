@@ -471,6 +471,7 @@ export const AudioNode = memo(({ id, data, selected, width, height }: AudioNodeP
           onClose={() => setVoicePickerOpen(false)}
           currentRef={currentVoiceRef}
           initialTab={voicePickerInitialTab}
+          draftScope={id}
           onPick={({ ref, label, language }) => {
             updateNodeData(id, {
               speechMode: 'clone',

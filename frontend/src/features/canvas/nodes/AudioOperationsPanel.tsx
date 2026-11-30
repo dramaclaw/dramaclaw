@@ -370,7 +370,8 @@ export function AudioOperationsPanel({
             }}
             target={{
               kind: 'account',
-              key: 'my-voices',
+              // 草稿按节点隔离：别的节点生成的试听不能出现在这里被保存/应用。
+              key: `my-voices:${nodeId}`,
               label: t('node.voiceModal.tab.mine'),
               saveLabel: t('node.audioPanel.quickDesignSave'),
               onSave: async (input) => {
@@ -622,6 +623,7 @@ export function AudioOperationsPanel({
         <VoiceSelectionModal
           open={voicePickerOpen}
           initialTab={voicePickerTab}
+          draftScope={nodeId}
           currentRef={data.voiceRef ?? { scope: 'project_narrator' }}
           onClose={() => setVoicePickerOpen(false)}
           onPick={(result) => {

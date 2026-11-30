@@ -4,6 +4,7 @@ import type { FreezoneAudioReferenceItem } from "@/features/canvas/domain/audioR
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -139,6 +140,11 @@ interface VoiceSelectionModalProps {
   currentRef: AudioVoiceRef;
   onPick: (result: VoicePickResult) => void;
   initialTab?: TabId;
+  /**
+   * 「按描述生成」草稿的隔离范围（画布里传节点 id）。不传时按弹窗实例隔离，
+   * 避免不同节点/入口共用同一份试听草稿而把别处生成的候选保存到这里。
+   */
+  draftScope?: string;
 }
 
 export function VoiceSelectionModal({
@@ -147,8 +153,10 @@ export function VoiceSelectionModal({
   currentRef,
   onPick,
   initialTab = 'library',
+  draftScope,
 }: VoiceSelectionModalProps) {
   const { t } = useTranslation();
+  const instanceScope = useId();
   // 「按描述生成」在同一个弹窗里切换成表单，不另开弹窗。
   const [designing, setDesigning] = useState(false);
   const savedVoiceRef = useRef<VoicePickResult | null>(null);
@@ -294,7 +302,7 @@ export function VoiceSelectionModal({
               }}
               target={{
                 kind: 'account',
-                key: 'my-voices',
+                key: `my-voices:${draftScope ?? instanceScope}`,
                 label: t('node.voiceModal.tab.mine'),
                 saveLabel: t('node.voiceModal.saveAndUse'),
                 onSave: async (input) => {
