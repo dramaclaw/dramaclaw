@@ -218,6 +218,21 @@ class SQLiteProjectRegistry:
             await db.close()
         return _row_to_record(row)
 
+    async def list_workflow_recovery_projects(
+        self, *, after: str, limit: int
+    ) -> list[ProjectRecord]:
+        db = await self._connect()
+        try:
+            rows = await _fetchall(
+                db,
+                """SELECT * FROM projects WHERE id > ? AND status = 'active'
+                   AND purged_at IS NULL ORDER BY id LIMIT ?""",
+                (after, limit),
+            )
+            return [_row_to_record(row) for row in rows]
+        finally:
+            await db.close()
+
     async def list_accessible_projects(
         self,
         principals: list[tuple[str, str]],

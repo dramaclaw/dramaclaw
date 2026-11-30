@@ -41,13 +41,12 @@ def _task_batch(ctx, keys, tasks):
     }
 
 
-async def test_overlapping_list_requests_authorize_separately_and_share_only_maintenance(
+async def test_overlapping_list_requests_authorize_separately_without_maintenance(
     monkeypatch, tmp_path
 ):
     import asyncio
     from novelvideo.api.routes import freezone
 
-    entered, release = asyncio.Event(), asyncio.Event()
     authorized = []
     maintained = []
 
@@ -65,8 +64,7 @@ async def test_overlapping_list_requests_authorize_separately_and_share_only_mai
 
     async def maintain(**_kwargs):
         maintained.append(True)
-        entered.set()
-        await release.wait()
+        raise AssertionError("GET invoked maintenance")
 
     monkeypatch.setattr(freezone, "_resolve_freezone_project", resolve)
     monkeypatch.setattr(freezone, "_maintain_canvas_workflow_runs", maintain)
@@ -76,7 +74,7 @@ async def test_overlapping_list_requests_authorize_separately_and_share_only_mai
     first = asyncio.create_task(
         freezone.get_canvas_workflow_runs("project", "default", 1, {"id": "one"})
     )
-    await entered.wait()
+    await asyncio.sleep(0)
     second = asyncio.create_task(
         freezone.get_canvas_workflow_runs("project", "default", 2, {"id": "two"})
     )
@@ -86,12 +84,11 @@ async def test_overlapping_list_requests_authorize_separately_and_share_only_mai
             "project", "default", 1, {"id": "denied"}
         )
     assert caught.value.status_code == 403
-    release.set()
     responses = await asyncio.gather(first, second)
     assert responses[0]["data"]["runs"] == [{"limit": 1}]
     assert responses[1]["data"]["runs"] == [{"limit": 2}]
     assert authorized == ["one", "two", "denied"]
-    assert len(maintained) == 1
+    assert maintained == []
 
 
 def _valid_draft_compiled() -> dict:
@@ -179,8 +176,16 @@ def workflow_run_client(monkeypatch, tmp_path):
     }
     client = TestClient(app)
     client.state_dir = tmp_path
+    client.workflow_ctx = ctx
     client.enqueued_tasks = ctx.enqueued_tasks
     return client
+
+
+def _maintain(client: TestClient) -> None:
+    import asyncio
+    from novelvideo.api.routes import freezone
+
+    asyncio.run(freezone.maintain_server_workflow_canvas(client.workflow_ctx, "default"))
 
 
 def _recipe_generation_session_payload(
@@ -1305,6 +1310,7 @@ async def test_model_recipe_media_retry_survives_status_poll(
             workflow_run_client, created["run_id"], 2, runner_id="runner-one"
         )
 
+    await freezone.maintain_server_workflow_canvas(workflow_run_client.workflow_ctx, "default")
     assert workflow_run_client.get(base).status_code == 200
     operation = read_agent_product_operation(
         project_dir=workflow_run_client.state_dir, operation_id=operation_id
@@ -1388,6 +1394,7 @@ async def test_model_recipe_third_media_retry_waits_for_its_claim(
     first_task = media.tasks[first["data"]["job_id"]]
     first_task.status = "failed"
     first_task.error = "HTTP 503: upstream service unavailable"
+    await freezone.maintain_server_workflow_canvas(workflow_run_client.workflow_ctx, "default")
     assert workflow_run_client.get(base).status_code == 200
 
     _record_workflow_retry(
@@ -1409,6 +1416,7 @@ async def test_model_recipe_third_media_retry_waits_for_its_claim(
     assert before_third["actions"][0]["retry_count"] == 2
     assert claimed_retry_count() == 1
 
+    await freezone.maintain_server_workflow_canvas(workflow_run_client.workflow_ctx, "default")
     assert workflow_run_client.get(base).status_code == 200
     waiting = read_workflow_run(
         project_dir=workflow_run_client.state_dir,
@@ -1444,6 +1452,7 @@ async def test_model_recipe_third_media_retry_waits_for_its_claim(
     third_task = media.tasks[third["data"]["job_id"]]
     third_task.status = "failed"
     third_task.error = "HTTP 503: upstream service unavailable"
+    await freezone.maintain_server_workflow_canvas(workflow_run_client.workflow_ctx, "default")
     assert workflow_run_client.get(base).status_code == 200
     exhausted = read_workflow_run(
         project_dir=workflow_run_client.state_dir,
@@ -3556,6 +3565,7 @@ def test_workflow_run_list_reconciles_completed_project_task(
         ),
     )
 
+    _maintain(workflow_run_client)
     runs = workflow_run_client.get(base).json()["data"]["runs"]
 
     reconciled = next(item for item in runs if item["run_id"] == created["run_id"])
@@ -3612,6 +3622,7 @@ def test_workflow_run_list_reconciles_taskless_text_from_saved_canvas(
         },
     )
 
+    _maintain(workflow_run_client)
     runs = workflow_run_client.get(base).json()["data"]["runs"]
 
     reconciled = next(item for item in runs if item["run_id"] == created["run_id"])
@@ -3684,6 +3695,7 @@ def test_recipe_result_does_not_use_media_task_id_as_model_evidence(
         ),
     )
 
+    _maintain(workflow_run_client)
     response = workflow_run_client.get(base)
 
     assert response.status_code == 200
@@ -3805,6 +3817,7 @@ def test_direct_voice_recipe_result_is_delivered_from_completed_audio_task(
             asyncio.run(_run_freezone_agent_product_async(envelope, ctx))
         assert exc_info.value.status == "awaiting_delivery"
 
+    _maintain(workflow_run_client)
     response = workflow_run_client.get(base)
 
     assert response.status_code == 200
@@ -3984,9 +3997,8 @@ def test_cancelled_workflow_reconciles_late_recipe_media_result(
     )
     if overloaded:
         for _ in range(2):
-            busy = workflow_run_client.get(base)
-            assert busy.status_code == 503
-            assert busy.headers["Retry-After"] == "2"
+            with pytest.raises(WorkflowReadBusy):
+                _maintain(workflow_run_client)
             saved = read_agent_product_operation(
                 project_dir=workflow_run_client.state_dir,
                 operation_id=operation_id,
@@ -3996,6 +4008,7 @@ def test_cancelled_workflow_reconciles_late_recipe_media_result(
             assert completions == []
         overloaded = False
 
+    _maintain(workflow_run_client)
     listed = workflow_run_client.get(base)
 
     assert listed.status_code == 200
@@ -4005,6 +4018,7 @@ def test_cancelled_workflow_reconciles_late_recipe_media_result(
     )
     assert operation["status"] == "delivered"
     assert operation["result_ref"]["id"] == "late-image-job"
+    _maintain(workflow_run_client)
     assert workflow_run_client.get(base).status_code == 200
     assert product_task.status == "completed"
     assert product_task.metadata["settlement_status"] == "reconciled"
@@ -4151,6 +4165,7 @@ def test_cancelled_workflow_recovers_completed_video_without_persisted_task_key(
         ),
     )
 
+    _maintain(workflow_run_client)
     assert workflow_run_client.get(base).status_code == 200
     operation = read_agent_product_operation(
         project_dir=workflow_run_client.state_dir,
@@ -4247,6 +4262,7 @@ def test_workflow_run_list_cancels_orphaned_failed_record(
         freezone.canvas_store, "read_canvas", lambda *_args, **_kwargs: None
     )
 
+    _maintain(workflow_run_client)
     runs = workflow_run_client.get(base).json()["data"]["runs"]
 
     listed = next(item for item in runs if item["run_id"] == created["run_id"])
@@ -4981,7 +4997,7 @@ def test_confirmation_rechecks_live_models(
     assert workflow_run_client.get(target).json()["data"]["status"] == "ready"
 
 
-def test_run_observation_reconciles_and_returns_compact_status(
+def test_run_observation_returns_compact_status_without_canvas_list(
     workflow_run_client, monkeypatch
 ):
     from novelvideo.api.routes import freezone
@@ -5007,7 +5023,7 @@ def test_run_observation_reconciles_and_returns_compact_status(
     assert data["changed"] is True
     assert data["run_status"] == "running"
     assert "actions" not in data
-    assert len(calls) == 1
+    assert calls == []
     assert (
         workflow_run_client.get(target, params={"wait_seconds": 21}).status_code == 422
     )
@@ -5037,7 +5053,7 @@ def test_run_wait_stops_at_deadline_without_creating_a_retry(
     assert data["changed"] is False
     assert data["run_status"] == "running"
     assert data["automatic_retry"] is False
-    assert len(calls) >= 2
+    assert calls == []
     assert data["progress"][0]["retry_count"] == 0
 @pytest.mark.parametrize(
     ('reused_recipe_id', 'expected_status'),
@@ -5853,6 +5869,7 @@ def test_failed_workflow_read_closes_recipe_tasks_and_refunds_once(
             outcome=existing_outcome, expected_task_id=product_tasks[op_id].task_id,
         )
     for _ in range(2):
+        _maintain(workflow_run_client)
         response = workflow_run_client.get(base)
         assert response.status_code == 200
         assert response.json()["data"]["runs"][0]["status"] == "failed"
@@ -6481,6 +6498,7 @@ class _TemplateFeeRun:
         assert response.status_code == 200, response.text
 
     def maintain(self) -> None:
+        _maintain(self.client)
         response = self.client.get(self.base)
         assert response.status_code == 200, response.text
 
@@ -6703,3 +6721,121 @@ def test_generation_session_with_a_manifest_is_still_fully_validated(
 
     assert response.status_code == 400, response.text
     assert expected_error in response.json()["detail"]
+
+
+def test_closed_legacy_canvas_recovers_without_a_get(workflow_run_client, monkeypatch):
+    import asyncio
+    from novelvideo.freezone import workflow_recovery as recovery
+
+    client = workflow_run_client
+    fee = _TemplateFeeRun(client, monkeypatch, refund_errors=1)
+    fee.fail_action()
+    record = SimpleNamespace(id="proj_demo", state_dir=client.state_dir, status="active",
+                             purged_at=None, home_node_id="local", owner_type="user", owner_id="u-alice")
+    resolved = []
+
+    async def resolve(**kwargs):
+        resolved.append(kwargs)
+        return client.workflow_ctx
+
+    monkeypatch.setattr(recovery, "resolve_project_context", resolve)
+    from novelvideo.api.routes import freezone
+    monkeypatch.setattr(recovery, "get_task_manager", freezone.get_task_manager)
+    # Simulate an upgrade: persisted run + outstanding fee, no recovery index.
+    with sqlite3.connect(client.state_dir / "data.db") as db:
+        db.execute("DELETE FROM workflow_recovery_queue")
+        db.execute("DELETE FROM workflow_recovery_migration")
+    for instant in (1000, 1031, 1062):
+        asyncio.run(recovery.recover_project(record, now=instant))
+    assert fee.fee_state() == ("failed", "refunded")
+    assert fee.refund_calls == ["credit-image", "credit-image"]
+    assert resolved and all(call["required_role"] == "editor" for call in resolved)
+
+
+def test_recovery_cursor_survives_restart_and_skips_quiescent_runs(tmp_path, monkeypatch):
+    from novelvideo.freezone import workflow_recovery as recovery
+    from novelvideo.freezone import workflow_runs as store
+
+    monkeypatch.setattr(recovery, "BATCH_SIZE", 1)
+    ids = []
+    for _ in range(3):
+        run = store.create_workflow_run(
+            project_dir=tmp_path, project_id="project", canvas_id="default",
+            actions=[{"node_id": "img", "action": "generate_image"}],
+        )
+        ids.append(run["run_id"])
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        db.execute("DELETE FROM workflow_recovery_queue")
+    processed = []
+    for _ in range(4):
+        for row in recovery._due_runs(tmp_path, now=100):
+            processed.append(row["run_id"])
+            recovery._retire(tmp_path, row)
+    assert processed == ids
+    assert recovery._due_runs(tmp_path, now=200) == []
+
+
+def test_status_reads_do_not_initialize_an_empty_project(workflow_run_client):
+    client = workflow_run_client
+    base = "/api/v1/projects/proj_demo/freezone/canvases/default/workflow-runs"
+    assert client.get(base).json()["data"]["runs"] == []
+    assert client.get(base + "/run_" + "0" * 32).status_code == 404
+    assert not (client.state_dir / "data.db").exists()
+
+
+def _hold_recovery_pass(project_dir, canvas_id, state_dir, ready, release):
+    from novelvideo import config
+    from novelvideo.freezone.workflow_recovery import maintenance_locks
+
+    config.STATE_DIR = str(state_dir)
+    with maintenance_locks(project_dir, canvas_id):
+        ready.set()
+        release.wait(15)
+
+
+def test_heavy_maintenance_is_bounded_across_processes(tmp_path, monkeypatch):
+    import multiprocessing
+    from novelvideo import config
+    from novelvideo.freezone.canvas_lock import CanvasLockBusy
+    from novelvideo.freezone.workflow_recovery import maintenance_locks
+
+    workers = multiprocessing.get_context("spawn")
+    ready, release = workers.Event(), workers.Event()
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "state"))
+    proc = workers.Process(target=_hold_recovery_pass, args=(tmp_path, "one", config.STATE_DIR, ready, release))
+    proc.start()
+    try:
+        assert ready.wait(15)
+        with pytest.raises(CanvasLockBusy), maintenance_locks(tmp_path, "one"):
+            pytest.fail("duplicate canvas admission")
+        with maintenance_locks(tmp_path, "two"):
+            with pytest.raises(CanvasLockBusy), maintenance_locks(tmp_path, "three"):
+                pytest.fail("global admission exceeded")
+    finally:
+        release.set()
+        proc.join(15)
+    assert proc.exitcode == 0
+    with maintenance_locks(tmp_path, "one"):
+        pass
+
+
+def test_late_task_wakes_retired_run_without_losing_concurrent_wakeup(tmp_path):
+    from novelvideo.freezone import workflow_recovery as recovery
+    from novelvideo.freezone import workflow_runs as store
+
+    run = store.create_workflow_run(
+        project_dir=tmp_path, project_id="proj", canvas_id="default",
+        actions=[{"node_id": "n", "action": "generate_image"}],
+    )
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        db.execute("UPDATE workflow_run_actions SET task_key='media-job' WHERE run_id=?", (run["run_id"],))
+    old, = recovery._due_runs(tmp_path, now=1000)
+    recovery._retire(tmp_path, old)
+    assert not recovery._due_runs(tmp_path, now=2000)
+    recovery.wake_for_task(tmp_path, canvas_id="default", task_key="media-job", operation_id="")
+    due, = recovery._due_runs(tmp_path, now=2001)
+    assert due["run_id"] == run["run_id"] and due["ready_since"]
+    recovery.wake_for_task(tmp_path, canvas_id="default", task_key="media-job", operation_id="")
+    recovery._retire(tmp_path, due)
+    again, = recovery._due_runs(tmp_path, now=2001)
+    assert again["revision"] > due["revision"]

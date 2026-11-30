@@ -116,6 +116,12 @@ async def test_sweep_generations_and_terminal_cleanup(indexed, monkeypatch):
         now=now + timedelta(seconds=180), enqueue=enqueue,
     )
     run_id = entry['run_id']
+    from uuid import UUID
+
+    # Upgraded entries have no HTTP origin. Their two sweeps still share
+    # one stable origin, while each execution gets a new execution ID.
+    origins = [job["payload"].pop("request_id") for job in queued]
+    assert len(set(origins)) == 1 and UUID(origins[0])
     assert queued == [{
         'task_type': 'freezone_workflow_drive', 'product_surface': 'freezone_assistant',
         'queue_kind': 'default', 'scope': f'{run_id}:d{n}',

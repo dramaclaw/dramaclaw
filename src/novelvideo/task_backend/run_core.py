@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 import logging
 import os
+from pathlib import Path
 import time
 from typing import Any, Mapping
 import uuid
@@ -1345,3 +1346,18 @@ def run_project_task_core_sync(
         return result or {"ok": True}
     finally:
         _clear_project_task_metrics_context()
+        canvas_id = delivery.payload.get("canvas_id")
+        if canvas_id and getattr(ctx, "is_home_node", False) and task_type.startswith("freezone_"):
+            from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+            from novelvideo.freezone.workflow_recovery import wake_for_task
+            from novelvideo.task_identity import project_task_state_key
+
+            try:
+                wake_for_task(
+                    Path(ctx.state_dir), canvas_id=str(canvas_id),
+                    task_key=project_task_state_key(task_type, ctx.project_id, episode, beat_num, scope),
+                    operation_id=str(delivery.payload.get("product_operation_id") or ""),
+                )
+            except Exception as exc:
+                # Wakeup is optional. The durable recovery queue will retry.
+                log_workflow_error("task_recovery_wakeup", exc)

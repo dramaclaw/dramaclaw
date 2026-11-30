@@ -17970,7 +17970,6 @@ async def get_canvas_workflow_runs(
             await _resolve_freezone_project(project, user, required_role="viewer")
         )
     canvas_project_dir = _canvas_state_project_dir(ctx, project_dir)
-    await maintain_server_workflow_canvas(ctx, canvas_id)
     runs = await workflow_read_executor().run(
         "response_list", list_workflow_runs,
         project_dir=canvas_project_dir, canvas_id=canvas_id, limit=limit,
@@ -17981,13 +17980,23 @@ async def get_canvas_workflow_runs(
 async def maintain_server_workflow_canvas(ctx: ProjectContext, canvas_id: str) -> None:
     project_dir = Path(ctx.output_dir)
     canvas_project_dir = _canvas_state_project_dir(ctx, project_dir)
-    await workflow_read_maintenance().run(
-        (ctx.project_id, str(canvas_project_dir), canvas_id),
-        lambda: _maintain_canvas_workflow_runs(
-            ctx=ctx, project_dir=project_dir,
-            canvas_project_dir=canvas_project_dir, canvas_id=canvas_id,
-        ),
-    )
+    from novelvideo.freezone.workflow_recovery import maintenance_locks
+
+    async def maintain():
+        lock = maintenance_locks(canvas_project_dir, canvas_id)
+        try:
+            await asyncio.to_thread(lock.__enter__)
+        except CanvasLockBusy:
+            return
+        try:
+            await _maintain_canvas_workflow_runs(
+                ctx=ctx, project_dir=project_dir,
+                canvas_project_dir=canvas_project_dir, canvas_id=canvas_id,
+            )
+        finally:
+            await asyncio.to_thread(lock.__exit__, None, None, None)
+
+    await workflow_read_maintenance().run((ctx.project_id, str(canvas_project_dir), canvas_id), maintain)
 
 
 async def _maintain_canvas_workflow_runs(
@@ -18084,7 +18093,8 @@ async def _maintain_canvas_workflow_runs(
         raise
     except Exception as exc:
         # Task reconciliation is best-effort and must not block canvas loading.
-        logger.warning("workflow task reconciliation skipped: %s", exc)
+        from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+        log_workflow_error("task_reconciliation", exc)
     try:
         retention_days = max(int(os.getenv("ST_WORKFLOW_RUN_RETENTION_DAYS", "30")), 1)
         max_terminal_records = max(
@@ -18365,12 +18375,8 @@ async def get_canvas_workflow_run(
     deadline = asyncio.get_running_loop().time() + wait_seconds
     token = after
     while True:
-        # Reuse the same task, artifact and canvas reconciliation as the canvas run list.
-        await get_canvas_workflow_runs(
-            project=project, canvas_id=canvas_id, limit=200, user=user
-        )
-        run = await asyncio.to_thread(
-            read_workflow_run,
+        run = await workflow_read_executor().run(
+            "response_run", read_workflow_run,
             project_dir=_canvas_state_project_dir(ctx, project_dir),
             canvas_id=canvas_id,
             run_id=run_id,

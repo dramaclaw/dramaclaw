@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from novelvideo import config
 from novelvideo.freezone import workflow_runs as store
+from novelvideo.freezone.workflow_diagnostics import current_request_id, log_workflow_error, workflow_execution
 from novelvideo.project_context import ProjectContext
 
 logger = logging.getLogger(__name__)
@@ -70,8 +71,8 @@ def _read() -> list[dict]:
         return entries
     except FileNotFoundError:
         return []
-    except (ValueError, OSError):
-        logger.exception("Cannot read server workflow index; treating it as empty")
+    except (ValueError, OSError) as exc:
+        log_workflow_error("read_server_index", exc)
         return []
 
 
@@ -94,11 +95,19 @@ def _write(entries: list[dict]) -> None:
 
 def register_server_workflow_run(
     *, project_id: str, state_dir: str | Path, canvas_id: str, run_id: str, requester: dict,
+    only_if_missing: bool = False,
 ) -> None:
+
     with _index_lock():
-        entries = [entry for entry in _read() if entry["run_id"] != run_id]
-        entries.append(dict(project_id=project_id, state_dir=str(state_dir), canvas_id=canvas_id,
-                            run_id=run_id, requester=requester))
+        entries = _read()
+        if only_if_missing and any(entry["run_id"] == run_id for entry in entries):
+            return
+        entries = [entry for entry in entries if entry["run_id"] != run_id]
+        entry = dict(project_id=project_id, state_dir=str(state_dir), canvas_id=canvas_id,
+                     run_id=run_id, requester=requester)
+        if request_id := current_request_id():
+            entry["request_id"] = request_id
+        entries.append(entry)
         _write(entries)
 
 
@@ -124,7 +133,8 @@ async def enqueue_server_workflow_drive(
     await enqueue(
         ctx, task_type="freezone_workflow_drive", product_surface="freezone_assistant",
         queue_kind="default", scope=f"{run_id}:d{attempt}",
-        payload={"canvas_id": canvas_id, "run_id": run_id, "drive_attempt": attempt},
+        payload={"canvas_id": canvas_id, "run_id": run_id, "drive_attempt": attempt,
+                 "request_id": current_request_id()},
     )
 
 
@@ -141,120 +151,118 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
     current = now or datetime.now(timezone.utc)
     results = []
     for entry in await asyncio.to_thread(list_server_workflow_runs):
-        run_id = entry["run_id"]
-        scope = dict(project_dir=Path(entry["state_dir"]), canvas_id=entry["canvas_id"],
-                     run_id=run_id)
-        try:
-            run = await asyncio.to_thread(store.read_workflow_run, **scope)
-            if run is None:
-                await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                results.append(dict(run_id=run_id, action="unregistered"))
-                continue
-            terminal = run["status"] != "running"
-            if terminal:
-                expiry = run.get("lease_expires_at")
-                expires = datetime.fromisoformat(expiry.replace("Z", "+00:00")) if expiry else None
-                if run.get("runner_id") and expires and expires > current:
-                    results.append(dict(run_id=run_id, action="skipped"))
-                    continue
-            else:
-                attempt = await asyncio.to_thread(
-                    store.mark_server_workflow_drive_enqueued, **scope, now=current,
-                )
-                if attempt is None:
-                    results.append(dict(run_id=run_id, action="skipped"))
-                    continue
-            requester = entry["requester"]
+
+        with workflow_execution(request_id=entry.get("request_id") or uuid.uuid5(uuid.NAMESPACE_OID, entry["run_id"]), canvas_id=entry["canvas_id"],
+                                run_id=entry["run_id"]):
+            run_id = entry["run_id"]
+            scope = dict(project_dir=Path(entry["state_dir"]), canvas_id=entry["canvas_id"],
+                         run_id=run_id)
             try:
-                ctx = await resolve_project_context(
-                    user={"id": requester["user_id"], "username": requester["username"]},
-                    project_id=entry["project_id"], required_role="editor",
-                )
-            except HTTPException as exc:
-                if exc.status_code not in {403, 404}:
-                    raise
-                if not terminal:
-                    runner_id = f"sweep:{uuid.uuid4().hex}"
-                    acquired = await asyncio.to_thread(
-                        store.acquire_server_workflow_run, **scope, runner_id=runner_id,
-                        now=current,
-                    )
-                    if acquired is not None and acquired["acquired"]:
-                        await asyncio.to_thread(
-                            store.update_workflow_run, **scope, status="failed",
-                            owner_kind="server", runner_id=runner_id, now=current,
-                        )
-                await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                results.append(dict(run_id=run_id, action="unregistered" if terminal else "failed"))
-                continue
-            try:
-                # Fail tasks of a dead process first, so the next drive does not wait on them.
-                await asyncio.to_thread(get_task_manager().sweep_stale_tasks_for_project, ctx)
-            except Exception:
-                logger.warning("Server workflow task sweep skipped run_id=%s", run_id,
-                               exc_info=True)
-            if terminal:
-                try:
-                    await maintain_server_workflow_canvas(ctx, entry["canvas_id"])
-                except Exception:
-                    logger.warning("Server workflow delivery deferred run_id=%s", run_id,
-                                   exc_info=True)
                 run = await asyncio.to_thread(store.read_workflow_run, **scope)
-                pending = 0
-                for action in (run or {}).get("actions", []):
-                    operation_id = action.get("product_operation_id")
-                    if operation_id:
-                        operation = await asyncio.to_thread(
-                            read_agent_product_operation,
-                            project_dir=Path(entry["state_dir"]), operation_id=operation_id,
-                        )
-                        if operation and operation["status"] in PENDING_STATUSES:
-                            pending += 1
-                ended_at = (run or {}).get("completed_at") or (run or {}).get("updated_at")
-                awaiting_delivery = pending and ended_at and (
-                    current - datetime.fromisoformat(ended_at.replace("Z", "+00:00"))
-                ).total_seconds() < SERVER_WORKFLOW_DELIVERY_GRACE_SECONDS
-                await clear_server_generation_markers(
-                    ctx=ctx, canvas_id=entry["canvas_id"], run_id=run_id,
-                )
-                if awaiting_delivery:
-                    results.append(dict(run_id=run_id, action="awaiting_delivery"))
+                if run is None:
+                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
+                    results.append(dict(run_id=run_id, action="unregistered"))
                     continue
-                if pending:
-                    logger.warning("Server workflow delivery grace expired run_id=%s pending=%s",
-                                   run_id, pending)
-                await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                results.append(dict(run_id=run_id, action="unregistered"))
-            else:
-                try:
-                    await enqueue_server_workflow_drive(
-                        ctx, canvas_id=entry["canvas_id"], run_id=run_id, attempt=attempt,
-                        enqueue=enqueue,
+                terminal = run["status"] != "running"
+                if terminal:
+                    expiry = run.get("lease_expires_at")
+                    expires = datetime.fromisoformat(expiry.replace("Z", "+00:00")) if expiry else None
+                    if run.get("runner_id") and expires and expires > current:
+                        results.append(dict(run_id=run_id, action="skipped"))
+                        continue
+                else:
+                    attempt = await asyncio.to_thread(
+                        store.mark_server_workflow_drive_enqueued, **scope, now=current,
                     )
+                    if attempt is None:
+                        results.append(dict(run_id=run_id, action="skipped"))
+                        continue
+                requester = entry["requester"]
+                try:
+                    ctx = await resolve_project_context(
+                        user={"id": requester["user_id"], "username": requester["username"]},
+                        project_id=entry["project_id"], required_role="editor",
+                    )
+                except HTTPException as exc:
+                    if exc.status_code not in {403, 404}:
+                        raise
+                    if not terminal:
+                        runner_id = f"sweep:{uuid.uuid4().hex}"
+                        acquired = await asyncio.to_thread(
+                            store.acquire_server_workflow_run, **scope, runner_id=runner_id,
+                            now=current,
+                        )
+                        if acquired is not None and acquired["acquired"]:
+                            await asyncio.to_thread(
+                                store.update_workflow_run, **scope, status="failed",
+                                owner_kind="server", runner_id=runner_id, now=current,
+                            )
+                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
+                    results.append(dict(run_id=run_id, action="unregistered" if terminal else "failed"))
+                    continue
+                try:
+                    # Fail tasks of a dead process first, so the next drive does not wait on them.
+                    await asyncio.to_thread(get_task_manager().sweep_stale_tasks_for_project, ctx)
                 except Exception as exc:
+                    log_workflow_error("server_recovery", exc)
+                if terminal:
                     try:
-                        await asyncio.to_thread(
-                            store.record_server_workflow_drive_enqueue_failed,
-                            **scope, attempt=attempt, error_kind=type(exc).__name__,
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Server workflow enqueue failure recording deferred run_id=%s", run_id,
-                        )
-                    logger.warning("Server workflow enqueue deferred run_id=%s", run_id)
-                    results.append(dict(run_id=run_id, action="skipped"))
+                        await maintain_server_workflow_canvas(ctx, entry["canvas_id"])
+                    except Exception as exc:
+                        log_workflow_error("server_recovery", exc)
+                    run = await asyncio.to_thread(store.read_workflow_run, **scope)
+                    pending = 0
+                    for action in (run or {}).get("actions", []):
+                        operation_id = action.get("product_operation_id")
+                        if operation_id:
+                            operation = await asyncio.to_thread(
+                                read_agent_product_operation,
+                                project_dir=Path(entry["state_dir"]), operation_id=operation_id,
+                            )
+                            if operation and operation["status"] in PENDING_STATUSES:
+                                pending += 1
+                    ended_at = (run or {}).get("completed_at") or (run or {}).get("updated_at")
+                    awaiting_delivery = pending and ended_at and (
+                        current - datetime.fromisoformat(ended_at.replace("Z", "+00:00"))
+                    ).total_seconds() < SERVER_WORKFLOW_DELIVERY_GRACE_SECONDS
+                    await clear_server_generation_markers(
+                        ctx=ctx, canvas_id=entry["canvas_id"], run_id=run_id,
+                    )
+                    if awaiting_delivery:
+                        results.append(dict(run_id=run_id, action="awaiting_delivery"))
+                        continue
+                    if pending:
+                        logger.warning("Server workflow delivery grace expired run_id=%s pending=%s",
+                                       run_id, pending)
+                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
+                    results.append(dict(run_id=run_id, action="unregistered"))
                 else:
                     try:
-                        await asyncio.to_thread(
-                            store.acknowledge_server_workflow_drive, **scope, attempt=attempt,
+                        await enqueue_server_workflow_drive(
+                            ctx, canvas_id=entry["canvas_id"], run_id=run_id, attempt=attempt,
+                            enqueue=enqueue,
                         )
-                    except Exception:
-                        logger.warning("Server workflow drive acknowledgement deferred run_id=%s",
-                                       run_id)
-                    results.append(dict(run_id=run_id, action="enqueued"))
-        except Exception:
-            logger.exception("Server workflow recovery deferred run_id=%s", run_id)
-            results.append(dict(run_id=run_id, action="skipped"))
+                    except Exception as exc:
+                        try:
+                            await asyncio.to_thread(
+                                store.record_server_workflow_drive_enqueue_failed,
+                                **scope, attempt=attempt, error_kind=type(exc).__name__,
+                            )
+                        except Exception as record_error:
+                            log_workflow_error("record_enqueue_failure", record_error, include_message=False)
+                        log_workflow_error("enqueue_drive", exc, include_message=False)
+                        results.append(dict(run_id=run_id, action="skipped"))
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                store.acknowledge_server_workflow_drive, **scope, attempt=attempt,
+                            )
+                        except Exception as exc:
+                            log_workflow_error("acknowledge_drive", exc, include_message=False)
+                        results.append(dict(run_id=run_id, action="enqueued"))
+            except Exception as exc:
+                log_workflow_error("server_recovery", exc)
+                results.append(dict(run_id=run_id, action="skipped"))
     return results
 
 
@@ -262,6 +270,11 @@ async def run_server_workflow_sweeper(interval_seconds: float = 30.0) -> None:
     while True:
         try:
             await sweep_server_workflow_runs()
-        except Exception:
-            logger.exception("Server workflow sweeper failed")
+        except Exception as exc:
+            log_workflow_error("server_sweep", exc)
+        try:
+            from novelvideo.freezone.workflow_recovery import sweep_workflow_recovery
+            await sweep_workflow_recovery()
+        except Exception as exc:
+            log_workflow_error("discover_projects", exc)
         await asyncio.sleep(interval_seconds)

@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -132,6 +132,20 @@ ON workflow_runs(canvas_id, status, updated_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_canvas_idempotency
 ON workflow_runs(canvas_id, idempotency_key)
 WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
+
+
+-- The migration cursor and its queued rows commit together. Per-run revisions
+-- fence retirement against concurrent worker or browser updates.
+CREATE TABLE IF NOT EXISTS workflow_recovery_queue (
+    run_id TEXT PRIMARY KEY REFERENCES workflow_runs(run_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL DEFAULT 1,
+    next_check REAL NOT NULL DEFAULT 0,
+    ready_since REAL
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_recovery_due ON workflow_recovery_queue(next_check);
+CREATE TABLE IF NOT EXISTS workflow_recovery_migration (
+    id INTEGER PRIMARY KEY CHECK(id = 1), after_rowid INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS workflow_run_actions (
     run_id              TEXT NOT NULL,
@@ -478,6 +492,20 @@ def _connect(project_dir: Path):
         conn.close()
 
 
+@contextmanager
+def _read_connection(project_dir: Path):
+    """Observe a consistent snapshot without creating or migrating a project's database."""
+    path = workflow_runs_db_path(project_dir)
+    if not path.is_file():
+        yield None
+        return
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        present = conn.execute("SELECT 1 FROM sqlite_master WHERE name='workflow_runs'").fetchone()
+        yield conn if present else None
+
+
 def _validate_scope(canvas_id: str, run_id: str | None = None) -> None:
     if not CANVAS_ID_RE.match(canvas_id):
         raise ValueError(f"invalid canvas_id: {canvas_id!r}")
@@ -494,6 +522,7 @@ def _decode_metadata(value: Any) -> dict[str, Any]:
 
 
 def _action_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    optional = dict(row)  # A read may precede the first post-upgrade writer.
     action: dict[str, Any] = {
         "node_id": row["node_id"],
         "action": row["action"],
@@ -505,12 +534,12 @@ def _action_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "task_type": row["task_type"],
         "job_id": row["job_id"],
         "retry_count": int(row["retry_count"] or 0),
-        "recipe_id": row["recipe_id"],
-        "recipe_version": row["recipe_version"],
-        "generation_attempt_id": row["generation_attempt_id"],
-        "product_operation_id": row["product_operation_id"],
-        "media_request_fingerprint": row["media_request_fingerprint"],
-        "media_claimed_at": row["media_claimed_at"],
+        "recipe_id": optional.get("recipe_id"),
+        "recipe_version": optional.get("recipe_version"),
+        "generation_attempt_id": optional.get("generation_attempt_id"),
+        "product_operation_id": optional.get("product_operation_id"),
+        "media_request_fingerprint": optional.get("media_request_fingerprint"),
+        "media_claimed_at": optional.get("media_claimed_at"),
     }
     for field in (
         "error_category",
@@ -523,7 +552,7 @@ def _action_from_row(row: sqlite3.Row) -> dict[str, Any]:
             action[field] = row[field]
     if row["retryable"] is not None:
         action["retryable"] = bool(row["retryable"])
-    if signal := _decode_metadata(row["failure_signal"]):
+    if signal := _decode_metadata(optional.get("failure_signal")):
         action["failure_signal"] = signal
     return action
 
@@ -612,6 +641,11 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
             payload["updated_at"],
             payload.get("completed_at"),
         ),
+    )
+    conn.execute(
+        "INSERT INTO workflow_recovery_queue(run_id) VALUES (?) "
+        "ON CONFLICT(run_id) DO UPDATE SET revision = revision + 1",
+        (payload["run_id"],),
     )
     for sequence_no, item in enumerate(payload.get("actions") or []):
         conn.execute(
@@ -1163,7 +1197,12 @@ def create_workflow_run(
         canvas_id=canvas_id,
         actions=normalized_actions,
     )
+    from novelvideo.freezone.workflow_diagnostics import current_request_id
+
     run_metadata = dict(metadata or {})
+    run_metadata.pop("recovery_request_id", None)
+    if request_id := current_request_id():
+        run_metadata["recovery_request_id"] = request_id
     run_metadata["owner_kind"] = owner_kind
     if owner_kind == "server":
         run_metadata["takeover_count"] = 0
@@ -1591,7 +1630,9 @@ def read_workflow_run(
     *, project_dir: Path, canvas_id: str, run_id: str
 ) -> dict[str, Any] | None:
     _validate_scope(canvas_id, run_id)
-    with _connect(project_dir) as conn:
+    with _read_connection(project_dir) as conn:
+        if conn is None:
+            return None
         return _read_run(conn, canvas_id=canvas_id, run_id=run_id)
 
 
@@ -1599,7 +1640,9 @@ def list_workflow_runs(
     *, project_dir: Path, canvas_id: str, limit: int = 20
 ) -> list[dict[str, Any]]:
     _validate_scope(canvas_id)
-    with _connect(project_dir) as conn:
+    with _read_connection(project_dir) as conn:
+        if conn is None:
+            return []
         return _list_runs_in_transaction(conn, canvas_id=canvas_id, limit=limit)
 
 
@@ -1685,6 +1728,18 @@ def prune_workflow_runs(
             if timestamp > cutoff and not exceeds_limit:
                 continue
             run_id = str(payload.get("run_id") or "")
+            # Retain product evidence while old rows await discovery or their
+            # fee task still needs reconciliation. Unmetered rows keep the
+            # existing retention policy.
+            if any(action.get("product_operation_id") for action in payload.get("actions", [])):
+                protected = conn.execute(
+                    """SELECT 1 FROM workflow_runs r WHERE run_id = ? AND
+                       (EXISTS (SELECT 1 FROM workflow_recovery_queue q WHERE q.run_id=r.run_id)
+                        OR r.rowid > COALESCE((SELECT after_rowid FROM workflow_recovery_migration), 0))""",
+                    (run_id,),
+                ).fetchone()
+                if protected:
+                    continue
             conn.execute("DELETE FROM workflow_runs WHERE run_id = ?", (run_id,))
             deleted.append(run_id)
     return deleted
