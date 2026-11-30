@@ -19,6 +19,7 @@ import time
 from collections import deque
 from collections.abc import Iterator
 from contextlib import ExitStack, closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -346,7 +347,14 @@ def prewarm_history_thumbnail(project_dir: Path, record: dict[str, Any]) -> int:
     return 0
 
 
-def _read_history_file(path: Path) -> Iterator[dict[str, Any]]:
+@dataclass
+class _HistoryScan:
+    files: int = 0
+    records: int = 0
+    bytes_read: int = 0
+
+
+def _read_history_file(path: Path, scan: _HistoryScan | None = None) -> Iterator[dict[str, Any]]:
     """Stream a single inode snapshot, applying tombstones anywhere in that snapshot."""
     with ExitStack() as stack:
         try:
@@ -354,6 +362,8 @@ def _read_history_file(path: Path) -> Iterator[dict[str, Any]]:
         except FileNotFoundError:
             return
         end = os.fstat(stream.fileno()).st_size
+        if scan is not None:
+            scan.files += 1
 
         def rows(*, tombstones_only: bool = False):
             stream.seek(0)
@@ -363,6 +373,10 @@ def _read_history_file(path: Path) -> Iterator[dict[str, Any]]:
                 if not line:
                     break
                 remaining -= len(line)
+                if scan is not None:
+                    scan.bytes_read += len(line)
+                    if not tombstones_only:
+                        scan.records += 1
                 if tombstones_only and b'"_deleted_record_id"' not in line and b"\\u" not in line:
                     continue
                 try:
@@ -455,15 +469,25 @@ def read_canvas_generation_history(
     if not CANVAS_ID_RE.match(canvas):
         raise ValueError(f"invalid canvas_id: {canvas_id!r}")
     canvas_dir = generation_history_dir(project_dir) / canvas
-    if not canvas_dir.is_dir():
-        return []
+    from novelvideo.freezone.workflow_diagnostics import workflow_log_context, worker_peak_rss_bytes
+
+    started = time.monotonic()
+    scan = _HistoryScan()
     records = (
-        record for path in canvas_dir.glob("*.jsonl") for record in _read_history_file(path)
+        record for path in canvas_dir.glob("*.jsonl") for record in _read_history_file(path, scan)
     )
 
     def timestamp(record: dict[str, Any]) -> str:
         return str(record.get("recorded_at") or "")
 
-    if limit <= 0:
-        return sorted(records, key=timestamp, reverse=True)
-    return heapq.nlargest(limit, records, key=timestamp)
+    try:
+        if limit <= 0:
+            return sorted(records, key=timestamp, reverse=True)
+        return heapq.nlargest(limit, records, key=timestamp)
+    finally:
+        logger.info(
+            "workflow_history stage=history_scan %s scan_files=%d scan_records=%d "
+            "read_bytes=%d duration_ms=%.1f pid=%d worker_peak_rss_bytes=%s",
+            workflow_log_context(), scan.files, scan.records, scan.bytes_read,
+            (time.monotonic() - started) * 1000, os.getpid(), worker_peak_rss_bytes(),
+        )

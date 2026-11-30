@@ -66,6 +66,7 @@ from novelvideo.api.workflow_reads import (
     workflow_read_executor,
     workflow_read_maintenance,
     workflow_read_stage,
+    WorkflowDiagnosticsRoute,
 )
 from novelvideo.chat import evidence_metrics
 from novelvideo.chat import service as chat_service
@@ -3361,7 +3362,7 @@ async def _enqueue_freezone_background_job(
 
 
 logger = logging.getLogger("novelvideo.api.freezone")
-router = APIRouter()
+router = APIRouter(route_class=WorkflowDiagnosticsRoute)
 
 FrameReviewReviewer = Callable[[str], str | Awaitable[str]]
 _agent_review_frame_reviewer: FrameReviewReviewer | None = None

@@ -449,6 +449,21 @@ def _server_action_runner_factory(ctx, run, runner_id, assert_lease):
 async def _run_freezone_workflow_drive_async(
     envelope: dict[str, Any], ctx: ProjectContext,
 ) -> dict[str, Any]:
+    from novelvideo.freezone.workflow_diagnostics import workflow_execution, log_workflow_error
+
+    payload = envelope.get("payload")
+    fields = payload if isinstance(payload, dict) else {}
+    with workflow_execution(request_id=fields.get("request_id"), canvas_id=fields.get("canvas_id"),
+                            run_id=fields.get("run_id"), task_id=envelope.get("__run_task_id")):
+        try:
+            return await _drive_workflow(envelope, ctx)
+        except Exception as exc:
+            log_workflow_error("workflow_drive", exc)
+            raise
+
+
+async def _drive_workflow(envelope: dict[str, Any], ctx: ProjectContext) -> dict[str, Any]:
+    from novelvideo.freezone.workflow_diagnostics import log_workflow_error
     from novelvideo.freezone.paths import CANVAS_ID_RE
     from novelvideo.freezone.server_workflow_driver import drive_server_workflow_run
     from novelvideo.freezone.workflow_runs import (
@@ -477,8 +492,8 @@ async def _run_freezone_workflow_drive_async(
                 acknowledge_server_workflow_drive, project_dir=Path(ctx.state_dir),
                 canvas_id=canvas_id, run_id=run_id, attempt=attempt,
             )
-        except Exception:
-            logger.warning("Server workflow drive acknowledgement deferred run_id=%s", run_id)
+        except Exception as exc:
+            log_workflow_error("drive_acknowledgement", exc)
     result = await drive_server_workflow_run(
         project_dir=Path(ctx.state_dir), canvas_id=canvas_id, run_id=run_id,
         runner_id=runner_id,
@@ -495,8 +510,8 @@ async def _run_freezone_workflow_drive_async(
             from novelvideo.api.routes.freezone import maintain_server_workflow_canvas
 
             await maintain_server_workflow_canvas(ctx, canvas_id)
-        except Exception:
-            logger.warning("Server workflow delivery deferred run_id=%s", run_id, exc_info=True)
+        except Exception as exc:
+            log_workflow_error("delivery", exc)
         try:
             from novelvideo.api.routes.chat import append_canvas_confirmation_notice
             from novelvideo.freezone import canvas_confirmations, workflow_runs
@@ -523,8 +538,8 @@ async def _run_freezone_workflow_drive_async(
                         record, f"run_{result['status']}",
                         f"{run_id}: {completed} completed, {failed} failed",
                     )
-        except Exception:
-            logger.error("Server workflow notice deferred run_id=%s", run_id)
+        except Exception as exc:
+            log_workflow_error("confirmation_notice", exc)
     return result
 
 
