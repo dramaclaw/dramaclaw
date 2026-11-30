@@ -120,3 +120,13 @@ def test_internal_failure_has_safe_stack_location(caplog):
         log_workflow_error("settlement", exc)
     assert "error_kind=internal" in caplog.text
     assert "test_internal_failure_has_safe_stack_location" in caplog.text
+
+
+def test_authorization_and_private_accounting_diagnostics_are_scrubbed(caplog):
+    from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+
+    log_workflow_error("delivery", RuntimeError("Authorization: Bearer abc-private"))
+    log_workflow_error("accounting", RuntimeError("provider private body"), include_message=False)
+    assert "abc-private" not in caplog.text
+    assert "provider private body" not in caplog.text
+    assert "[private]" in caplog.text and "RuntimeError" in caplog.text

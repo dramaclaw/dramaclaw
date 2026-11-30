@@ -493,7 +493,7 @@ async def _drive_workflow(envelope: dict[str, Any], ctx: ProjectContext) -> dict
                 canvas_id=canvas_id, run_id=run_id, attempt=attempt,
             )
         except Exception as exc:
-            log_workflow_error("drive_acknowledgement", exc)
+            log_workflow_error("drive_acknowledgement", exc, include_message=False)
     result = await drive_server_workflow_run(
         project_dir=Path(ctx.state_dir), canvas_id=canvas_id, run_id=run_id,
         runner_id=runner_id,

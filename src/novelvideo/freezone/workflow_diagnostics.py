@@ -31,8 +31,8 @@ _FIELD = re.compile(
 
 
 def _safe(value):
-    text = _FIELD.sub(r"\1[redacted]", str(value))
-    text = _BEARER.sub("Bearer [redacted]", text)
+    text = _BEARER.sub("Bearer [redacted]", str(value))
+    text = _FIELD.sub(r"\1[redacted]", text)
     return redact_error_detail(_PHONE.sub("[phone]", _EMAIL.sub("[email]", text)))
 
 
@@ -79,7 +79,7 @@ def worker_peak_rss_bytes():
     return peak if sys.platform == "darwin" else peak * 1024
 
 
-def log_workflow_error(stage, exc, *, error_kind=None):
+def log_workflow_error(stage, exc, *, error_kind=None, include_message=True):
     causes = []
     seen = set()
     current = exc
@@ -90,7 +90,8 @@ def log_workflow_error(stage, exc, *, error_kind=None):
             detail = ", ".join(str(e.get("type", "invalid")) for e in current.errors())
             error_kind = error_kind or "validation"
         else:
-            detail = _safe(current)
+            # Some operations classify the entire backend message as private.
+            detail = _safe(current) if include_message else "[private]"
             if isinstance(current, httpx.TimeoutException):
                 error_kind = error_kind or "downstream_timeout"
             elif isinstance(current, HTTPException) and current.status_code in (
