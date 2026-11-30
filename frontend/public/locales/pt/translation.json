@@ -6340,6 +6340,7 @@
     "copied": "Copiado",
     "download": "Transferir",
     "ungroup": "Desagrupar",
+    "deleteGroup": "Excluir",
     "saveAs": "Guardar como...",
     "noDownloadPresetPathsHint": "Nenhuma pasta de gravação rápida configurada. Utilize a pasta de transferências predefinida.",
     "storyboardLine": "Célula {{index}}: {{content}}",
@@ -7003,7 +7004,8 @@
         "textToVideo": "Texto para vídeo",
         "imageToPrompt": "Imagem para instrução",
         "textToMusic": "Clonar áudio",
-        "textToMusicGen": "Texto para música"
+        "textToMusicGen": "Texto para música",
+        "textToVoiceDesign": "Texto para voz"
       },
       "placeholder": "Escreva uma ideia para uma história, cena ou personagem. Por exemplo: numa estação antiga, numa noite chuvosa, uma carta que chega tarde muda a decisão de todos.",
       "generatePlaceholder": "Descreva a história, cena, personagem, diálogo ou instrução criativa que pretende gerar…",
@@ -7016,7 +7018,8 @@
         "textToVideo": "Grupo de texto para vídeo",
         "imageToPrompt": "Grupo de imagem para pedido",
         "textToMusic": "Grupo de texto para música",
-        "cloneAudio": "Grupo de clonagem de voz"
+        "cloneAudio": "Grupo de clonagem de voz",
+        "textToVoiceDesign": "Grupo de texto para voz"
       },
       "detachUpstreamImage": "Desligar esta referência"
     },
@@ -7436,6 +7439,14 @@
       "copied": "Copiado",
       "copyFailed": "Falha ao copiar",
       "copyVoiceRef": "Copiar referência da voz",
+      "currentVoice": "Voz: {{name}}",
+      "voiceMissingShort": "Nenhuma",
+      "browseVoices": "Explorar biblioteca de vozes…",
+      "designVoice": "Descrever uma nova voz",
+      "uploadCloneVoice": "Clonar de uma gravação",
+      "backToSpeech": "Voltar à fala",
+      "quickDesignSave": "Salvar e usar aqui",
+      "quickVoiceApplied": "Usando a nova voz: {{name}}",
       "switchVoice": "Escolher voz"
     },
     "voiceRef": {
@@ -7450,6 +7461,18 @@
       "identityFallback": "Identidade"
     },
     "voiceModal": {
+      "deleteVoice": "Excluir \"{{name}}\"",
+      "deleteTitle": "Excluir a voz \"{{name}}\"?",
+      "deleteDescription": "Esta ação não pode ser desfeita. Os nós que usam esta voz precisarão de outra.",
+      "delete": "Excluir",
+      "deleted": "\"{{name}}\" excluída",
+      "deleteFailed": "Não foi possível excluir a voz. Tente novamente.",
+      "playPreview": "Ouvir \"{{name}}\"",
+      "pausePreview": "Pausar prévia",
+      "previewFailed": "Não foi possível reproduzir a prévia",
+      "noPreview": "Sem áudio de prévia",
+      "backToList": "Voltar às vozes",
+      "saveAndUse": "Salvar e usar",
       "title": "Escolher uma voz",
       "close": "Fechar",
       "tab": {

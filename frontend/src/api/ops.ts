@@ -2123,6 +2123,16 @@ export async function createFreezoneAudioVoice(
   return resp.data;
 }
 
+export async function deleteFreezoneAudioVoice(
+  project: string,
+  voiceId: string,
+): Promise<void> {
+  await apiClient(
+    `projects/${encodeURIComponent(project)}/freezone/audio/voices/${encodeURIComponent(voiceId)}`,
+    { method: "DELETE" },
+  );
+}
+
 const generatedAccountVoiceSchema = z.object({
   scope: z.literal("user_custom"),
   voice_id: z.string().regex(/^fv_[A-Za-z0-9_-]+$/),

@@ -12,17 +12,20 @@ import {
 import { createPortal } from 'react-dom';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Plus, Search, X, AudioWaveform } from 'lucide-react';
+import { ArrowLeft, Loader2, Pause, Play, Plus, Search, Trash2, X, AudioWaveform } from 'lucide-react';
 import { toast } from 'sonner';
 
 import type { AudioVoiceRef } from '@/features/canvas/domain/canvasNodes';
 import {
   createFreezoneAudioVoice,
+  deleteFreezoneAudioVoice,
   fetchFreezoneAudioReferences,
   saveGeneratedFreezoneAudioVoice,
 } from "@/api/ops";
 import { VoiceDesignDialog } from '@/components/assets/voice-design-dialog';
+import { confirmDialog } from '@/components/confirm-dialog-host';
 import { readUrl } from '@/lib/url-params';
+import { resolveMediaUrl } from '@/lib/media-url';
 import { CANVAS_NODE_INPUT_PLACEHOLDER_CLASS } from '@/features/canvas/ui/nodeFrameStyles';
 
 const PAGE_SIZE = 20;
@@ -83,6 +86,53 @@ export interface VoicePickResult {
   language?: string;
 }
 
+interface VoicePreview {
+  playingUrl: string | null;
+  toggle: (url: string) => void;
+  stop: () => void;
+}
+
+// 整个弹窗共用一个播放器：点另一条先停上一条，再点同一条暂停。
+function useVoicePreview(active: boolean): VoicePreview {
+  const { t } = useTranslation();
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingUrl, setPlayingUrl] = useState<string | null>(null);
+
+  const stop = useCallback(() => {
+    audioRef.current?.pause();
+    setPlayingUrl(null);
+  }, []);
+
+  const toggle = useCallback((url: string) => {
+    let audio = audioRef.current;
+    if (!audio) {
+      audio = new Audio();
+      audio.addEventListener('ended', () => setPlayingUrl(null));
+      audioRef.current = audio;
+    }
+    if (audio.src && audio.src.endsWith(url) && !audio.paused) {
+      audio.pause();
+      setPlayingUrl(null);
+      return;
+    }
+    audio.pause();
+    audio.src = url;
+    setPlayingUrl(url);
+    void audio.play().catch(() => {
+      setPlayingUrl((current) => (current === url ? null : current));
+      toast.error(t('node.voiceModal.previewFailed'));
+    });
+  }, [t]);
+
+  // 关闭弹窗 / 切到生成表单时停止试听。
+  useEffect(() => {
+    if (!active) stop();
+  }, [active, stop]);
+  useEffect(() => () => audioRef.current?.pause(), []);
+
+  return { playingUrl, toggle, stop };
+}
+
 interface VoiceSelectionModalProps {
   open: boolean;
   onClose: () => void;
@@ -99,12 +149,53 @@ export function VoiceSelectionModal({
   initialTab = 'library',
 }: VoiceSelectionModalProps) {
   const { t } = useTranslation();
-  const [designOpen, setDesignOpen] = useState(false);
+  // 「按描述生成」在同一个弹窗里切换成表单，不另开弹窗。
+  const [designing, setDesigning] = useState(false);
+  const savedVoiceRef = useRef<VoicePickResult | null>(null);
   const project = readUrl().project;
+  const preview = useVoicePreview(open && !designing);
   const [tab, setTab] = useState<TabId>('library');
   const [items, setItems] = useState<FreezoneAudioReferenceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const confirmingRef = useRef(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
+  const deleteVoice = useCallback(
+    async (item: FreezoneAudioReferenceItem, label: string) => {
+      const voiceId = item.voice_id ?? '';
+      const project = readUrl().project;
+      if (!voiceId || !project || deletingId) return;
+      confirmingRef.current = true;
+      const confirmed = await confirmDialog({
+        title: t('node.voiceModal.deleteTitle', { name: label }),
+        description: t('node.voiceModal.deleteDescription'),
+        confirmText: t('node.voiceModal.delete'),
+        confirmVariant: 'destructive',
+      }).finally(() => {
+        // 让确认框自己的 ESC 先处理完，再恢复弹窗的 ESC 关闭。
+        setTimeout(() => {
+          confirmingRef.current = false;
+        }, 0);
+      });
+      if (!confirmed) return;
+      setDeletingId(voiceId);
+      try {
+        await deleteFreezoneAudioVoice(project, voiceId);
+        toast.success(t('node.voiceModal.deleted', { name: label }));
+        await reloadRef.current();
+      } catch (err) {
+        toast.error(
+          err instanceof Error && err.message ? err.message : t('node.voiceModal.deleteFailed'),
+        );
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [deletingId, t],
+  );
 
   const reload = useCallback(async () => {
     const project = readUrl().project;
@@ -125,21 +216,25 @@ export function VoiceSelectionModal({
       setLoading(false);
     }
   }, [t]);
+  reloadRef.current = reload;
 
   // ESC 关闭
   useEffect(() => {
-    if (!open || designOpen) return;
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape' || confirmingRef.current) return;
+      if (designing) setDesigning(false);
+      else onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, designOpen, onClose]);
+  }, [open, designing, onClose]);
 
   // 打开时拉一次（音色库 + 我的音色共享同一份 references 数据）
   useEffect(() => {
     if (!open) return;
     setTab(initialTab);
+    setDesigning(false);
     void reload();
   }, [initialTab, open, reload]);
 
@@ -154,19 +249,28 @@ export function VoiceSelectionModal({
 
   const content = (
     <div
-      className={`fixed inset-0 z-[100] items-center justify-center bg-black/50 p-6 ${designOpen ? 'hidden' : 'flex'}`}
-      onClick={() => {
-        if (!designOpen) onClose();
-      }}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-6"
+      onClick={onClose}
     >
       <div
-        className="flex h-[620px] max-h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-[10px] border border-white/[0.14] bg-[#141518]/96 shadow-[0_18px_48px_rgba(0,0,0,0.48)]"
+        className="flex h-[620px] max-h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-[var(--ui-border-strong)] bg-[var(--ui-surface-modal)] shadow-[var(--ui-shadow-panel)]"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center justify-between px-5 pb-3 pt-4">
-          <h2 className="text-[15px] font-semibold text-text-dark">
-            {t('node.voiceModal.title')}
-          </h2>
+          {designing ? (
+            <button
+              type="button"
+              onClick={() => setDesigning(false)}
+              className="-ml-1.5 inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[15px] font-semibold text-text-dark transition-colors hover:bg-white/[0.06]"
+            >
+              <ArrowLeft className="h-4 w-4 text-text-muted" />
+              {t('node.voiceModal.backToList')}
+            </button>
+          ) : (
+            <h2 className="text-[15px] font-semibold text-text-dark">
+              {t('node.voiceModal.title')}
+            </h2>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -177,15 +281,54 @@ export function VoiceSelectionModal({
           </button>
         </header>
 
+        {designing && project ? (
+          <div className="ui-scrollbar min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <VoiceDesignDialog
+              project={project}
+              surface="canvas"
+              inline
+              compact
+              open
+              onOpenChange={(next) => {
+                if (!next) setDesigning(false);
+              }}
+              target={{
+                kind: 'account',
+                key: 'my-voices',
+                label: t('node.voiceModal.tab.mine'),
+                saveLabel: t('node.voiceModal.saveAndUse'),
+                onSave: async (input) => {
+                  const voice = await saveGeneratedFreezoneAudioVoice(project, input);
+                  savedVoiceRef.current = {
+                    ref: { scope: 'user_custom', voiceId: voice.voice_id },
+                    label: voice.label || voice.name,
+                  };
+                  return voice;
+                },
+                // 从选音色进来就是为了选用：保存后直接用上并关闭弹窗，不用回列表再找。
+                onSaved: () => {
+                  const saved = savedVoiceRef.current;
+                  savedVoiceRef.current = null;
+                  if (!saved) return;
+                  toast.success(t('node.audioPanel.quickVoiceApplied', { name: saved.label }));
+                  onPick(saved);
+                },
+              }}
+            />
+          </div>
+        ) : (
+        <>
         <div className="flex items-center justify-between pr-5">
           <TabsRow tab={tab} onChange={setTab} />
-          <button
-            type="button"
-            className="tap-button tap-button-quiet-primary"
-            onClick={() => setDesignOpen(true)}
-          >
-            {t('voiceDesign.entry')}
-          </button>
+          {project && (
+            <button
+              type="button"
+              className="tap-button"
+              onClick={() => setDesigning(true)}
+            >
+              {t('voiceDesign.entry')}
+            </button>
+          )}
         </div>
 
         {tab === 'library' ? (
@@ -195,6 +338,9 @@ export function VoiceSelectionModal({
             items={libraryItems}
             loading={loading}
             error={error}
+            preview={preview}
+            onDelete={deleteVoice}
+            deletingId={deletingId}
           />
         ) : (
           <MyVoicesTab
@@ -204,28 +350,14 @@ export function VoiceSelectionModal({
             loading={loading}
             error={error}
             onReload={reload}
+            preview={preview}
+            onDelete={deleteVoice}
+            deletingId={deletingId}
           />
         )}
+        </>
+        )}
       </div>
-      {project && (
-        <VoiceDesignDialog
-          project={project}
-          surface="canvas"
-          open={designOpen}
-          onOpenChange={setDesignOpen}
-          target={{
-            kind: 'account',
-            key: 'my-voices',
-            label: t('node.voiceModal.tab.mine'),
-            saveLabel: t('voiceDesign.saveAccount'),
-            onSave: (input) => saveGeneratedFreezoneAudioVoice(project, input),
-            onSaved: () => {
-              setTab('mine');
-              void reload();
-            },
-          }}
-        />
-      )}
     </div>
   );
 
@@ -258,8 +390,8 @@ function TabsRow({ tab, onChange }: TabsRowProps) {
             onClick={() => onChange(t.id)}
             className={`h-8 rounded-full px-3.5 text-[13px] font-medium transition-colors ${
               active
-                ? 'bg-[rgb(var(--accent-rgb))]/18 text-[rgb(var(--accent-rgb))]'
-                : 'text-text-muted/90 hover:bg-white/[0.06] hover:text-text-dark'
+                ? 'bg-white/[0.1] text-text-dark'
+                : 'text-text-dark/70 hover:bg-white/[0.06] hover:text-text-dark'
             }`}
           >
             {t.label}
@@ -275,6 +407,9 @@ function TabsRow({ tab, onChange }: TabsRowProps) {
 // ---------------------------------------------------------------------------
 
 interface LibraryTabProps {
+  preview: VoicePreview;
+  onDelete: (item: FreezoneAudioReferenceItem, label: string) => void;
+  deletingId: string | null;
   currentRef: AudioVoiceRef;
   onPick: (result: VoicePickResult) => void;
   items: FreezoneAudioReferenceItem[];
@@ -282,7 +417,16 @@ interface LibraryTabProps {
   error: string | null;
 }
 
-function LibraryTab({ currentRef, onPick, items, loading, error }: LibraryTabProps) {
+function LibraryTab({
+  currentRef,
+  onPick,
+  items,
+  loading,
+  error,
+  preview,
+  onDelete,
+  deletingId,
+}: LibraryTabProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -360,6 +504,15 @@ function LibraryTab({ currentRef, onPick, items, loading, error }: LibraryTabPro
                 language={item.language ?? null}
                 gender={readGender(item)}
                 isActive={isActive}
+                previewUrl={previewUrlOf(item)}
+                preview={preview}
+                // 只有账号级「我的音色」能删；角色/解说人声线属于项目设定，不在这里删。
+                onDelete={
+                  item.scope === 'user_custom' && item.voice_id
+                    ? () => onDelete(item, item.label ?? describeVoiceRef(ref, t))
+                    : undefined
+                }
+                deleting={!!item.voice_id && deletingId === item.voice_id}
                 onSelect={() =>
                   onPick({
                     ref,
@@ -387,6 +540,9 @@ function LibraryTab({ currentRef, onPick, items, loading, error }: LibraryTabPro
 // ---------------------------------------------------------------------------
 
 interface MyVoicesTabProps {
+  preview: VoicePreview;
+  onDelete: (item: FreezoneAudioReferenceItem, label: string) => void;
+  deletingId: string | null;
   currentRef: AudioVoiceRef;
   onPick: (result: VoicePickResult) => void;
   items: FreezoneAudioReferenceItem[];
@@ -402,6 +558,9 @@ function MyVoicesTab({
   loading,
   error,
   onReload,
+  preview,
+  onDelete,
+  deletingId,
 }: MyVoicesTabProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -490,7 +649,7 @@ function MyVoicesTab({
           type="button"
           onClick={handleClone}
           disabled={uploading}
-          className="inline-flex h-9 items-center gap-1 rounded-full border border-[rgb(var(--accent-rgb))]/35 bg-[rgb(var(--accent-rgb))]/12 px-3.5 text-[13px] font-medium text-[rgb(var(--accent-rgb))] transition-colors hover:bg-[rgb(var(--accent-rgb))]/20 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-9 items-center gap-1 rounded-full px-3.5 text-[13px] font-medium border border-white/[0.12] bg-white/[0.06] text-text-dark transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {uploading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -543,6 +702,10 @@ function MyVoicesTab({
                 language={item.language ?? null}
                 gender={readGender(item)}
                 isActive={isActive}
+                previewUrl={previewUrlOf(item)}
+                preview={preview}
+                onDelete={voiceId ? () => onDelete(item, label) : undefined}
+                deleting={!!voiceId && deletingId === voiceId}
                 onSelect={() =>
                   onPick({
                     ref,
@@ -629,16 +792,62 @@ interface VoiceRowProps {
   language: string | null;
   gender: string | null;
   isActive: boolean;
+  previewUrl: string | null;
+  preview: VoicePreview;
+  onDelete?: () => void;
+  deleting?: boolean;
   onSelect: () => void;
 }
 
-function VoiceRow({ title, language, gender, isActive, onSelect }: VoiceRowProps) {
+function previewUrlOf(item: FreezoneAudioReferenceItem): string | null {
+  const raw =
+    (typeof item.url === 'string' && item.url) ||
+    (typeof item.preview_url === 'string' && item.preview_url) ||
+    null;
+  return resolveMediaUrl(raw);
+}
+
+function VoiceRow({
+  title,
+  language,
+  gender,
+  isActive,
+  previewUrl,
+  preview,
+  onDelete,
+  deleting = false,
+  onSelect,
+}: VoiceRowProps) {
   const { t } = useTranslation();
+  const playing = previewUrl !== null && preview.playingUrl === previewUrl;
   return (
-    <div className="flex h-[52px] items-center gap-3 rounded-[10px] border border-white/[0.06] bg-white/[0.035] px-3 transition-colors hover:border-white/[0.1] hover:bg-white/[0.055]">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-white/[0.06]">
-        <AudioWaveform className="h-4 w-4 text-text-muted/90" />
-      </div>
+    <div className="group flex h-[52px] items-center gap-3 rounded-[10px] border border-white/[0.06] bg-white/[0.035] px-3 transition-colors hover:border-white/[0.1] hover:bg-white/[0.055]">
+      {previewUrl ? (
+        <button
+          type="button"
+          onClick={() => preview.toggle(previewUrl)}
+          aria-label={t(playing ? 'node.voiceModal.pausePreview' : 'node.voiceModal.playPreview', { name: title })}
+          title={t(playing ? 'node.voiceModal.pausePreview' : 'node.voiceModal.playPreview', { name: title })}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] transition-colors ${
+            playing
+              ? 'bg-white/[0.14] text-text-dark'
+              : 'bg-white/[0.06] text-text-muted/90 hover:bg-white/[0.1] hover:text-text-dark'
+          }`}
+        >
+          {playing ? (
+            <Pause className="h-4 w-4" fill="currentColor" />
+          ) : (
+            <Play className="h-4 w-4 translate-x-[1px]" fill="currentColor" />
+          )}
+        </button>
+      ) : (
+        <div
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-white/[0.06]"
+          title={t('node.voiceModal.noPreview')}
+        >
+          <AudioWaveform className="h-4 w-4 text-text-muted/50" />
+        </div>
+      )}
       <div className="min-w-0 flex-1 truncate text-[14px] font-medium text-text-dark">
         {title}
       </div>
@@ -650,6 +859,27 @@ function VoiceRow({ title, language, gender, isActive, onSelect }: VoiceRowProps
           <span className="rounded bg-white/[0.06] px-1.5 py-0.5">{gender}</span>
         )}
       </div>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={() => {
+            if (previewUrl && preview.playingUrl === previewUrl) preview.stop();
+            onDelete();
+          }}
+          disabled={deleting}
+          aria-label={t('node.voiceModal.deleteVoice', { name: title })}
+          title={t('node.voiceModal.deleteVoice', { name: title })}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-300 focus-visible:opacity-100 disabled:cursor-default ${
+            deleting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          {deleting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Trash2 className="h-3.5 w-3.5" />
+          )}
+        </button>
+      )}
       <button
         type="button"
         onClick={onSelect}
@@ -657,7 +887,7 @@ function VoiceRow({ title, language, gender, isActive, onSelect }: VoiceRowProps
         className={`ml-1 inline-flex h-7 shrink-0 items-center justify-center rounded-full px-4 text-[12px] font-medium transition-colors ${
           isActive
             ? 'cursor-default bg-white/[0.08] text-text-muted'
-            : 'bg-[rgb(var(--accent-rgb))] text-bg-dark hover:bg-[rgb(var(--accent-rgb))]/90'
+            : 'bg-text-dark text-bg-dark hover:bg-text-dark/90'
         }`}
       >
         {isActive ? t('node.voiceModal.selected') : t('node.voiceModal.select')}
@@ -688,7 +918,7 @@ function EmptyState({ onClone }: { onClone: () => void }) {
       <button
         type="button"
         onClick={onClone}
-        className="inline-flex h-8 items-center gap-1 rounded-full border border-[rgb(var(--accent-rgb))]/35 bg-[rgb(var(--accent-rgb))]/12 px-3 text-[12px] font-medium text-[rgb(var(--accent-rgb))] transition-colors hover:bg-[rgb(var(--accent-rgb))]/20"
+        className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-medium border border-white/[0.12] bg-white/[0.06] text-text-dark transition-colors hover:border-white/[0.18] hover:bg-white/[0.1]"
       >
         <Plus className="h-3 w-3" />
         {t('node.voiceModal.clone')}
@@ -775,7 +1005,7 @@ function PaginationButton({
       disabled={disabled}
       className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-[12px] transition-colors ${
         active
-          ? 'bg-[rgb(var(--accent-rgb))]/18 text-[rgb(var(--accent-rgb))]'
+          ? 'bg-white/[0.1] text-text-dark'
           : 'text-text-dark/85 hover:bg-white/[0.06] hover:text-text-dark'
       } ${disabled ? 'cursor-not-allowed opacity-40 hover:bg-transparent' : ''}`}
     >

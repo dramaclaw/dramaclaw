@@ -103,6 +103,11 @@ export const AudioNode = memo(({ id, data, selected, width, height }: AudioNodeP
   const updateNodeData = useCanvasStore((state) => state.updateNodeData);
   const { isGenerating, task } = useNodeGenerationTaskState(data);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
+  // 面板「声线生成」页签进行中时，卡片同样显示进度（声线任务不写节点数据）。
+  const [voiceDesignStartedAt, setVoiceDesignStartedAt] = useState<number | null>(null);
+  const handleVoiceDesignGenerating = useCallback((generating: boolean) => {
+    setVoiceDesignStartedAt((prev) => (generating ? prev ?? Date.now() : null));
+  }, []);
   const [voicePickerInitialTab, setVoicePickerInitialTab] = useState<'library' | 'mine'>('library');
   // 重试用与面板提交同一套生成逻辑（hook）。
   const { generate } = useAudioGeneration(id, data);
@@ -386,9 +391,9 @@ export const AudioNode = memo(({ id, data, selected, width, height }: AudioNodeP
       <div
         className={`relative flex h-full w-full items-center justify-center ${audioSource ? 'overflow-hidden' : 'overflow-visible'} rounded-[var(--node-radius)] border ${CANVAS_NODE_PANEL_SURFACE_CLASS} transition-colors ${cardToneClass}`}
       >
-        {isGenerating ? (
+        {isGenerating || voiceDesignStartedAt !== null ? (
           <NodeGenerationOverlay
-            startedAt={data.generationStartedAt ?? null}
+            startedAt={isGenerating ? data.generationStartedAt ?? null : voiceDesignStartedAt}
             hasBackground={false}
           />
         ) : audioSource ? (
@@ -450,8 +455,15 @@ export const AudioNode = memo(({ id, data, selected, width, height }: AudioNodeP
       {/* 节点一旦有音频内容（手动上传 or TTS 合成），就不再展示底部操作区 ——
           这条规则覆盖手动上传 / TTS 合成完成两种情况。
           想要重新合成只能先清掉音频（暂时通过删节点重建）。 */}
-      {selected && !isBoxSelecting && !data.audioUrl && (
-        <AudioOperationsPanel nodeId={id} data={data} />
+      {/* 声线生成进行中时取消选中也保留面板（隐藏），让它继续轮询任务、卡片继续显示进度。 */}
+      {!data.audioUrl && (voiceDesignStartedAt !== null || (selected && !isBoxSelecting)) && (
+        <div className={selected && !isBoxSelecting ? 'contents' : 'hidden'}>
+          <AudioOperationsPanel
+            nodeId={id}
+            data={data}
+            onVoiceDesignGeneratingChange={handleVoiceDesignGenerating}
+          />
+        </div>
       )}
       {data.audioKind !== 'music' && (
         <VoiceSelectionModal
