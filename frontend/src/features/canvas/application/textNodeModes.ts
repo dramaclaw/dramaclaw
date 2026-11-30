@@ -6,6 +6,8 @@ import {
   type UploadImageNodeData,
   type VideoNodeData,
 } from '@/features/canvas/domain/canvasNodes';
+import i18n from 'i18next';
+
 import { useCanvasStore } from '@/stores/canvasStore';
 
 /** 「图片反推提示词」的默认指令（文本节点 instruction 的占位/默认值）。 */
@@ -162,12 +164,13 @@ export function spawnTextNodeAudio(
       : { audioKind };
   const newNodeId = store.addNode(CANVAS_NODE_TYPES.audio, position, seedData);
   store.addEdge(nodeId, newNodeId);
-  const label =
+  const label = i18n.t(
     audioKind === 'music'
-      ? '文字生成音乐组'
+      ? 'node.textNode.group.textToMusic'
       : audioKind === 'voiceDesign'
-        ? '文生音色组'
-        : '克隆音频组';
+        ? 'node.textNode.group.textToVoiceDesign'
+        : 'node.textNode.group.cloneAudio',
+  );
   useCanvasStore.getState().autoGroupSpawn(nodeId, [newNodeId], { label });
   return newNodeId;
 }
