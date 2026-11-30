@@ -527,7 +527,7 @@ from novelvideo.video_billing import (
     probe_total_video_duration_seconds,
     probe_video_duration_seconds,
 )
-from novelvideo.task_state import get_task_manager
+from novelvideo.task_state import get_task_manager, read_task_failure_details
 from novelvideo.utils.background_anchor import copy_to_beat_selected_background
 from novelvideo.utils.document_parsers import count_billable_text_chars
 from novelvideo.utils.path_resolver import (
@@ -18292,28 +18292,24 @@ async def get_canvas_workflow_run(
         )
         if run is None:
             raise HTTPException(404, "workflow run not found")
-        # The task record holds the cause of a failed action; the summary degrades without it.
-        task_keys = sorted(
-            {
-                action["task_key"]
-                for action in run.get("actions") or []
-                if action.get("status") in {"failed", "blocked"} and action.get("task_key")
-            }
-        )
+        if not wait_seconds and view != "summary":
+            return {"ok": True, "data": run}
+        task_keys = sorted({
+            action["task_key"]
+            for action in run.get("actions") or []
+            if action.get("status") in {"failed", "blocked"} and action.get("task_key")
+        })
         tasks_by_key = {}
         if task_keys:
             try:
-                tasks = await asyncio.to_thread(
-                    get_task_manager().get_tasks_for_project, ctx, task_keys, include_logs=False
+                tasks_by_key = await workflow_read_executor().run(
+                    "failed_task_detail", read_task_failure_details, get_task_manager(), ctx, task_keys
                 )
-                tasks_by_key = {
-                    key: {"error": task.error, "metadata": task.metadata}
-                    for key, task in tasks.items()
-                }
+            except WorkflowReadBusy:
+                raise
             except Exception:
-                logger.warning(
-                    "Could not read task records for workflow run %s", run_id, exc_info=True
-                )
+                # The executor records the sanitized cause. Stored run errors remain available.
+                pass
         summary = summarize_workflow_run(run, tasks_by_key=tasks_by_key)
         changed = bool(token and summary["observation_token"] != token)
         remaining = deadline - asyncio.get_running_loop().time()

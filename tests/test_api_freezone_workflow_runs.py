@@ -6388,15 +6388,16 @@ def test_run_summary_joins_the_task_record_for_failure_reasons(
         "run_id": created["run_id"], "task_key": task_key, "job_id": "job-1",
         "exception": "MediaRelayConfigError",
     }
-    assert {task_key} in requested
+    assert requested == [{task_key}]
     # The stored record that the canvas reads is not rewritten.
     full = workflow_run_client.get(f"{base}/{created['run_id']}").json()["data"]
     assert full["actions"][0]["error"] == "视频生成失败"
     assert full["actions"][0]["error_category"] == "execution"
+    assert requested == [{task_key}]
 
 
 def test_run_summary_survives_an_unavailable_task_record(
-    workflow_run_client: TestClient, monkeypatch
+    workflow_run_client: TestClient, monkeypatch, caplog
 ) -> None:
     from novelvideo.api.routes import freezone
 
@@ -6416,13 +6417,40 @@ def test_run_summary_survives_an_unavailable_task_record(
         },
     )
 
+    from novelvideo.task_state import TaskStateManager
+    monkeypatch.setattr(freezone, "get_task_manager", TaskStateManager)
+    db_path = workflow_run_client.state_dir / "data.db"
+    with sqlite3.connect(db_path) as db:
+        version = db.execute("PRAGMA data_version").fetchone()
+        response = workflow_run_client.get(f"{base}/{created['run_id']}?view=summary")
+        assert response.status_code == 200
+        assert db.execute("PRAGMA data_version").fetchone() == version
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='task_states'").fetchone()
+        # A pre-upgrade table must be safe to query without schema migrations or GC.
+        db.execute("CREATE TABLE task_states(task_key, project_id, error, expires_at, result_json)")
+        db.execute(
+            "INSERT INTO task_states VALUES(?,?,?,?,?)",
+            ("task:freezone_video_generate:project:proj_demo:0:video-1", "proj_demo",
+             "recorded task failure", None, '{"task_metadata":{"failure_kind":"configuration"}}'),
+        )
+        db.execute("INSERT INTO task_states VALUES('unrelated','proj_demo','stale','2000',NULL)")
+        db.commit()
+        version = db.execute("PRAGMA data_version").fetchone()
+        response = workflow_run_client.get(f"{base}/{created['run_id']}?view=summary")
+        assert response.json()["data"]["problems"][0]["error_category"] == "configuration"
+        assert db.execute("PRAGMA data_version").fetchone() == version
+
     class Manager:
         def get_tasks_for_project(self, *_args, **_kwargs):
-            raise RuntimeError("task store unavailable")
+            raise RuntimeError("task store unavailable token=synthetic-secret")
 
     monkeypatch.setattr(freezone, "get_task_manager", lambda: Manager())
     response = workflow_run_client.get(f"{base}/{created['run_id']}?view=summary")
     assert response.status_code == 200, response.text
+    assert "synthetic-secret" not in caplog.text
+    assert "stage=failed_task_detail" in caplog.text
+    assert response.headers["x-request-id"] in caplog.text
+    assert created["run_id"] in caplog.text
     (problem,) = response.json()["data"]["problems"]
     assert problem["error_category"] == "execution"
     assert problem["fixable_by"] == "unknown"
