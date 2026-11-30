@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import tempfile
 import time
 from contextlib import contextmanager
@@ -170,6 +171,41 @@ def _safe_voice_name(value: str) -> str:
     return re.sub(r"[\x00-\x1f]", "", str(value or "").strip())[:80] or "未命名音色"
 
 
+class DuplicateVoiceNameError(ValueError):
+    """同一账号下「我的音色」名称必须唯一。"""
+
+    def __init__(self, name: str):
+        super().__init__(f"已有同名音色「{name}」，请换一个名称")
+        self.name = name
+
+
+def _voice_name_key(value: str) -> str:
+    return _safe_voice_name(value).casefold()
+
+
+def _taken_voice_names(records: list[dict]) -> set[str]:
+    return {
+        _voice_name_key(str(record.get("name") or record.get("label") or ""))
+        for record in records
+    }
+
+
+def user_audio_voice_name_taken(username: str, name: str) -> bool:
+    return _voice_name_key(name) in _taken_voice_names(
+        _load_user_voice_records(username)
+    )
+
+
+def _unique_voice_name(name: str, taken: set[str]) -> str:
+    """重名时自动加序号：「可莉」→「可莉 (2)」→「可莉 (3)」。"""
+    base = _safe_voice_name(name)
+    candidate, index = base, 2
+    while _voice_name_key(candidate) in taken:
+        candidate = f"{base[:74]} ({index})"
+        index += 1
+    return candidate
+
+
 def _safe_extension(filename: str | None) -> str:
     suffix = Path(str(filename or "")).suffix.lower()
     if suffix not in USER_VOICE_EXTENSIONS:
@@ -325,12 +361,25 @@ def create_user_audio_voice(
     content: bytes,
     mime_type: str = "",
     save_identity: dict[str, str] | None = None,
+    auto_rename: bool = False,
 ) -> dict:
+    """写入账号级音色。
+
+    名称在账号锁内校验：`auto_rename=True`（上传克隆，名字取自文件名、用户没机会改）
+    时重名自动加序号；否则重名抛 `DuplicateVoiceNameError`（手动保存，提示用户改名）。
+    选名与写入同在一把锁里，并发同名上传不会互相撞名。
+    """
     if not content:
         raise ValueError("voice audio file is empty")
     extension = _safe_extension(filename)
     with _user_audio_voice_lock(username):
         records = _load_user_voice_records(username, strict=True)
+        taken = _taken_voice_names(records)
+        safe_name = _safe_voice_name(name)
+        if auto_rename:
+            safe_name = _unique_voice_name(safe_name, taken)
+        elif _voice_name_key(safe_name) in taken:
+            raise DuplicateVoiceNameError(safe_name)
         voice_id = f"fv_{uuid.uuid4().hex[:16]}"
         rel_path = f"_account/freezone/audio/voices/{voice_id}/reference{extension}"
         abs_path = Path(OUTPUT_DIR) / username / rel_path
@@ -338,7 +387,7 @@ def create_user_audio_voice(
         now = _utc_now()
         record = {
             "voice_id": voice_id,
-            "name": _safe_voice_name(name),
+            "name": safe_name,
             "path": rel_path,
             "sha256": file_sha256(abs_path),
             "duration_ms": _duration_ms(abs_path),
@@ -352,6 +401,28 @@ def create_user_audio_voice(
         records.append(record)
         _write_user_voice_records(username, records)
         return public_user_voice_payload(username, record)
+
+
+def delete_user_audio_voice(username: str, voice_id: str) -> bool:
+    """删除账号级音色：先从索引摘掉，再删它自己的音频目录。
+
+    返回 False 表示没有这个音色。引用它的节点之后会按「音色缺失」处理，需要重新选择。
+    """
+    target = str(voice_id or "").strip()
+    if not target:
+        return False
+    with _user_audio_voice_lock(username):
+        records = _load_user_voice_records(username, strict=True)
+        remaining = [r for r in records if str(r.get("voice_id") or "") != target]
+        if len(remaining) == len(records):
+            return False
+        _write_user_voice_records(username, remaining)
+    voices_root = user_audio_voices_dir(username).resolve()
+    voice_dir = (voices_root / target).resolve()
+    # voice_id 来自请求，只删音色库目录下、恰好以它命名的那一层。
+    if voice_dir.parent == voices_root and voice_dir.is_dir():
+        shutil.rmtree(voice_dir, ignore_errors=True)
+    return True
 
 
 def resolve_user_audio_voice(

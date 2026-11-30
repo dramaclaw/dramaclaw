@@ -87,8 +87,8 @@ describe("AudioOperationsPanel music advanced settings", () => {
   it("does not show the 高级设置 button for speech (clone) audio nodes", () => {
     renderPanel({ audioKind: "speech" });
     expect(screen.queryByTitle("高级设置")).toBeNull();
-    // 语音模式保留「音色设置」
-    expect(screen.getByTitle("音色设置")).toBeTruthy();
+    // 语音模式在面板顶部常驻当前音色入口
+    expect(screen.getByRole("button", { name: /^音色：/ })).toBeTruthy();
   });
 
   // 回归：音频节点引用了非空文本节点时，应允许提交——但不把内容灌进生成器文本框。

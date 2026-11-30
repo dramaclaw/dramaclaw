@@ -2886,6 +2886,21 @@ export const NodeActionToolbar = memo(
                       {t("nodeToolbar.ungroup")}
                     </UiChipButton>
                   )}
+                  {isUngroupableGroup && (
+                    // 删除整组：组框连同里面的节点一起删，可 Ctrl+Z 撤销。
+                    <UiChipButton
+                      key="group-delete"
+                      className={`${TOOLBAR_TEXT_BUTTON_CLASS} hover:!border-red-400/60 hover:!bg-red-500/20 hover:!text-red-200`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        closeDownloadMenu();
+                        useCanvasStore.getState().deleteNodes([nodeId]);
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("nodeToolbar.deleteGroup")}
+                    </UiChipButton>
+                  )}
                 </>
               );
             })()}

@@ -116,6 +116,34 @@ describe('textNodeModes（文本节点能力派生）', () => {
     });
   });
 
+  it('textToVoiceDesign：派生打开音色表单的语音节点，成组「文生音色组」，本节点回到编辑', () => {
+    const result = applyTextNodeMode('txt-1', 'textToVoiceDesign');
+    expect(result.enterEdit).toBe(true);
+    expect(nodeById(result.spawnedNodeId)).toMatchObject({
+      type: CANVAS_NODE_TYPES.audio,
+      data: expect.objectContaining({ audioKind: 'speech', voiceDesignOpen: true }),
+    });
+    expect(hasEdge('txt-1', result.spawnedNodeId)).toBe(true);
+    const group = useCanvasStore
+      .getState()
+      .nodes.find((node) => node.type === CANVAS_NODE_TYPES.group);
+    expect(group?.data).toMatchObject({ label: '文生音色组' });
+    expect(nodeById('txt-1')?.data).toMatchObject({ mode: 'writing', pickerDismissed: true });
+  });
+
+  it('派生的音频节点总在文本节点右侧（数据从左往右流）', () => {
+    // 视口只露出文本节点本身：通用落点会把新节点退到下方/左侧。
+    useCanvasStore.setState({
+      currentViewport: { x: -400, y: -200, zoom: 1 },
+      canvasViewportSize: { width: 400, height: 300 },
+    });
+    const result = applyTextNodeMode('txt-1', 'textToVoiceDesign');
+    const text = useCanvasStore.getState().nodes.find((n) => n.id === 'txt-1')!;
+    const audio = nodeById(result.spawnedNodeId)!;
+    expect(audio.position.x).toBeGreaterThan(text.position.x);
+    expect(audio.position.y).toBe(text.position.y);
+  });
+
   it('writing：只切 mode，不派生任何节点', () => {
     const before = useCanvasStore.getState().nodes.length;
     const result = applyTextNodeMode('txt-1', 'writing');
