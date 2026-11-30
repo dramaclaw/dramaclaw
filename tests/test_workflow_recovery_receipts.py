@@ -6,7 +6,6 @@ import os
 import signal
 import sqlite3
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
