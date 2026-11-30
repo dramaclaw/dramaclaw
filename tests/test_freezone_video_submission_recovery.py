@@ -3,7 +3,7 @@ import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -200,16 +200,27 @@ async def test_poll_confirmed_failure_is_durable(
     monkeypatch.setattr(
         video, "_reserve_video_model_call", AsyncMock(return_value="reservation")
     )
+
+    class WorkerDied(BaseException):
+        pass
+
+    refund = AsyncMock(side_effect=[WorkerDied(), None])
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
     receipt = tmp_path / "job.json"
-    for _ in range(2):
-        outcome = await model.generate(
-            image_path=None,
-            prompt="cup",
-            output_path=str(tmp_path / "job.mp4"),
-            video_resume={"root_task_id": "order"},
-            accepted_job_receipt=receipt,
-        )
-        assert outcome.status == video.VideoGenStatus.FAILED
+    args = dict(
+        image_path=None,
+        prompt="cup",
+        output_path=str(tmp_path / "job.mp4"),
+        video_resume={"root_task_id": "order"},
+        accepted_job_receipt=receipt,
+    )
+    with pytest.raises(WorkerDied):
+        await model.generate(**args)
+    result = await model.generate(**args)
+    assert result.status == video.VideoGenStatus.FAILED
+    assert refund.await_count == 2
+    assert refund.await_args.args == ("reservation",)
+    assert refund.await_args.kwargs["provider_task_id"] == "provider-1"
     assert json.loads(receipt.read_text())["delivery_state"] == terminal
     submit.assert_awaited_once()
     poll.assert_awaited_once()
@@ -271,6 +282,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         payload=dict(
             job_id="job",
             prompt="red cup",
+            node_id="node",
             backend="newapi_video-model",
             video_submission_version=1,
         ),
@@ -361,6 +373,32 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         ]
         == row.metadata["video_recovery_digest"]
     )
+    from novelvideo.freezone.canvas_lock import CanvasLockBusy
+    from novelvideo.freezone import history
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "novelvideo.freezone.history._history_write_lock",
+            Mock(side_effect=asyncio.CancelledError),
+        )
+        assert await reconcile_freezone_video_job(**args) == dict(
+            status="pending", task_id=task.task_id
+        )
+    assert json.loads(path.read_text())["delivery_state"] == "completed"
+    parked = manager.get_task_for_project(ctx, task_type, 0, scope="job")
+    assert parked.metadata["provider_task_id"] == "upstream-1"
+
+    write_lock = history._history_write_lock
+    with monkeypatch.context() as patch:
+
+        def release_after_contention(*args):
+            patch.setattr(history, "_history_write_lock", write_lock)
+            raise CanvasLockBusy("history")
+
+        patch.setattr(history, "_history_write_lock", release_after_contention)
+        assert await reconcile_freezone_video_job(**args) == dict(
+            status="completed", task_id=task.task_id
+        )
     for _ in range(2):
         assert await reconcile_freezone_video_job(**args) == dict(
             status="completed", task_id=task.task_id
@@ -368,6 +406,10 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     row = manager.get_task_for_project(ctx, task_type, 0, scope="job")
     assert row.status == "completed"
     assert row.metadata["operation_status"] == "delivered"
+    records = history.read_generation_history(
+        project_dir=ctx.output_dir, canvas_id="default", node_id="node"
+    )
+    assert [record["id"] for record in records] == ["freezone_video_gen:job"]
     assert Path(row.result["output_path"]).read_bytes() == b"archived-video"
     with pytest.raises(ValueError, match="conflicts with the recorded acceptance"):
         await reconcile_freezone_video_job(

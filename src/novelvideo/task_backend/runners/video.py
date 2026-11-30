@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,7 @@ def _append_freezone_video_node_history(
     job_id: str,
     result: dict[str, Any] | None = None,
     error: str | None = None,
+    deduplicate: bool = False,
 ) -> dict[str, Any] | None:
     node_id = str(payload.get("node_id") or "").strip()
     if not node_id:
@@ -95,8 +97,34 @@ def _append_freezone_video_node_history(
         canvas_id=str(payload.get("canvas_id") or "default"),
         node_id=node_id,
         record=record,
-        idempotency_key=record["id"] if result else None,
+        idempotency_key=record["id"] if deduplicate else None,
     )
+
+
+async def _append_delivered_video_history(receipt_path: Path | None, **fields):
+    from novelvideo.freezone.canvas_lock import CanvasLockBusy
+    from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+    if receipt_path is None:
+        return _append_freezone_video_node_history(**fields)
+    try:
+        while True:
+            try:
+                return await asyncio.to_thread(
+                    _append_freezone_video_node_history, deduplicate=True, **fields
+                )
+            except CanvasLockBusy:
+                # Retry only the local index. The video and its checksum are
+                # already durable, and the task's normal timeout remains active.
+                await asyncio.sleep(0.25)
+    except asyncio.CancelledError:
+        try:
+            provider_task_id = json.loads(receipt_path.read_bytes())["task_id"]
+        except (OSError, ValueError, KeyError, TypeError):
+            provider_task_id = ""
+        raise VideoSubmissionUnknown(
+            receipt_path, "delivery_history_pending", provider_task_id=provider_task_id
+        ) from None
 
 
 async def _run_single_video_async(
@@ -1017,7 +1045,8 @@ async def _run_freezone_video_gen_async(
                 exc,
             )
             result["gif_enqueue_error"] = "GIF 转换任务未能启动，请重试转换。"
-    history_record = _append_freezone_video_node_history(
+    history_record = await _append_delivered_video_history(
+        submission_kwargs["accepted_job_receipt"] if envelope.get("__video_resume") else None,
         ctx=ctx,
         project_dir=project_dir,
         payload=payload,

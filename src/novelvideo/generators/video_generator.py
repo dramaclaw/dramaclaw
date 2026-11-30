@@ -3132,6 +3132,16 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     "failed",
                     "cancelled",
                 }:
+                    # The worker may have died between recording the provider's
+                    # terminal outcome and releasing its reservation.
+                    if reservation_id:
+                        await _refund_video_model_call(
+                            reservation_id,
+                            source="newapi_video_generation",
+                            error="Video provider reported a terminal failure",
+                            provider_request_id=provider_request_id,
+                            provider_task_id=task_id,
+                        )
                     return VideoGenResult(
                         status=VideoGenStatus.FAILED,
                         task_id=task_id,
