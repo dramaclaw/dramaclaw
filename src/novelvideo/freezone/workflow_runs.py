@@ -997,11 +997,12 @@ def bind_workflow_media_task(
     job_id: str,
     task_type: str,
     task_key: str,
+    receipt_task_id: str | None = None,
 ) -> None:
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = conn.execute(
-            """SELECT task_key FROM workflow_run_actions
+            """SELECT task_key, receipt_task_id FROM workflow_run_actions
                WHERE run_id = ? AND node_id = ? AND COALESCE(product_operation_id, '') = ?
                  AND media_request_fingerprint IS NOT NULL AND job_id = ?
                  AND task_type = ?
@@ -1012,13 +1013,15 @@ def bind_workflow_media_task(
                  ))""",
             (run_id, node_id, operation_id, job_id, task_type, operation_id),
         ).fetchone()
-        if current is None or current["task_key"] not in (None, task_key):
+        if (current is None or current["task_key"] not in (None, task_key)
+                or (receipt_task_id and current["receipt_task_id"] not in (None, receipt_task_id))):
             raise ValueError("workflow media task claim changed")
         conn.execute(
-            """UPDATE workflow_run_actions SET task_key = ?
+            """UPDATE workflow_run_actions
+               SET task_key = ?, receipt_task_id = COALESCE(receipt_task_id, ?)
                WHERE run_id = ? AND node_id = ? AND COALESCE(product_operation_id, '') = ?
                  AND job_id = ? AND task_type = ?""",
-            (task_key, run_id, node_id, operation_id, job_id, task_type),
+            (task_key, receipt_task_id, run_id, node_id, operation_id, job_id, task_type),
         )
 
 
@@ -1035,7 +1038,7 @@ def renew_workflow_media_claim(
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
         updated = conn.execute(
-            """UPDATE workflow_run_actions SET media_claimed_at = ?
+            """UPDATE workflow_run_actions SET media_claimed_at = ?, receipt_task_id = NULL
                WHERE run_id = ? AND node_id = ? AND COALESCE(product_operation_id, '') = ?
                  AND job_id = ? AND media_claimed_at = ?
                  AND status IN ('pending', 'running')
@@ -1099,7 +1102,7 @@ def reclaim_failed_workflow_media_action(
         claimed_at = time.time()
         conn.execute(
             """UPDATE workflow_run_actions
-               SET job_id = ?, task_key = ?, media_claimed_at = ?,
+               SET job_id = ?, task_key = ?, media_claimed_at = ?, receipt_task_id = NULL,
                    media_claim_retry_count = retry_count
                WHERE run_id = ? AND node_id = ? AND action = ?""",
             (

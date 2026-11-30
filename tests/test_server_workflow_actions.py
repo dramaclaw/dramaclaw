@@ -1677,6 +1677,13 @@ async def test_video_reconciliation_keeps_canvas_busy_and_observes_original_rece
     # A worker may exit before persisting the workflow's wait phase. A later
     # canvas edit must not hide the already accepted task or force a fresh POST.
     host.data["count"] = 2
+    read_status = host.task_status
+
+    async def original_job_status(task):
+        # A collected snapshot is visible only through the per-node receipt.
+        return await read_status(task) if task.get("node_id") == "n" else None
+
+    host.task_status = original_job_status
     assert await run("generate_video", existing_task=host.task) == {"status": "awaiting_reconciliation"}
     parked = {**host.task, "awaiting_reconciliation": True}
     host.statuses = [None]

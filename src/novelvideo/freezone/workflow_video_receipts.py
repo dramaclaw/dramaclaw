@@ -76,7 +76,7 @@ def _delivered_video_url(ctx, canvas_id, action, receipt):
     return make_static_url_for_context(ctx, output.relative_to(project_dir).as_posix())
 
 
-def archived_video_status(ctx, canvas_id, action, manager):
+def archived_video_status(ctx, canvas_id, action, manager, *, include_pending=False):
     task_type = action.get("task_type")
     job_id = action.get("job_id") or ""
     if task_type != "freezone_video_gen" or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,199}", job_id):
@@ -96,4 +96,9 @@ def archived_video_status(ctx, canvas_id, action, manager):
     expired = getattr(manager, "get_expired_video_review_for_project", None)
     if root_task_id and expired and expired(ctx, job_id=job_id, task_id=root_task_id):
         return {"status": "failed", "error": "VIDEO_REVIEW_EXPIRED"}
+    if (include_pending and receipt and receipt.get("resume")
+            and (receipt.get("state") == "submitting" or receipt.get("task_id"))):
+        # Only a bound submission intent or provider receipt proves a possible
+        # external call. A queue binding alone may precede the worker starting.
+        return {"status": "running", "awaiting_reconciliation": True, "receipt_task_id": root_task_id}
     return None

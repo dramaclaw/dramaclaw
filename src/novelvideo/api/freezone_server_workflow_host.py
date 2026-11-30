@@ -304,12 +304,18 @@ class InProcessActionHost:
         )
         receipt_task_id = task.get("receipt_task_id")
         if state is None or (receipt_task_id and state.task_id != receipt_task_id):
-            if task.get("awaiting_reconciliation"):
+            if task["task_type"] == "freezone_video_gen" and task.get("node_id"):
                 from novelvideo.freezone.workflow_video_receipts import archived_video_status
 
-                return await asyncio.to_thread(
+                archived = await asyncio.to_thread(
                     archived_video_status, self.ctx, self.canvas_id, task, get_task_manager(),
+                    include_pending=not task.get("awaiting_reconciliation"),
                 )
+                if archived is None and state is not None:
+                    # The key now resolves to a different task generation.
+                    return {"status": "running", "awaiting_reconciliation": True,
+                            "receipt_task_id": receipt_task_id}
+                return archived
             return None
         metadata = getattr(state, "metadata", None) or {}
         signal = sanitize_failure_signal(metadata)

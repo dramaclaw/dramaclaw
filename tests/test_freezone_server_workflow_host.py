@@ -1116,6 +1116,25 @@ async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, evid
     projected = await host.task_status({**item, "awaiting_reconciliation": True})
     assert (projected or {}).get("status") == expected
     if expected == "completed":
+        # The worker may have died before writing the wait phase. A legacy
+        # action still carries its original job descriptor in this window.
+        legacy = {k: item[k] for k in ("task_key", "task_type", "job_id", "node_id")}
+        assert await host.task_status(legacy) == projected
         assert "video-job.mp4" in projected["result"]["output_url"]
+    if evidence == "bare_file":
+        # A queue binding alone must still allow pre-submission recovery.
+        assert await host.task_status(item) is None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "state": "submitting", "route": "r", "resume": {
+                "root_task_id": state.task_id, "project_id": ctx.project_id,
+                "flat": {"scope": job_id, "payload": {
+                    "job_id": job_id, "canvas_id": "default", "node_id": "node",
+                }},
+            },
+        }))
+        assert await host.task_status(item) == {
+            "status": "running", "awaiting_reconciliation": True, "receipt_task_id": state.task_id,
+        }
     if evidence == "expired_refund":
         refund.assert_called_with(ctx, job_id=job_id, task_id=state.task_id)

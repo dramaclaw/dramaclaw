@@ -667,15 +667,17 @@ class _ActionExecution:
             if existing_task:
                 task = {k: existing_task[k] for k in ("task_key", "task_type", "job_id")}
                 parked = existing_task.get("awaiting_reconciliation", False)
+                if existing_task.get("receipt_task_id"):
+                    task["receipt_task_id"] = existing_task["receipt_task_id"]
                 if parked:
-                    task.update(awaiting_reconciliation=True, node_id=self.node_id,
-                                receipt_task_id=existing_task.get("receipt_task_id"))
-                if parked or await self.host.task_status(task) is not None:
+                    task["awaiting_reconciliation"] = True
+                status = None if parked else await self.host.task_status({**task, "node_id": self.node_id})
+                if parked or status is not None:
                     if not parked:
                         await self.phase("generating")
                     result = await self.observe_video_task(
                         task, data, upscale=task["task_type"] == "freezone_video_upscale",
-                        parked=parked,
+                        parked=parked, initial_status=status,
                     )
                     kind = result["status"]
                     return result
@@ -796,10 +798,10 @@ class _ActionExecution:
         await self.phase("generating")
         return await self.observe_video_task(task, data, upscale=False)
 
-    async def observe_video_task(self, task, data, *, upscale, parked=False):
+    async def observe_video_task(self, task, data, *, upscale, parked=False, initial_status=None):
         outcome = await self.wait_task(
             task, timeout_message="视频生成超时", failed_message="视频增强失败" if upscale else "视频生成失败",
-            park_unknown_video=True, parked=parked,
+            park_unknown_video=True, parked=parked, initial_status=initial_status,
         )
         if outcome["kind"] == "awaiting_reconciliation":
             await self.patch({"videoReceiptPendingJobId": task["job_id"]})
@@ -914,12 +916,15 @@ class _ActionExecution:
 
     async def wait_task(
         self, task, *, timeout_message, failed_message, park_unknown_video=False, parked=False,
+        initial_status=None,
     ):
         started = self.runner.monotonic()
+        lookup = {**task, "node_id": self.node_id} if park_unknown_video else task
         while True:
             self.check()
             try:
-                status = await self.host.task_status(task)
+                status = initial_status or await self.host.task_status(lookup)
+                initial_status = None
             except Exception:
                 if not parked:
                     raise

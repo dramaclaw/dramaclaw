@@ -278,10 +278,10 @@ async def drive_server_workflow_run(
                 if item["status"] == "running" and item.get("task_key") else None
             )
             parked = existing_task and item.get("phase") == "awaiting_reconciliation"
+            if existing_task and item.get("receipt_task_id"):
+                existing_task["receipt_task_id"] = item["receipt_task_id"]
             if parked:
                 existing_task["awaiting_reconciliation"] = True
-                if item.get("receipt_task_id"):
-                    existing_task["receipt_task_id"] = item["receipt_task_id"]
             retry_count = item.get("retry_count", 0)
             while not should_stop():
                 # Observing an accepted video consumes no new provider or project slot.
