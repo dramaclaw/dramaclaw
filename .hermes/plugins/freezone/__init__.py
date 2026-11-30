@@ -6288,7 +6288,7 @@ def _canvas_generation_summary(settings: list[dict]) -> str:
 
 
 _CONFIRMATION_PRICE_INSTRUCTION = (
-    "Tell the user the price by quoting price_text exactly as returned. "
+    "Report price_text in the user's language and preserve the quoted amount exactly. "
     "If it says the price is unknown, tell the user the price is unknown. "
     "Never estimate, compute or guess a price yourself."
 )
