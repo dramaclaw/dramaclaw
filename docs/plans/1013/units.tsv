@@ -1,0 +1,6 @@
+id	track	depends_on	repos	outcome	pr	state	owner	branch	repository_shas	evidence	next_action
+HISTORY	root		dramaclaw/dramaclaw	限制全画布历史读取峰值，保留排序、删除和大记录语义		in_progress	#1013 coord	fix/workflow-recovery-1013			定向实现与验证
+RECOVERY	root	HISTORY	dramaclaw/dramaclaw	后台自动恢复未决运行，覆盖旧运行、租约、晚到交付与幂等结算		planned	#1013 coord	fix/workflow-recovery-1013			按依赖推进
+READ	root	RECOVERY	dramaclaw/dramaclaw	运行列表与单运行长轮询只读		planned	#1013 coord	fix/workflow-recovery-1013			按依赖推进
+LOG	root		dramaclaw/dramaclaw	关联跨进程阶段、错误归因与隐私脱敏		planned	#1013 coord	fix/workflow-recovery-1013			按依赖推进
+LOAD	root	HISTORY,RECOVERY,READ,LOG	dramaclaw/dramaclaw	多画布多 worker 压测并核验恢复时限、内存和告警		planned	#1013 coord	fix/workflow-recovery-1013			按依赖推进

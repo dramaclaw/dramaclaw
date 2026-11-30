@@ -1,0 +1,2 @@
+ts	phase	decision	why	evidence	result
+2026-11-30T05:28:27.649729+00:00	kickoff	恢复由后台承担，轮询只读取持久状态	关闭画布后仍有交付与结算义务	#1013，issuecomment-7269669713	采用
