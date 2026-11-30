@@ -23,16 +23,20 @@ _context = ContextVar("workflow_execution_context", default=None)
 _EMAIL = re.compile(r"[\w.+%-]+@[\w.-]+\.[A-Za-z]{2,}")
 _PHONE = re.compile(r"(?<![\w])\+?\d(?:[ ().-]*\d){7,14}(?![\w])")
 _BEARER = re.compile(r"(?i)\bbearer\s+[^\s'\",;]+")
-_FIELD = re.compile(
-    r"""(?i)(\b(?:[\w-]*token|authorization|cookie|password|passwd|secret|api[_-]?key|"""
-    r"""email|phone|mobile|full[_-]?name|address)["']?\s*[:=]\s*)"""
-    r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;})]+)"""
+_PRIVATE_FIELD = re.compile(
+    r"""(?i)\b(?:[\w-]*token|authorization|cookie|password|passwd|secret|api[_-]?key|"""
+    r"""e?mail|phone(?:[_-]?number)?|mobile(?:[_-]?number)?|full[_-]?name|address)"""
+    r"""["']?\s*[:=]"""
 )
 
 
 def _safe(value):
     text = _BEARER.sub("Bearer [redacted]", str(value))
-    text = _FIELD.sub(r"\1[redacted]", text)
+    # Exception reprs can contain nested objects, quoted values with delimiters,
+    # or malformed payload fragments. Preserve the diagnostic prefix and omit
+    # the untrusted tail instead of guessing where a private value ends.
+    if private := _PRIVATE_FIELD.search(text):
+        text = text[:private.end()] + "[redacted]"
     return redact_error_detail(_PHONE.sub("[phone]", _EMAIL.sub("[email]", text)))
 
 

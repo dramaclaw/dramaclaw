@@ -127,6 +127,12 @@ def test_authorization_and_private_accounting_diagnostics_are_scrubbed(caplog):
 
     log_workflow_error("delivery", RuntimeError("Authorization: Bearer abc-private"))
     log_workflow_error("accounting", RuntimeError("provider private body"), include_message=False)
-    assert "abc-private" not in caplog.text
+    log_workflow_error(
+        "delivery", RuntimeError("nested credential rejected: token=['first-private', 'other-private']")
+    )
+    log_workflow_error("delivery", RuntimeError("Authorization: Basic private-basic"))
+    for secret in ("abc-private", "private-basic", "first-private", "other-private"):
+        assert secret not in caplog.text
+    assert "nested credential rejected" in caplog.text
     assert "provider private body" not in caplog.text
     assert "[private]" in caplog.text and "RuntimeError" in caplog.text
