@@ -1049,12 +1049,6 @@ async def _run_freezone_video_gen_async(
             )
             result["gif_enqueue_error"] = "GIF 转换任务未能启动，请重试转换。"
     recovery = envelope.get("__video_resume")
-    if recovery and payload.get("node_id"):
-        from novelvideo.ports import get_task_backend
-
-        remember = getattr(get_task_backend(), "remember_video_history_ticket", None)
-        if remember is not None:
-            await asyncio.to_thread(remember, ctx, recovery["root_task_id"], job_id)
     history_record = await _append_delivered_video_history(
         submission_kwargs["accepted_job_receipt"] if recovery else None,
         ctx=ctx,

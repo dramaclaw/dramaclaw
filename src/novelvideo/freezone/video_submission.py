@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -77,6 +78,26 @@ def exclusive_video_job(path: Path):
         yield
 
 
+async def _register_local_history_ticket(path, context, kwargs):
+    if context is None or context.billing_principal.kind != "local":
+        return
+    spec = kwargs.get("video_resume") or {}
+    if not spec.get("flat", {}).get("payload", {}).get("node_id"):
+        return
+    from novelvideo.ports import get_task_backend
+
+    try:
+        remember = getattr(get_task_backend(), "remember_video_history_ticket", None)
+        if remember is not None:
+            await asyncio.to_thread(remember, context, context.root_task_id, path.stem)
+    except Exception:
+        # An older order may already be paid. A local index failure cannot
+        # settle it as a failed generation or authorize another submission.
+        if path.exists() or not kwargs.get("allow_new_video_submission", True):
+            raise VideoSubmissionUnknown(path, "history_ticket_unavailable") from None
+        raise
+
+
 def serialize_video_job(generate):
     @wraps(generate)
     async def guarded(self, *args, **kwargs):
@@ -85,6 +106,7 @@ def serialize_video_job(generate):
         if not path or (context is not None and context.is_organization):
             return await generate(self, *args, **kwargs)
         with exclusive_video_job(path):
+            await _register_local_history_ticket(path, context, kwargs)
             try:
                 return await generate(self, *args, **kwargs)
             except VideoSubmissionUnknown as exc:

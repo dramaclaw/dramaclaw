@@ -46,10 +46,16 @@ def _connect():
 
 def remember_ticket(ctx, run_task_id: str, job_id: str) -> None:
     with _connect() as conn:
+        # A WAL reader can reuse an already-committed ticket while an unrelated
+        # writer owns the database. Order identity is immutable.
+        if conn.execute(
+            "SELECT 1 FROM tickets WHERE run_task_id=?", (run_task_id,)
+        ).fetchone():
+            return
         conn.execute(
-            "INSERT INTO tickets(run_task_id, project_id, requester_id, job_id) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT(run_task_id) DO NOTHING",
-            (run_task_id, ctx.project_id, ctx.requester_user_id, job_id),
+            "INSERT INTO tickets(run_task_id, project_id, requester_id, job_id, due) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(run_task_id) DO NOTHING",
+            (run_task_id, ctx.project_id, ctx.requester_user_id, job_id, time.time()),
         )
 
 
@@ -95,7 +101,10 @@ async def _recover(ticket, producer):
         receipt_path = (
             ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
         )
-        receipt = json.loads(await asyncio.to_thread(receipt_path.read_bytes))
+        try:
+            receipt = json.loads(await asyncio.to_thread(receipt_path.read_bytes))
+        except FileNotFoundError:
+            return  # An early ticket does not prove the provider has accepted anything.
         if receipt.get("delivery_state") != "completed":
             return
         result = await reconcile_freezone_video_job(

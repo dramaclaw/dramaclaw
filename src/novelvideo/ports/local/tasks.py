@@ -39,6 +39,7 @@ from novelvideo.task_owner import current_owner
 from novelvideo.task_state import (
     ACTIVE_PROJECT_TASK_STATUSES,
     LANE_EXEMPT_TASK_TYPES,
+    TERMINAL_TASK_STATUSES,
     get_task_manager,
 )
 
@@ -400,18 +401,24 @@ class InlineTaskBackend:
             finally:
                 _LANE_THREAD.active = False
 
-        result = await asyncio.get_running_loop().run_in_executor(lane.executor, run_in_lane_thread)
-        if (
-            job.envelope["task_type"] == "freezone_video_gen"
-            and isinstance(result, dict)
-            and result.get("output_path")
-        ):
-            from novelvideo.ports.local.video_history import forget_ticket
+        try:
+            await asyncio.get_running_loop().run_in_executor(lane.executor, run_in_lane_thread)
+        finally:
+            if job.envelope["task_type"] == "freezone_video_gen":
+                from novelvideo.ports.local.video_history import forget_ticket
 
-            try:
-                await asyncio.to_thread(forget_ticket, job.run_task_id)
-            except (OSError, sqlite3.Error):
-                logger.warning("Video history ticket cleanup deferred", exc_info=True)
+                try:
+                    state = await asyncio.to_thread(
+                        job.manager.get_task_for_project, job.ctx, "freezone_video_gen", 0,
+                        scope=job.envelope.get("scope"),
+                    )
+                    if (
+                        state and state.task_id == job.run_task_id
+                        and state.status in TERMINAL_TASK_STATUSES
+                    ):
+                        await asyncio.to_thread(forget_ticket, job.run_task_id)
+                except (OSError, sqlite3.Error):
+                    logger.warning("Video history ticket cleanup deferred", exc_info=True)
 
     def _on_background_task_done(self, task: asyncio.Task, lane_name: str) -> None:
         self._background_tasks.discard(task)

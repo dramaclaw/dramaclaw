@@ -226,6 +226,157 @@ async def test_poll_confirmed_failure_is_durable(
     poll.assert_awaited_once()
 
 
+def _try_video_with_blocked_ticket(state_dir, root, pipe):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.ports.local.tasks import InlineTaskBackend
+    from novelvideo.ports.registry import register_port
+
+    config.STATE_DIR = state_dir
+    backend = InlineTaskBackend()
+    remember = backend.remember_video_history_ticket
+
+    def enter_sqlite(*args):
+        pipe.send("before_insert")
+        remember(*args)
+
+    backend.remember_video_history_ticket = enter_sqlite
+    register_port("task_backend", backend)
+    model = generator()
+    model._request_egress_context = lambda _: SimpleNamespace(
+        billing_principal=SimpleNamespace(kind="local"),
+        is_organization=False,
+        root_task_id="new",
+        project_id="project",
+        requester_user_id="user",
+    )
+
+    async def post(*args):
+        (root / "submitted").touch()
+        return {"id": "provider-1"}
+
+    model._post_json = post
+    asyncio.run(
+        model.generate(
+            image_path=None,
+            prompt="cup",
+            output_path=str(root / "job.mp4"),
+            accepted_job_receipt=root / "job.json",
+            max_polls=0,
+            video_resume={"flat": {"payload": {"node_id": "node"}}},
+        )
+    )
+
+
+def test_worker_killed_before_first_ticket_cannot_create_paid_job(
+    tmp_path, monkeypatch
+):
+    import multiprocessing
+    from novelvideo import config
+    from novelvideo.ports.local import video_history
+
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance-state"))
+    spawn = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = spawn.Pipe()
+    process = spawn.Process(
+        target=_try_video_with_blocked_ticket,
+        args=(config.STATE_DIR, tmp_path, child_pipe),
+    )
+    with video_history._connect() as conn:
+        conn.execute("BEGIN EXCLUSIVE")
+        process.start()
+        child_pipe.close()
+        try:
+            assert parent_pipe.poll(15) and parent_pipe.recv() == "before_insert"
+        finally:
+            process.kill()
+            process.join(10)
+            parent_pipe.close()
+    assert process.exitcode != 0
+    assert video_history._claim_due() == []
+    for name in ("job.json", "submitted", "job.mp4"):
+        assert not (tmp_path / name).exists()
+
+
+@pytest.mark.asyncio
+async def test_pending_or_missing_receipts_yield_to_the_next_due_ticket(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.ports.local import video_history
+
+    ctx = SimpleNamespace(project_id="p", requester_user_id="u", state_dir=tmp_path)
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        video_history, "resolve_project_context", AsyncMock(return_value=ctx)
+    )
+    manager = Mock()
+    manager.get_task_for_project.side_effect = lambda *args, scope: SimpleNamespace(
+        task_id=scope,
+        status="running",
+        metadata={"settlement_status": "awaiting_reconciliation"},
+    )
+    monkeypatch.setattr(video_history, "get_task_manager", lambda: manager)
+    reconcile = AsyncMock(return_value={"status": "completed"})
+    monkeypatch.setattr(video_history, "reconcile_freezone_video_job", reconcile)
+    path = tmp_path / "freezone" / "accepted_video_jobs"
+    path.mkdir(parents=True)
+    for n in range(4):
+        job = f"unknown-{n}"
+        video_history.remember_ticket(ctx, job, job)
+        if n:
+            (path / f"{job}.json").write_text('{"state":"submitting"}')
+    video_history.remember_ticket(ctx, "delivered", "delivered")
+    (path / "delivered.json").write_text(
+        json.dumps(
+            {"delivery_state": "completed", "task_id": "upstream", "route": "route"}
+        )
+    )
+    await video_history.recover_tickets(None)
+    reconcile.assert_not_awaited()
+    await video_history.recover_tickets(None)
+    reconcile.assert_awaited_once()
+    assert reconcile.await_args.kwargs["job_id"] == "delivered"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", ["failed", "cancelled"])
+async def test_inline_worker_retires_its_terminal_ticket(
+    tmp_path, monkeypatch, terminal
+):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.ports.local import tasks, video_history
+
+    ctx = SimpleNamespace(project_id="p", requester_user_id="u")
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path))
+    backend = tasks.InlineTaskBackend(consumer=SimpleNamespace(consume=AsyncMock()))
+    row = SimpleNamespace(task_id="job", status=terminal)
+    manager = Mock(get_task_for_project=Mock(return_value=row))
+    job = tasks._InlineLaneJob(
+        envelope={"task_type": "freezone_video_gen", "scope": "job"},
+        ctx=ctx,
+        manager=manager,
+        run_task_id="job",
+        metadata={},
+    )
+    video_history.remember_ticket(ctx, "job", "job")
+
+    def execute(*args, **kwargs):
+        if terminal == "failed":
+            raise RuntimeError("provider rejected")
+        return {"cancelled": True}
+
+    monkeypatch.setattr(tasks, "run_project_task_core_sync", execute)
+    if terminal == "failed":
+        with pytest.raises(RuntimeError, match="provider rejected"):
+            await backend._run_inline(backend._lanes["video"], job)
+    else:
+        await backend._run_inline(backend._lanes["video"], job)
+    assert video_history._claim_due() == []
+
+
 def _remember_ticket_in_worker(state_dir, runtime_dir, project, user, run_id, pipe):
     from types import SimpleNamespace
     from novelvideo import config
@@ -241,7 +392,9 @@ def _remember_ticket_in_worker(state_dir, runtime_dir, project, user, run_id, pi
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("restart_at", ["after_parking", "before_parking"])
+@pytest.mark.parametrize(
+    "restart_at", ["after_parking", "before_parking", "registration_locked"]
+)
 async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
     monkeypatch, tmp_path, restart_at
 ):
@@ -289,6 +442,17 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     )
     consumer = TaskEnvelopeConsumer(authz=authz, keyring=keyring, clock=clock)
     monkeypatch.setattr(ports, "get_task_envelope_consumer", lambda: consumer)
+    from novelvideo import config
+    from novelvideo.ports.local.tasks import InlineTaskBackend
+
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance-state"))
+    monkeypatch.setitem(
+        registry._PORTS, "task_backend", InlineTaskBackend(producer=producer)
+    )
+    monkeypatch.setattr(
+        "novelvideo.ports.local.video_history.resolve_project_context",
+        AsyncMock(return_value=ctx),
+    )
     flat = dict(
         episode=0,
         beat_num=None,
@@ -334,10 +498,49 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     monkeypatch.setattr(model, "_get_json", poll)
     monkeypatch.setattr(video, "create_video_generator", lambda **kwargs: model)
     monkeypatch.setattr(video, "get_video_result_delivery", _ArchiveDelivery)
+    # Check the durable local ticket at the actual paid POST boundary.
+    from novelvideo.ports.local import video_history
+
+    tickets_at_submit = []
+
+    async def submit_without_response(*args):
+        with video_history._connect() as conn:
+            tickets_at_submit.append(
+                conn.execute(
+                    "SELECT job_id FROM tickets WHERE run_task_id=?", (task.task_id,)
+                ).fetchone()
+            )
+        raise TimeoutError("lost reply")
+
+    submit.side_effect = submit_without_response
+    if restart_at == "registration_locked":
+        import sqlite3
+
+        with video_history._connect() as conn:
+            conn.execute("BEGIN EXCLUSIVE")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                await asyncio.to_thread(
+                    run_project_task_core_sync,
+                    delivery,
+                    ctx,
+                    manager,
+                    run_task_id=task.task_id,
+                )
+        submit.assert_not_awaited()
+        poll.assert_not_awaited()
+        assert not (
+            ctx.state_dir / "freezone" / "accepted_video_jobs" / "job.json"
+        ).exists()
+        assert (
+            manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+            == "failed"
+        )
+        return
     outcome = await asyncio.to_thread(
         run_project_task_core_sync, delivery, ctx, manager, run_task_id=task.task_id
     )
     assert outcome["pending"]
+    assert tickets_at_submit == [("job",)]
     row = manager.get_task_for_project(ctx, task_type, 0, scope="job")
     assert row.status == "running"
     assert row.metadata["error_code"] == "VIDEO_SUBMISSION_UNKNOWN"
@@ -353,6 +556,22 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         route_fingerprint=receipt["route"],
         producer=producer,
     )
+    if restart_at == "after_parking":
+        # An order admitted before the local index existed has a provider receipt
+        # but no ticket. Registration I/O must not terminally fail that paid order.
+        video_history.forget_ticket(task.task_id)
+        with video_history._connect() as conn:
+            conn.execute("BEGIN EXCLUSIVE")
+            assert await reconcile_freezone_video_job(**args) == dict(
+                status="pending", task_id=task.task_id
+            )
+        assert (
+            manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+            == "running"
+        )
+        assert json.loads(path.read_text())["task_id"] == "upstream-1"
+        submit.assert_awaited_once()
+        poll.assert_not_awaited()
     for substitutions in (
         dict(ctx=replace(ctx, requester_user_id="other")),
         dict(run_task_id="stale"),
@@ -391,17 +610,6 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     from novelvideo.freezone.canvas_lock import CanvasLockBusy
     from novelvideo.freezone import history
 
-    from novelvideo import config
-    from novelvideo.ports.local.tasks import InlineTaskBackend
-
-    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance-state"))
-    monkeypatch.setitem(
-        registry._PORTS, "task_backend", InlineTaskBackend(producer=producer)
-    )
-    monkeypatch.setattr(
-        "novelvideo.ports.local.video_history.resolve_project_context",
-        AsyncMock(return_value=ctx),
-    )
     with monkeypatch.context() as patch:
         patch.setattr(
             "novelvideo.freezone.history._history_write_lock",
