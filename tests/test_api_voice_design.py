@@ -131,6 +131,7 @@ ERRORS = [
     (409, "candidate_not_ready", True),
     (409, "slot_changed", False),
     (409, "slot_occupied", False),
+    (409, "voice_name_taken", False),
     (410, "candidate_expired", False),
     (422, "invalid_input", False),
     (422, "content_rejected", False),

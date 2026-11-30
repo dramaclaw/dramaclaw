@@ -213,8 +213,11 @@ from novelvideo.media_model_request_schema import (
 from novelvideo.ports.authz import find_authz_error
 from novelvideo.freezone.audio_node import (
     VOICE_FILE_UNREADABLE_MESSAGE,
+    DuplicateVoiceNameError,
     VoicePrerequisiteError,
     create_user_audio_voice,
+    delete_user_audio_voice,
+    user_audio_voice_name_taken,
     freezone_audio_eleven_music_output_path,
     freezone_audio_speech_output_path,
     generate_freezone_audio_speech,
@@ -9136,12 +9139,40 @@ async def create_freezone_audio_voice(
             filename=file.filename,
             content=content,
             mime_type=file.content_type or "",
+            auto_rename=True,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     voice = _attach_user_voice_media_urls(project, [voice])[0]
 
     return {"ok": True, "data": voice}
+
+
+@router.delete(
+    "/projects/{project}/freezone/audio/voices/{voice_id}",
+    tags=[TAG_FREEZONE_AUDIO],
+)
+async def delete_freezone_audio_voice(
+    project: str,
+    voice_id: str,
+    user: dict = Depends(get_api_user),
+):
+    """删除账号级“我的音色”。已引用它的节点需要重新选择音色。"""
+    ctx, username, _project_name, _project_dir, _output_dir = (
+        await _resolve_freezone_project(project, user)
+    )
+    username = (
+        ctx.requester_username
+        if ctx is not None and ctx.requester_username
+        else username
+    )
+    try:
+        deleted = await asyncio.to_thread(delete_user_audio_voice, username, voice_id)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "删除音色失败，请重试") from exc
+    if not deleted:
+        raise HTTPException(404, "音色不存在或已删除")
+    return {"ok": True, "data": {"voice_id": voice_id}}
 
 
 async def save_generated_freezone_audio_voice(
@@ -9184,6 +9215,8 @@ async def save_generated_freezone_audio_voice(
                         raise CandidateStorageError("candidate_audio_missing") from None
                     if hashlib.sha256(content).hexdigest() != candidate["sha256"]:
                         raise CandidateStorageError("candidate_persist_failed")
+                    if user_audio_voice_name_taken(username, body.name):
+                        raise CandidateStorageError("voice_name_taken")
                     storage.save_receipt(
                         request_id, candidate_id, "account", body.name, None
                     )
@@ -9199,6 +9232,8 @@ async def save_generated_freezone_audio_voice(
                 storage.save_receipt(
                     request_id, candidate_id, "account", body.name, voice
                 )
+            except DuplicateVoiceNameError:
+                raise CandidateStorageError("voice_name_taken") from None
             except (OSError, ValueError):
                 raise CandidateStorageError("save_failed") from None
         return voice
@@ -12444,6 +12479,11 @@ async def _audio_clone_choices(ctx: ProjectContext) -> list[dict]:
         )
     except VoiceDesignError as exc:
         raise HTTPException(403 if exc.code == "voice_design_forbidden" else 503, exc.code) from exc
+    # A voice-design target only speaks voices designed for it, so it cannot
+    # clone from reference audio even though it shares the speech endpoint.
+    design_targets = {
+        str(entry["targetModel"]).lower() for entry in entries if entry.get("targetModel")
+    }
     choices = []
     for entry in entries:
         key = str(entry.get("catalogId") or entry.get("id") or "")
@@ -12456,7 +12496,9 @@ async def _audio_clone_choices(ctx: ProjectContext) -> list[dict]:
             or "lingshan-mu-11" in ids
         ):
             continue
-        requires_voice_id = any(i.rsplit("/", 1)[-1].startswith("cosyvoice") for i in ids)
+        requires_voice_id = bool(ids & design_targets) or any(
+            i.rsplit("/", 1)[-1].startswith("cosyvoice") for i in ids
+        )
         choice = {
             "id": key,
             "label": entry.get("label") or key,
