@@ -1150,6 +1150,9 @@ def test_final_app_lifespan_cleans_old_users_without_requests(
         pass
 
     original_get = registry.get_port
+    from novelvideo.ports.local.project import SQLiteProjectRegistry
+
+    monkeypatch.setattr("novelvideo.ports.get_project_registry", SQLiteProjectRegistry)
     monkeypatch.setattr(registry, "ensure_bootstrap", lambda: None)
     monkeypatch.setattr(
         registry,

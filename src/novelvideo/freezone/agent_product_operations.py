@@ -699,6 +699,88 @@ def finish_agent_product_operation(
     return _payload(row)
 
 
+def workflow_operation_matches(ctx, run, action, operation) -> bool:
+    if not operation or operation.get("project_id") != ctx.project_id:
+        return False
+    ref = operation.get("result_ref") or {}
+    metadata = operation.get("metadata") or {}
+    return (
+        operation.get("operation_id") == action.get("product_operation_id")
+        and operation.get("canvas_id") == run["canvas_id"]
+        and operation.get("product_kind") == "recipe_result"
+        and operation.get("task_type") == PRODUCT_TASK_TYPES["recipe_result"]
+        and (not operation.get("artifact_id") or operation["artifact_id"] == action["node_id"])
+        and (not metadata.get("workflow_run_id") or metadata["workflow_run_id"] == run["run_id"])
+        and (not ref.get("workflow_run_id") or ref["workflow_run_id"] == run["run_id"])
+        and (not ref.get("node_id") or ref["node_id"] == action["node_id"])
+    )
+
+
+def matched_product_task(ctx, operation, task) -> bool:
+    return bool(
+        operation and task and operation.get("project_id") == ctx.project_id
+        and operation.get("task_id") and getattr(task, "task_id", None) == operation["task_id"]
+        and getattr(task, "project_id", ctx.project_id) in ("", ctx.project_id)
+        and getattr(task, "scope", operation["operation_id"]) in (None, "", operation["operation_id"])
+        and getattr(task, "task_type", operation["task_type"]) == operation["task_type"]
+    )
+
+
+async def product_reservation(ctx, operation, task, manager) -> str | None:
+    """Return a verified reservation, an authoritative no-charge decision, or None to retry."""
+    from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+    from novelvideo.ports import get_usage_meter
+    from novelvideo.ports.usage import VerifiedTaskSettlementIdentity
+
+    meta = task.metadata or {}
+    saved = meta.get("feature_credit_reservation_id") or meta.get("feature_credit_charge_id")
+    if saved:
+        return str(saved)
+    if meta.get("feature_credit_applicability") == "not_applicable":
+        return ""
+    try:
+        resolution = await get_usage_meter().resolve_feature_credit_reservation(
+            VerifiedTaskSettlementIdentity(
+                root_task_id=operation.get("root_task_id") or task.task_id, project_id=ctx.project_id,
+                requester_user_id=getattr(task, "requester_user_id", ""),
+                task_type=operation["task_type"], episode=getattr(task, "episode", 0),
+                beat_num=getattr(task, "beat_num", None), scope=operation["operation_id"],
+                feature_key=meta.get("billing_feature_key") or "",
+            )
+        )
+        if resolution.outcome == "not_applicable":
+            return ""
+        if resolution.outcome == "resolved" and resolution.reservation_id and manager.update_task_metadata_for_project(
+            ctx, operation["task_type"], 0, scope=operation["operation_id"], expected_task_id=task.task_id,
+            metadata={"feature_credit_reservation_id":resolution.reservation_id},
+        ):
+            return resolution.reservation_id
+        raise ValueError("reservation ownership is unresolved")
+    except Exception as exc:
+        log_workflow_error("resolve_product_reservation", exc, include_message=False)
+        return None
+
+
+def product_settlement_complete(operation, task) -> bool:
+    metadata = task.metadata or {}
+    reservation = metadata.get("feature_credit_reservation_id") or metadata.get("feature_credit_charge_id")
+    if operation["status"] == "delivered":
+        ref = operation.get("result_ref") or {}
+        return bool(ref.get("id") and ref.get("kind") and task.status == "completed" and (
+            (reservation and metadata.get("feature_credit_confirmed_reservation_id") == reservation
+             and metadata.get("feature_credit_confirm_state") == "completed")
+            or (not reservation and metadata.get("feature_credit_applicability") == "not_applicable"
+                and metadata.get("settlement_status") in {"reconciled", "not_applicable"})
+        ))
+    expected_state = operation["status"]
+    return bool(expected_state in {"failed", "cancelled"} and task.status == expected_state and (
+        (reservation and metadata.get("feature_credit_refunded_reservation_id") == reservation
+         and metadata.get("settlement_status") == "refunded")
+        or (not reservation and metadata.get("feature_credit_applicability") == "not_applicable"
+            and metadata.get("settlement_status") == "not_applicable")
+    ))
+
+
 async def terminalize_undelivered_agent_product_task(
     *, ctx: Any, operation: dict[str, Any]
 ) -> None:
@@ -718,18 +800,16 @@ async def terminalize_undelivered_agent_product_task(
         return
     manager = get_task_manager()
     task = manager.get_task_for_project(ctx, task_type, 0, scope=operation_id)
-    if (
-        task is None
-        or task.task_id != expected_task_id
-        or task.status in {"completed", "failed", "cancelled"}
-    ):
+    if not matched_product_task(ctx, operation, task) or product_settlement_complete(operation, task):
         return
     metadata = task.metadata if isinstance(task.metadata, dict) else {}
-    reservation_id = str(
-        metadata.get("feature_credit_reservation_id")
-        or metadata.get("feature_credit_charge_id")
-        or ""
-    ).strip()
+    if task.status == "completed" or metadata.get("settlement_status") == "refund_conflict":
+        return  # Conflicting terminal receipts require manual resolution.
+    if task.status in {"failed", "cancelled"} and task.status != outcome:
+        return
+    reservation_id = await product_reservation(ctx, operation, task, manager)
+    if reservation_id is None:
+        return
     settlement_status = "not_applicable"
     if reservation_id:
         settlement = await refund_undelivered_feature_credit_reservation(
@@ -742,14 +822,23 @@ async def terminalize_undelivered_agent_product_task(
         )
         settlement_status = (
             "refunded"
-            if settlement.accepted
-            else "refund_pending" if settlement.retryable else "refund_conflict"
+            if settlement.completed
+            else "refund_pending" if settlement.accepted or settlement.retryable else "refund_conflict"
         )
     task_metadata = {
         "operation_status": outcome,
         "settlement_status": settlement_status,
         "error_code": None,
     }
+    if not reservation_id:
+        task_metadata["feature_credit_applicability"] = "not_applicable"
+    if settlement_status == "refunded":
+        task_metadata["feature_credit_refunded_reservation_id"] = reservation_id
+    if task.status in {"failed", "cancelled"}:
+        manager.update_task_metadata_for_project(
+            ctx, task_type, 0, scope=operation_id, metadata=task_metadata, expected_task_id=expected_task_id,
+        )
+        return
     if settlement_status == "refund_pending":
         # Closing the task would end the retries: this function skips closed
         # tasks. Leave it open so the next call attempts the refund again.

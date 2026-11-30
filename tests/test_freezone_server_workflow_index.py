@@ -8,10 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from task_context_helper import task_context
+from task_context_helper import mock_recovery_registry, task_context
 from novelvideo import config, project_context, task_state
 from novelvideo.freezone import server_workflow_index as index
 from novelvideo.freezone import workflow_runs as store
+
+
+@pytest.fixture(autouse=True)
+def project_registry(tmp_path, monkeypatch):
+    return mock_recovery_registry(monkeypatch, tmp_path)
 
 
 @pytest.mark.asyncio
@@ -27,7 +32,7 @@ async def test_recovery_sweeps_project_before_enqueueing_next_drive(tmp_path, mo
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     scope = dict(project_dir=ctx.state_dir, canvas_id="default")
     run = store.create_workflow_run(
-        **scope, project_id=ctx.project_id, owner_kind="server",
+        **scope, project_id=ctx.project_id, owner_kind="server", actor_id="requester",
         actions=[{"node_id": "one", "action": "save"}], now=now,
     )
     scope["run_id"] = run["run_id"]
@@ -79,7 +84,7 @@ async def test_recovery_still_enqueues_when_task_sweep_fails(tmp_path, monkeypat
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     run = store.create_workflow_run(
         project_dir=ctx.state_dir, canvas_id="default", project_id=ctx.project_id,
-        owner_kind="server", actions=[{"node_id": "one", "action": "save"}], now=now,
+        owner_kind="server", actor_id="requester", actions=[{"node_id": "one", "action": "save"}], now=now,
     )
     index.register_server_workflow_run(
         project_id=ctx.project_id, state_dir=ctx.state_dir, canvas_id="default",
@@ -123,7 +128,7 @@ async def test_terminal_recovery_keeps_pending_delivery(
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     run = store.create_workflow_run(
         project_dir=tmp_path, canvas_id="default", project_id=ctx.project_id,
-        owner_kind="server", actions=[{"node_id": "one", "action": "generate_image"}], now=now,
+        owner_kind="server", actor_id="requester", actions=[{"node_id": "one", "action": "generate_image"}], now=now,
     )
     scope = dict(project_dir=tmp_path, canvas_id="default", run_id=run["run_id"])
     operation = products.create_agent_product_operation(
@@ -153,8 +158,8 @@ async def test_terminal_recovery_keeps_pending_delivery(
     async def resolve(**kwargs):
         return ctx
 
-    async def maintain(context, canvas_id):
-        maintained.append((context, canvas_id))
+    async def maintain(context, canvas_id, *, run_id):
+        maintained.append((context, canvas_id, run_id))
         if broken:
             raise RuntimeError("delivery unavailable")
         if delivered:
@@ -177,7 +182,7 @@ async def test_terminal_recovery_keeps_pending_delivery(
     assert await index.sweep_server_workflow_runs(now=now + timedelta(seconds=elapsed)) == [
         {"run_id": run["run_id"], "action": expected},
     ]
-    assert maintained == [(ctx, "default")]
+    assert maintained == [(ctx, "default", run["run_id"])]
     assert cleared == [{"ctx": ctx, "canvas_id": "default", "run_id": run["run_id"]}]
     assert [entry["run_id"] for entry in index.list_server_workflow_runs()] == (
         [run["run_id"]] if expected == "awaiting_delivery" else []
@@ -195,6 +200,54 @@ def _register_index_run(state_dir: Path, run_id: str) -> None:
         project_id="project", state_dir=state_dir, canvas_id="default", run_id=run_id,
         requester={"user_id": "requester", "username": "requester"},
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case,removed", [
+    ("purged", True), ("soft_deleted", False), ("foreign_home", False),
+    ("different_project", False), ("different_directory", False),
+])
+async def test_index_purge_requires_matching_project_and_home(
+    tmp_path, monkeypatch, project_registry, case, removed,
+):
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "index")
+    _register_index_run(tmp_path, "run")
+    project_registry.status = "deleted"
+    if case != "soft_deleted":
+        project_registry.purged_at = "2026-01-01T00:00:00Z"
+    if case == "foreign_home":
+        project_registry.home_node_id = "remote"
+    elif case == "different_project":
+        project_registry.id = "different"
+    elif case == "different_directory":
+        project_registry.state_dir = tmp_path / "moved"
+    lookup = index.get_project_registry().get_project
+    monkeypatch.setattr(store, "read_workflow_run", lambda **kw: pytest.fail("opened project"))
+    expected = [{"run_id": "run", "action": "unregistered" if removed else "skipped"}]
+    assert await index.sweep_server_workflow_runs() == expected
+    assert await index.sweep_server_workflow_runs() == ([] if removed else expected)
+    assert lookup.await_count == (1 if removed else 2)
+    assert bool(index.list_server_workflow_runs()) is not removed
+
+
+@pytest.mark.asyncio
+async def test_purge_keeps_index_replacement_during_registry_lookup(
+    tmp_path, monkeypatch, project_registry,
+):
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "index")
+    _register_index_run(tmp_path, "run")
+    project_registry.purged_at = "2026-01-01T00:00:00Z"
+
+    async def replace(project_id):
+        index.register_server_workflow_run(
+            project_id="replacement", state_dir=tmp_path / "new", canvas_id="default",
+            run_id="run", requester={"user_id": "new"},
+        )
+        return project_registry
+
+    index.get_project_registry().get_project.side_effect = replace
+    assert await index.sweep_server_workflow_runs() == [{"run_id": "run", "action": "skipped"}]
+    assert [entry["project_id"] for entry in index.list_server_workflow_runs()] == ["replacement"]
 
 
 def _update_index_runs(

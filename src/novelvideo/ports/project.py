@@ -75,6 +75,16 @@ class ProjectRegistry(Protocol):
         runtime_dir: str | None = None,
     ) -> ProjectRecord: ...
 
+    async def list_workflow_recovery_projects(
+        self, *, after: str, limit: int
+    ) -> list[ProjectRecord]:
+        """List active, unpurged projects on this home node, ordered by ID after the cursor.
+
+        Discovery supplies candidates only. Each recovery attempt checks its home
+        node, original requester and current permissions before executing work.
+        """
+        ...
+
     async def list_accessible_projects(
         self,
         principals: list[tuple[str, str]],

@@ -116,3 +116,32 @@ async def test_sqlite_project_registry_does_not_backfill_legacy_state_dirs(
     assert records == []
     assert await registry.get_project_by_owner_name("local", "legacy") is None
     assert not (legacy_state / "project.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_recovery_registry_pages_only_active_projects_on_this_home(tmp_path, monkeypatch):
+    from novelvideo.ports.local import project as local_project
+
+    _set_roots(monkeypatch, tmp_path)
+    monkeypatch.setattr(local_project, "resolve_worker_id", lambda: "node_a")
+    registry = local_project.SQLiteProjectRegistry()
+    records = [
+        await registry.create_project(owner_user_id="local", owner_username="alice", name=name)
+        for name in ("local", "mine", "moved", "archived", "purged")
+    ]
+    db = await registry._connect()
+    try:
+        await db.execute("UPDATE projects SET home_node_id='node_a' WHERE id=?", (records[1].id,))
+        await db.execute("UPDATE projects SET home_node_id='node_b' WHERE id=?", (records[2].id,))
+        await db.commit()
+    finally:
+        await db.close()
+    await registry.update_project_status(records[3].id, "archived")
+    await registry.mark_project_purged(records[4].id)
+    expected = sorted(r.id for r in records[:2])
+    first = await registry.list_workflow_recovery_projects(after="", limit=1)
+    second = await registry.list_workflow_recovery_projects(after=first[0].id, limit=1)
+    assert [first[0].id, second[0].id] == expected
+    assert await registry.list_workflow_recovery_projects(after=second[0].id, limit=1) == []
+    with pytest.raises(ValueError):
+        await registry.list_workflow_recovery_projects(after="", limit=0)
