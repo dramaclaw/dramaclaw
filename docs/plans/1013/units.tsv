@@ -1,6 +1,6 @@
 id	track	depends_on	repos	outcome	pr	state	owner	branch	repository_shas	evidence	next_action
 HISTORY	root		dramaclaw/dramaclaw	限制全画布历史读取峰值，保留排序、删除和大记录语义	#1014	done	#1013 coord	fix/workflow-recovery-1013	dramaclaw@1e00093290bfcbcd18c59f6c89a83b72ed9336ba	V01 V04 V06	已通过单元验收
 RECOVERY	root	HISTORY	dramaclaw/dramaclaw	后台自动恢复未决运行，覆盖旧运行、租约、晚到交付与幂等结算	#1014	done	#1013 coord	fix/workflow-recovery-1013	dramaclaw@1e00093290bfcbcd18c59f6c89a83b72ed9336ba	V04 V06 V08	已通过双回执及崩溃重试验收
-READ	root	RECOVERY	dramaclaw/dramaclaw	运行列表与单运行长轮询只读	#1014	in_progress	#1013 coord	fix/workflow-recovery-1013	dramaclaw@1e00093290bfcbcd18c59f6c89a83b72ed9336ba	V04 V05 V07	验证失败任务详情补读零写入及错误降级
-LOG	root		dramaclaw/dramaclaw	关联跨进程阶段、错误归因与隐私脱敏	#1014	in_progress	#1013 coord	fix/workflow-recovery-1013	dramaclaw@70375c7d4	V01 V02 V03 V04 V10	验证失败任务补读异常日志的脱敏和上下文
+READ	root	RECOVERY	dramaclaw/dramaclaw	运行列表与单运行长轮询只读	#1014	done	#1013 coord	fix/workflow-recovery-1013	dramaclaw@3a41f0a393d246e7a166308b0c33d19401dda8b0	V04 V05 V07 V11	已通过单元验收
+LOG	root		dramaclaw/dramaclaw	关联跨进程阶段、错误归因与隐私脱敏	#1014	done	#1013 coord	fix/workflow-recovery-1013	dramaclaw@3a41f0a393d246e7a166308b0c33d19401dda8b0	V01 V02 V03 V04 V10 V11	已通过单元验收
 LOAD	root	HISTORY,RECOVERY,READ,LOG	dramaclaw/dramaclaw	多画布多 worker 压测并核验恢复时限、内存和告警	#1014	in_progress	#1013 coord	fix/workflow-recovery-1013	dramaclaw@1e00093290bfcbcd18c59f6c89a83b72ed9336ba	V05 V07 V08 V09	100 个新可交付任务到双回执分位数；旧版同夹具最大档后台对照
