@@ -40,6 +40,7 @@ from novelvideo.freezone.video_submission import (
     serialize_video_job,
     video_route_fingerprints,
 )
+from novelvideo.utils.ref_image_hash import file_sha256
 from novelvideo.egress_context import ambient_egress_context
 from novelvideo.authz_retry import retry_authz_read
 from novelvideo.i18n_message import lmsg
@@ -3112,6 +3113,47 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         receipt_path, "recovery_binding_changed"
                     )
 
+                if binding and accepted.get("delivery_state") == "completed":
+                    output = Path(output_path)
+                    if (
+                        output.is_file()
+                        and 0 < output.stat().st_size == accepted.get("delivery_size")
+                        and await asyncio.to_thread(file_sha256, output)
+                        == accepted.get("delivery_sha256")
+                    ):
+                        return VideoGenResult(
+                            status=VideoGenStatus.DONE,
+                            video_path=output_path,
+                            task_id=task_id,
+                            provider_task_id=task_id,
+                            duration_seconds=float(duration),
+                        )
+                if binding and accepted.get("delivery_state") in {
+                    "failed",
+                    "cancelled",
+                }:
+                    return VideoGenResult(
+                        status=VideoGenStatus.FAILED,
+                        task_id=task_id,
+                        error="Video provider reported a terminal failure",
+                    )
+
+        def record_delivery(state, **details):
+            if receipt_path is None or not binding:
+                return
+            persist_video_submission(
+                receipt_path,
+                {
+                    "route": route,
+                    "task_id": task_id,
+                    "provider_request_id": provider_request_id,
+                    "reservation_id": reservation_id,
+                    **binding,
+                    "delivery_state": state,
+                    **details,
+                },
+            )
+
         if organization_request:
             from novelvideo.ports import get_egress_operation_port
 
@@ -3900,6 +3942,23 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         )
                         operation_version = completed.version
                         operation_terminal = True
+                    if receipt_path is not None and binding:
+                        output = Path(output_path)
+                        if not output.is_file() or not (size := output.stat().st_size):
+                            raise VideoSubmissionUnknown(
+                                receipt_path,
+                                "accepted_delivery_incomplete",
+                                reservation_id,
+                                task_id,
+                            )
+                        digest = (
+                            delivery.sha256
+                            if isinstance(delivery, VideoDeliveryReceipt)
+                            else await asyncio.to_thread(file_sha256, output)
+                        )
+                        record_delivery(
+                            "completed", delivery_size=size, delivery_sha256=digest
+                        )
                     return VideoGenResult(
                         status=VideoGenStatus.DONE,
                         video_url=video_url,
@@ -3943,6 +4002,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                             expected_version=operation_version,
                         )
                         operation_terminal = True
+                    record_delivery("cancelled" if status in {"canceled", "cancelled"} else "failed")
                     update_request_status(task_id, "failed", safe_task_error)
                     await _refund_video_model_call(
                         reservation_id,

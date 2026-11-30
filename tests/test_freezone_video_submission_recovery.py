@@ -138,6 +138,83 @@ async def test_accepted_poll_failure_retains_original_provider_identity(
     refund.assert_not_awaited()
 
 
+@pytest.mark.parametrize("backend", ["inline", "celery"])
+@pytest.mark.parametrize("stage", ["before_intent", "after_intent", "parked"])
+def test_dead_worker_preserves_only_dispatched_video_orders(
+    tmp_path, monkeypatch, backend, stage
+):
+    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from novelvideo.task_state import TaskStateManager
+
+    ctx = _ctx(tmp_path)
+    manager = TaskStateManager()
+    meta = {
+        "backend": backend,
+        "video_recovery_digest": "verified",
+        "owner": {"pid": 123},
+    }
+    if stage == "parked":
+        meta.update(
+            error_code="VIDEO_SUBMISSION_UNKNOWN",
+            settlement_status="awaiting_reconciliation",
+        )
+    task = manager.create_task_for_project(
+        ctx, "freezone_video_gen", 0, scope="original", metadata=meta
+    )
+    manager.update_progress_for_project(
+        ctx, "freezone_video_gen", 0, scope="original", status="running"
+    )
+    if stage == "after_intent":
+        path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "original.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"state": "submitting"}')
+    with manager._connect_context(ctx, skip_auto_sweep=True) as conn:
+        conn.execute(
+            "UPDATE task_states SET updated_at = '2000-01-01T01:00:00Z' WHERE task_id = ?",
+            (task.task_id,),
+        )
+    monkeypatch.setattr("novelvideo.task_state.owner_alive", lambda owner: False)
+    manager.sweep_stale_tasks_for_project(ctx)
+    row = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="original")
+    if stage == "before_intent":
+        assert row.status == "failed"
+    else:
+        assert row.status == "running"
+        assert row.metadata["error_code"] == "VIDEO_SUBMISSION_UNKNOWN"
+        assert row.metadata["settlement_status"] == "awaiting_reconciliation"
+        assert not row.expires_at
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream,terminal", [("failed", "failed"), ("canceled", "cancelled")]
+)
+async def test_poll_confirmed_failure_is_durable(
+    monkeypatch, tmp_path, upstream, terminal
+):
+    model = generator()
+    submit = AsyncMock(return_value={"id": "provider-1"})
+    poll = AsyncMock(return_value={"data": {"id": "provider-1", "status": upstream}})
+    monkeypatch.setattr(model, "_post_json", submit)
+    monkeypatch.setattr(model, "_get_json", poll)
+    monkeypatch.setattr(
+        video, "_reserve_video_model_call", AsyncMock(return_value="reservation")
+    )
+    receipt = tmp_path / "job.json"
+    for _ in range(2):
+        outcome = await model.generate(
+            image_path=None,
+            prompt="cup",
+            output_path=str(tmp_path / "job.mp4"),
+            video_resume={"root_task_id": "order"},
+            accepted_job_receipt=receipt,
+        )
+        assert outcome.status == video.VideoGenStatus.FAILED
+    assert json.loads(receipt.read_text())["delivery_state"] == terminal
+    submit.assert_awaited_once()
+    poll.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
     monkeypatch, tmp_path
@@ -237,6 +314,8 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     row = manager.get_task_for_project(ctx, task_type, 0, scope="job")
     assert row.status == "running"
     assert row.metadata["error_code"] == "VIDEO_SUBMISSION_UNKNOWN"
+    assert manager.count_active_tasks_for_project_lane(ctx, "video") == 0
+    assert manager.count_active_tasks_for_project_user_lane(ctx, "video") == 0
     path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "job.json"
     receipt = json.loads(path.read_text())
     args = dict(
@@ -294,5 +373,13 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         await reconcile_freezone_video_job(
             **{**args, "provider_task_id": "another-task"}
         )
+    terminal = json.loads(path.read_text())
+    import hashlib
+
+    assert terminal["delivery_sha256"] == hashlib.sha256(b"archived-video").hexdigest()
+    assert terminal["delivery_state"] == "completed"
+    assert terminal["delivery_size"] == len(b"archived-video")
+    assert terminal["resume"]["root_task_id"] == task.task_id
+    assert terminal["resume"]["project_id"] == ctx.project_id
     submit.assert_awaited_once()
     poll.assert_awaited_once()
