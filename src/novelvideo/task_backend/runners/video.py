@@ -108,23 +108,26 @@ async def _append_delivered_video_history(receipt_path: Path | None, **fields):
     if receipt_path is None:
         return _append_freezone_video_node_history(**fields)
     try:
-        while True:
+        for attempt in range(2):
             try:
                 return await asyncio.to_thread(
                     _append_freezone_video_node_history, deduplicate=True, **fields
                 )
             except CanvasLockBusy:
-                # Retry only the local index. The video and its checksum are
-                # already durable, and the task's normal timeout remains active.
-                await asyncio.sleep(0.25)
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
     except asyncio.CancelledError:
-        try:
-            provider_task_id = json.loads(receipt_path.read_bytes())["task_id"]
-        except (OSError, ValueError, KeyError, TypeError):
-            provider_task_id = ""
-        raise VideoSubmissionUnknown(
-            receipt_path, "delivery_history_pending", provider_task_id=provider_task_id
-        ) from None
+        pass
+    # The mutex itself bounds each acquisition. Release the worker independently
+    # of the task timeout; the home recovery ticket will retry this projection.
+
+    try:
+        provider_task_id = json.loads(receipt_path.read_bytes())["task_id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        provider_task_id = ""
+    raise VideoSubmissionUnknown(
+        receipt_path, "delivery_history_pending", provider_task_id=provider_task_id
+    ) from None
 
 
 async def _run_single_video_async(
@@ -1045,8 +1048,15 @@ async def _run_freezone_video_gen_async(
                 exc,
             )
             result["gif_enqueue_error"] = "GIF 转换任务未能启动，请重试转换。"
+    recovery = envelope.get("__video_resume")
+    if recovery and payload.get("node_id"):
+        from novelvideo.ports import get_task_backend
+
+        remember = getattr(get_task_backend(), "remember_video_history_ticket", None)
+        if remember is not None:
+            await asyncio.to_thread(remember, ctx, recovery["root_task_id"], job_id)
     history_record = await _append_delivered_video_history(
-        submission_kwargs["accepted_job_receipt"] if envelope.get("__video_resume") else None,
+        submission_kwargs["accepted_job_receipt"] if recovery else None,
         ctx=ctx,
         project_dir=project_dir,
         payload=payload,

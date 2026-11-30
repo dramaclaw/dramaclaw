@@ -264,4 +264,12 @@ async def run_server_workflow_sweeper(interval_seconds: float = 30.0) -> None:
             await sweep_server_workflow_runs()
         except Exception:
             logger.exception("Server workflow sweeper failed")
+        try:
+            from novelvideo.ports import get_task_backend
+
+            recover = getattr(get_task_backend(), "recover_video_history_tickets", None)
+            if recover is not None:
+                await recover()
+        except Exception:
+            logger.exception("Local video history recovery deferred")
         await asyncio.sleep(interval_seconds)

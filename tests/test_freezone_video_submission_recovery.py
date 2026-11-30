@@ -226,9 +226,24 @@ async def test_poll_confirmed_failure_is_durable(
     poll.assert_awaited_once()
 
 
+def _remember_ticket_in_worker(state_dir, runtime_dir, project, user, run_id, pipe):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.ports.local.video_history import remember_ticket
+    from novelvideo.task_owner import current_owner
+
+    config.STATE_DIR, config.RUNTIME_DIR = state_dir, runtime_dir
+    ctx = SimpleNamespace(project_id=project, requester_user_id=user)
+    owner = current_owner()
+    remember_ticket(ctx, run_id, "job")
+    pipe.send(owner)
+    pipe.recv()  # The parent terminates this worker before it can park.
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("restart_at", ["after_parking", "before_parking"])
 async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, restart_at
 ):
     from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
@@ -376,6 +391,17 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     from novelvideo.freezone.canvas_lock import CanvasLockBusy
     from novelvideo.freezone import history
 
+    from novelvideo import config
+    from novelvideo.ports.local.tasks import InlineTaskBackend
+
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance-state"))
+    monkeypatch.setitem(
+        registry._PORTS, "task_backend", InlineTaskBackend(producer=producer)
+    )
+    monkeypatch.setattr(
+        "novelvideo.ports.local.video_history.resolve_project_context",
+        AsyncMock(return_value=ctx),
+    )
     with monkeypatch.context() as patch:
         patch.setattr(
             "novelvideo.freezone.history._history_write_lock",
@@ -388,6 +414,70 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     parked = manager.get_task_for_project(ctx, task_type, 0, scope="job")
     assert parked.metadata["provider_task_id"] == "upstream-1"
 
+    # Two failed lock acquisitions release the slot even when the task has no
+    # overall deadline. A fresh local backend recovers from the persisted ticket.
+    busy = Mock(
+        side_effect=[CanvasLockBusy("history")] * 2 + [AssertionError("slot held")]
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "_history_write_lock", busy)
+        assert await reconcile_freezone_video_job(**args) == dict(
+            status="pending", task_id=task.task_id
+        )
+    assert busy.call_count == 2
+
+    from novelvideo import task_state
+    from novelvideo.ports.local.video_history import forget_ticket
+
+    with manager._connect_context(ctx, skip_auto_sweep=True) as conn:
+        row = conn.execute(
+            "SELECT expires_at FROM task_states WHERE task_id = ?", (task.task_id,)
+        ).fetchone()
+        assert row["expires_at"] is None
+        conn.execute(
+            "UPDATE task_states SET updated_at = '2000-01-01T00:00:00Z' WHERE task_id = ?",
+            (task.task_id,),
+        )
+    if restart_at == "before_parking":
+        import multiprocessing
+        from novelvideo.task_owner import owner_alive
+
+        forget_ticket(task.task_id)
+        monkeypatch.setattr(config, "RUNTIME_DIR", str(tmp_path / "owner-runtime"))
+        spawn = multiprocessing.get_context("spawn")
+        parent_pipe, child_pipe = spawn.Pipe()
+        process = spawn.Process(
+            target=_remember_ticket_in_worker,
+            args=(
+                config.STATE_DIR,
+                config.RUNTIME_DIR,
+                ctx.project_id,
+                ctx.requester_user_id,
+                task.task_id,
+                child_pipe,
+            ),
+        )
+        process.start()
+        child_pipe.close()
+        try:
+            assert parent_pipe.poll(15)
+            owner = parent_pipe.recv()
+            assert owner_alive(owner)
+            with manager._connect_context(ctx, skip_auto_sweep=True) as conn:
+                conn.execute(
+                    "UPDATE task_states SET result_json=json_set("
+                    "json_remove(result_json, '$.task_metadata.settlement_status', "
+                    "'$.task_metadata.error_code'), '$.task_metadata.backend', 'inline', "
+                    "'$.task_metadata.owner', json(?)) WHERE task_id=?",
+                    (json.dumps(owner), task.task_id),
+                )
+        finally:
+            process.kill()
+            process.join(10)
+            parent_pipe.close()
+        assert process.exitcode != 0 and owner_alive(owner) is False
+    monkeypatch.setattr(task_state, "_task_manager", task_state.TaskStateManager())
+
     write_lock = history._history_write_lock
     with monkeypatch.context() as patch:
 
@@ -396,9 +486,25 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             raise CanvasLockBusy("history")
 
         patch.setattr(history, "_history_write_lock", release_after_contention)
-        assert await reconcile_freezone_video_job(**args) == dict(
-            status="completed", task_id=task.task_id
-        )
+        restarted = InlineTaskBackend(producer=producer)
+        monkeypatch.setitem(registry._PORTS, "task_backend", restarted)
+        from novelvideo.freezone import server_workflow_index
+
+        # Exercise the production maintenance entry point once after restart.
+        # Cancellation leaves the ordinary event loop and worker sleeps intact.
+        async def stop_after_recovery(*args, **kwargs):
+            await recover()
+            raise asyncio.CancelledError
+
+        patch.setattr(server_workflow_index, "sweep_server_workflow_runs", AsyncMock())
+        recover = restarted.recover_video_history_tickets
+        patch.setattr(restarted, "recover_video_history_tickets", stop_after_recovery)
+        with pytest.raises(asyncio.CancelledError):
+            await server_workflow_index.run_server_workflow_sweeper()
+    assert (
+        manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+        == "completed"
+    )
     for _ in range(2):
         assert await reconcile_freezone_video_job(**args) == dict(
             status="completed", task_id=task.task_id
