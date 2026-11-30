@@ -54,6 +54,7 @@ import {
 import type {
   CSSProperties,
   DragEvent as ReactDragEvent,
+  ClipboardEvent as ReactClipboardEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   ReactElement,
@@ -10832,6 +10833,26 @@ function renderFreezoneSkillEditorContent(
   }
 }
 
+/** 在编辑器当前选区处插入纯文本（替换选中内容），光标落到插入文本之后。 */
+function insertPlainTextAtSelection(editor: HTMLElement, text: string): void {
+  const selection = window.getSelection();
+  let range: Range;
+  if (selection && selection.rangeCount > 0 && editor.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+    range = selection.getRangeAt(0);
+    range.deleteContents();
+  } else {
+    range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+  }
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
 function adjacentFreezoneSkillChip(
   editor: HTMLElement,
   direction: "backward" | "forward",
@@ -10936,6 +10957,18 @@ function FreezoneSkillInlineEditor({
     onChange(nextValue);
   }, [onChange]);
 
+  // 粘贴只取纯文本：浏览器默认会把来源网页/文档的字体、颜色、背景色等内联样式一起塞进
+  // contentEditable，深色主题下看不清，后续输入还会继承那段样式（#1016）。
+  // 剪贴板里没有文本（如只有图片文件）时不拦，保持默认行为。
+  const handlePaste = useCallback((event: ReactClipboardEvent<HTMLDivElement>) => {
+    const editor = editorRef.current;
+    const text = event.clipboardData.getData("text/plain");
+    if (!editor || !text) return;
+    event.preventDefault();
+    insertPlainTextAtSelection(editor, text.replace(/\r\n?/gu, "\n"));
+    handleInput();
+  }, [handleInput]);
+
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key === "Backspace" || event.key === "Delete") {
       const editor = editorRef.current;
@@ -11002,6 +11035,7 @@ function FreezoneSkillInlineEditor({
         aria-multiline="true"
         suppressContentEditableWarning
         onInput={handleInput}
+        onPaste={handlePaste}
         onFocus={onFocus}
         onBlur={onBlur}
         onKeyDown={handleKeyDown}

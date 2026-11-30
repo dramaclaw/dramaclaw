@@ -381,6 +381,29 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     expect(screen.getByText("想画什么、改哪里，直接告诉虾画")).toBeInTheDocument();
   });
 
+  it("pastes rich text as plain text, keeping line breaks and dropping source styles (#1016)", async () => {
+    render(
+      <SuperChatPanel variant="freezone" canvasId="canvas-a" currentCanvasSelection={[]}
+        currentCanvasOntologyContext={buildCanvasOntologyContext([], [], { canvasId: "canvas-a", selectedNodeIds: [] })}
+        pendingAttachments={[]} />,
+    );
+    const input = getFreezoneComposerTextbox();
+    act(() => input.focus());
+    fireEvent.paste(input, {
+      clipboardData: {
+        getData: (type: string) =>
+          type === "text/plain"
+            ? "统一入口\r\n聚合模型 OpenRouter"
+            : '<span style="color:#000;background:#fff"><b>统一入口</b></span>',
+      },
+    });
+    expect(input.querySelector("[style], b, span:not([data-freezone-node-id])")).toBeNull();
+    expect(input.textContent).toBe("统一入口\n聚合模型 OpenRouter");
+    fireEvent.click(screen.getByLabelText("发送"));
+    await waitFor(() => expect(superChatMocks.send).toHaveBeenCalledTimes(1));
+    expect((superChatMocks.send.mock.calls[0] as unknown as [string])[0]).toBe("统一入口\n聚合模型 OpenRouter");
+  });
+
   it("keeps a node chip and its send reference when typing immediately before it", async () => {
     const node = {
       id: "587ff3b1-1cb6-4d79-8f6a-b5594cc8aba",
