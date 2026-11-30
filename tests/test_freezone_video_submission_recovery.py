@@ -315,7 +315,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     assert row.status == "running"
     assert row.metadata["error_code"] == "VIDEO_SUBMISSION_UNKNOWN"
     assert manager.count_active_tasks_for_project_lane(ctx, "video") == 0
-    assert manager.count_active_tasks_for_project_user_lane(ctx, "video") == 0
+    assert manager.count_active_tasks_for_project_user_lane(ctx, " Video ") == 0
     path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "job.json"
     receipt = json.loads(path.read_text())
     args = dict(

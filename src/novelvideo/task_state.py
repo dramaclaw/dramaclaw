@@ -920,8 +920,9 @@ class TaskStateManager:
         predicates = ["project_id = ?"]
         params: list[str] = [project_id]
         if queue_kind is not None:
+            queue_kind = normalize_queue_kind(queue_kind)
             predicates.append("queue_kind = ?")
-            params.append(normalize_queue_kind(queue_kind))
+            params.append(queue_kind)
             excluded = ",".join("?" for _ in LANE_EXEMPT_TASK_TYPES)
             predicates.append(f"task_type NOT IN ({excluded})")
             params.extend(LANE_EXEMPT_TASK_TYPES)
