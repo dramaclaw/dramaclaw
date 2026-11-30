@@ -14,12 +14,18 @@ logger = logging.getLogger(__name__)
 
 def hold_for_manual_review(
     project_dir: Path, *, project_id: str, canvas_id: str, run_id: str, actor_id: str, reason: str,
+    expected_claim: tuple[str, int] | None = None,
 ) -> None:
     """Preserve the original obligation and record one handoff for the exact run identity."""
     if reason not in {"missing_actor", "actor_forbidden", "project_not_found"}:
         raise ValueError("unsupported workflow recovery hold reason")
     with store._connect(project_dir) as db:
         db.execute("BEGIN IMMEDIATE")
+        if expected_claim is not None and not db.execute(
+            "SELECT 1 FROM workflow_recovery_queue WHERE run_id=? AND claim=? AND revision=?",
+            (run_id, *expected_claim),
+        ).fetchone():
+            return
         row = db.execute(
             """SELECT 1 FROM workflow_runs WHERE run_id=? AND project_id=? AND canvas_id=?
                AND COALESCE(actor_id,'')=?""", (run_id, project_id, canvas_id, actor_id),

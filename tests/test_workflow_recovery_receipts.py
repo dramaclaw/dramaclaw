@@ -249,3 +249,42 @@ def test_old_browser_without_lease_is_due_only_after_stale_window(monkeypatch):
     assert recovery._assess(None, run, first_check=False, now=stamp + 1000, recorded={}).ready == {
         "lease": stamp + 300
     }
+
+
+def test_completed_legacy_run_without_obligations_prunes_while_unsettled_fee_is_held(tmp_path):
+    fee_scope, _, _ = _charged_run(tmp_path)
+    ids = [
+        store.create_workflow_run(
+            project_dir=tmp_path, project_id="test-project", actor_id="old", canvas_id="default",
+            actions=[{"node_id": "image", "action": "generate_image"}],
+        )["run_id"] for _ in range(2)
+    ]
+    closed, unknown = ids
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        db.execute("UPDATE workflow_runs SET actor_id='', status='completed', lease_expires_at=NULL, completed_at='2000-01-01'")
+        db.execute("UPDATE workflow_run_actions SET status='completed', artifact_status='valid'")
+        db.execute("UPDATE workflow_run_actions SET artifact_status=NULL WHERE run_id=?", (unknown,))
+        db.execute("DELETE FROM workflow_recovery_queue")
+        db.execute("DELETE FROM workflow_recovery_migration")
+    asyncio.run(recovery.recover_project(_record(tmp_path), now=time.time()))
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        reviews = dict(db.execute("SELECT run_id,reason FROM workflow_recovery_manual_review"))
+        assert reviews == {fee_scope["run_id"]: "missing_actor", unknown: "missing_actor"}
+        assert not db.execute("SELECT 1 FROM workflow_recovery_queue WHERE run_id=?", (closed,)).fetchone()
+    assert store.prune_workflow_runs(project_dir=tmp_path, canvas_id="default") == [closed]
+
+
+def test_obsolete_claim_cannot_park_new_work_after_authorization_fails(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    scope, _, _ = _charged_run(tmp_path)
+    async def revoke(**kwargs):
+        with sqlite3.connect(tmp_path / "data.db") as db:
+            db.execute("UPDATE workflow_recovery_queue SET revision=revision+1,next_check=0")
+        raise HTTPException(403)
+
+    monkeypatch.setattr(recovery, "resolve_project_context", revoke)
+    asyncio.run(recovery.recover_project(_record(tmp_path), now=time.time()))
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        assert not db.execute("SELECT 1 FROM workflow_recovery_manual_review").fetchone()
+    assert [r["run_id"] for r in recovery._due_runs(tmp_path, now=time.time())] == [scope["run_id"]]
