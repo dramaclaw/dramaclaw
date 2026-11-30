@@ -227,10 +227,10 @@ class WorkflowReadMaintenance:
     """Event-loop-local single flight, bounded independently of HTTP waiters."""
 
     def __init__(self):
-        self._tasks: dict[tuple[str, str, str], asyncio.Task] = {}
+        self._tasks: dict[tuple[str, ...], asyncio.Task] = {}
 
     async def run(
-        self, key: tuple[str, str, str], work: Callable[[], Awaitable[None]]
+        self, key: tuple[str, ...], work: Callable[[], Awaitable[None]]
     ) -> None:
         task = self._tasks.get(key)
         if task is None:

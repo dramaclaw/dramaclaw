@@ -13,6 +13,7 @@ import aiosqlite
 from ulid import ULID
 
 from novelvideo.ports.project import Principal, ProjectRecord
+from novelvideo.shared.node_identity import resolve_worker_id
 from novelvideo.shared.project_dirs import default_project_dirs
 
 
@@ -221,13 +222,15 @@ class SQLiteProjectRegistry:
     async def list_workflow_recovery_projects(
         self, *, after: str, limit: int
     ) -> list[ProjectRecord]:
+        if limit < 1:
+            raise ValueError("workflow recovery page size must be positive")
         db = await self._connect()
         try:
             rows = await _fetchall(
                 db,
                 """SELECT * FROM projects WHERE id > ? AND status = 'active'
-                   AND purged_at IS NULL ORDER BY id LIMIT ?""",
-                (after, limit),
+                   AND purged_at IS NULL AND home_node_id IN ('local', ?) ORDER BY id LIMIT ?""",
+                (after, resolve_worker_id(), limit),
             )
             return [_row_to_record(row) for row in rows]
         finally:

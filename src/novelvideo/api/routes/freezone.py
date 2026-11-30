@@ -17988,7 +17988,9 @@ async def get_canvas_workflow_runs(
     return {"ok": True, "data": {"runs": runs}}
 
 
-async def maintain_server_workflow_canvas(ctx: ProjectContext, canvas_id: str) -> None:
+async def maintain_server_workflow_canvas(
+    ctx: ProjectContext, canvas_id: str, *, run_id: str | None = None,
+) -> None:
     project_dir = Path(ctx.output_dir)
     canvas_project_dir = _canvas_state_project_dir(ctx, project_dir)
     from novelvideo.freezone.workflow_recovery import maintenance_locks
@@ -17999,16 +18001,18 @@ async def maintain_server_workflow_canvas(ctx: ProjectContext, canvas_id: str) -
         try:
             await _maintain_canvas_workflow_runs(
                 ctx=ctx, project_dir=project_dir,
-                canvas_project_dir=canvas_project_dir, canvas_id=canvas_id,
+                canvas_project_dir=canvas_project_dir, canvas_id=canvas_id, run_id=run_id,
             )
         finally:
             await asyncio.to_thread(lock.__exit__, None, None, None)
 
-    await workflow_read_maintenance().run((ctx.project_id, str(canvas_project_dir), canvas_id), maintain)
+    key = (ctx.project_id, str(canvas_project_dir), canvas_id, run_id or "")
+    await workflow_read_maintenance().run(key, maintain)
 
 
 async def _maintain_canvas_workflow_runs(
-    *, ctx: ProjectContext, project_dir: Path, canvas_project_dir: Path, canvas_id: str
+    *, ctx: ProjectContext, project_dir: Path, canvas_project_dir: Path, canvas_id: str,
+    run_id: str | None = None,
 ) -> None:
     io = workflow_read_executor()
     try:
@@ -18023,6 +18027,7 @@ async def _maintain_canvas_workflow_runs(
             interrupt_stale_workflow_runs,
             project_dir=canvas_project_dir,
             canvas_id=canvas_id,
+            run_id=run_id,
             stale_after_seconds=stale_after_seconds,
         )
     except CanvasLockBusy:
@@ -18041,6 +18046,7 @@ async def _maintain_canvas_workflow_runs(
             reconcile_workflow_runs_with_canvas_results,
             project_dir=canvas_project_dir,
             canvas_id=canvas_id,
+            run_id=run_id,
             canvas_nodes=canvas_nodes,
         )
         await io.run(
@@ -18048,6 +18054,7 @@ async def _maintain_canvas_workflow_runs(
             reconcile_workflow_runs_with_canvas_nodes,
             project_dir=canvas_project_dir,
             canvas_id=canvas_id,
+            run_id=run_id,
             existing_node_ids={
                 str(node.get("id") or "")
                 for node in canvas_nodes
@@ -18066,7 +18073,7 @@ async def _maintain_canvas_workflow_runs(
         from novelvideo.freezone.workflow_recovery import observed_task_status, recovery_history
 
         task_keys, history_by_task_node, late_by_attempt = await io.run(
-            "history_read", recovery_history, ctx, canvas_id=canvas_id, manager=get_task_manager(),
+            "history_read", recovery_history, ctx, canvas_id=canvas_id, manager=get_task_manager(), run_id=run_id,
         )
         tasks = await io.run(
             "task_batch", get_task_manager().get_tasks_for_project,
@@ -18083,6 +18090,7 @@ async def _maintain_canvas_workflow_runs(
             reconcile_workflow_runs_with_tasks,
             project_dir=canvas_project_dir,
             canvas_id=canvas_id,
+            run_id=run_id,
             tasks_by_key=tasks_by_key,
             generation_history=list(history_by_task_node.values()),
         )
@@ -18106,6 +18114,7 @@ async def _maintain_canvas_workflow_runs(
             canvas_id=canvas_id,
             retention_days=retention_days,
             max_terminal_records=max_terminal_records,
+            delete_limit=64,
         )
     except (CanvasLockBusy, OSError, ValueError):
         pass
@@ -18114,7 +18123,8 @@ async def _maintain_canvas_workflow_runs(
         list_workflow_runs,
         project_dir=canvas_project_dir,
         canvas_id=canvas_id,
-        limit=0,
+        run_id=run_id,
+        limit=1 if run_id else 0,
     )
     for run in runs:
         for action in run.get("actions") or []:

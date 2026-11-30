@@ -19,8 +19,10 @@ from fastapi import HTTPException
 
 from novelvideo import config
 from novelvideo.freezone import workflow_runs as store
+from novelvideo.freezone.recovery_review import hold_for_manual_review, is_held_for_manual_review
 from novelvideo.freezone.workflow_diagnostics import current_request_id, log_workflow_error, workflow_execution
-from novelvideo.project_context import ProjectContext
+from novelvideo.ports import get_project_registry
+from novelvideo.project_context import ProjectContext, is_record_home_node
 
 logger = logging.getLogger(__name__)
 _INDEX_LOCK_TIMEOUT_SECONDS = 30.0
@@ -158,48 +160,63 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
             scope = dict(project_dir=Path(entry["state_dir"]), canvas_id=entry["canvas_id"],
                          run_id=run_id)
             try:
+                record = await get_project_registry().get_project(entry["project_id"])
+                if (
+                    record is None or record.id != entry["project_id"] or record.status != "active"
+                    or record.purged_at or not is_record_home_node(record)
+                    or Path(record.state_dir) != scope["project_dir"]
+                ):
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
                 run = await asyncio.to_thread(store.read_workflow_run, **scope)
                 if run is None:
                     await asyncio.to_thread(unregister_server_workflow_run, run_id)
                     results.append(dict(run_id=run_id, action="unregistered"))
                     continue
+                if run["project_id"] != entry["project_id"]:
+                    raise ValueError("server recovery project identity mismatch")
+                project_dir = Path(entry["state_dir"])
+                actor = run.get("actor_id") or ""
                 terminal = run["status"] != "running"
-                if terminal:
-                    expiry = run.get("lease_expires_at")
-                    expires = datetime.fromisoformat(expiry.replace("Z", "+00:00")) if expiry else None
-                    if run.get("runner_id") and expires and expires > current:
-                        results.append(dict(run_id=run_id, action="skipped"))
-                        continue
-                else:
+                expiry = run.get("lease_expires_at")
+                expires = datetime.fromisoformat(expiry.replace("Z", "+00:00")) if expiry else None
+                if run.get("runner_id") and expires and expires > current:
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
+                held = await asyncio.to_thread(is_held_for_manual_review, project_dir, run_id=run_id)
+                reason = "missing_actor" if not actor else None
+                if not held and not reason:
+                    try:
+                        requester = entry["requester"]
+                        user = {"id": actor}
+                        if requester.get("user_id") == actor and requester.get("username"):
+                            user["username"] = requester["username"]
+                        ctx = await resolve_project_context(
+                            user=user, project_id=entry["project_id"], required_role="editor",
+                        )
+                    except HTTPException as exc:
+                        if exc.status_code not in {403, 404}:
+                            raise
+                        reason = "actor_forbidden" if exc.status_code == 403 else "project_not_found"
+                if held or reason:
+                    if not held:
+                        await asyncio.to_thread(
+                            hold_for_manual_review, project_dir, project_id=entry["project_id"],
+                            canvas_id=entry["canvas_id"], run_id=run_id, actor_id=actor, reason=reason,
+                        )
+                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
+                    results.append(dict(run_id=run_id, action="manual_review"))
+                    continue
+                if ctx.project_id != record.id or not ctx.is_home_node or Path(ctx.state_dir) != project_dir:
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
+                if not terminal:
                     attempt = await asyncio.to_thread(
                         store.mark_server_workflow_drive_enqueued, **scope, now=current,
                     )
                     if attempt is None:
                         results.append(dict(run_id=run_id, action="skipped"))
                         continue
-                requester = entry["requester"]
-                try:
-                    ctx = await resolve_project_context(
-                        user={"id": requester["user_id"], "username": requester["username"]},
-                        project_id=entry["project_id"], required_role="editor",
-                    )
-                except HTTPException as exc:
-                    if exc.status_code not in {403, 404}:
-                        raise
-                    if not terminal:
-                        runner_id = f"sweep:{uuid.uuid4().hex}"
-                        acquired = await asyncio.to_thread(
-                            store.acquire_server_workflow_run, **scope, runner_id=runner_id,
-                            now=current,
-                        )
-                        if acquired is not None and acquired["acquired"]:
-                            await asyncio.to_thread(
-                                store.update_workflow_run, **scope, status="failed",
-                                owner_kind="server", runner_id=runner_id, now=current,
-                            )
-                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                    results.append(dict(run_id=run_id, action="unregistered" if terminal else "failed"))
-                    continue
                 try:
                     # Fail tasks of a dead process first, so the next drive does not wait on them.
                     await asyncio.to_thread(get_task_manager().sweep_stale_tasks_for_project, ctx)
@@ -207,7 +224,7 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                     log_workflow_error("server_recovery", exc)
                 if terminal:
                     try:
-                        await maintain_server_workflow_canvas(ctx, entry["canvas_id"])
+                        await maintain_server_workflow_canvas(ctx, entry["canvas_id"], run_id=run_id)
                     except Exception as exc:
                         log_workflow_error("server_recovery", exc)
                     run = await asyncio.to_thread(store.read_workflow_run, **scope)

@@ -509,7 +509,7 @@ async def _drive_workflow(envelope: dict[str, Any], ctx: ProjectContext) -> dict
         try:
             from novelvideo.api.routes.freezone import maintain_server_workflow_canvas
 
-            await maintain_server_workflow_canvas(ctx, canvas_id)
+            await maintain_server_workflow_canvas(ctx, canvas_id, run_id=run_id)
         except Exception as exc:
             log_workflow_error("delivery", exc)
         try:
