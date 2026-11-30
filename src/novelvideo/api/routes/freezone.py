@@ -217,7 +217,6 @@ from novelvideo.freezone.audio_node import (
     VoicePrerequisiteError,
     create_user_audio_voice,
     delete_user_audio_voice,
-    unique_user_audio_voice_name,
     user_audio_voice_name_taken,
     freezone_audio_eleven_music_output_path,
     freezone_audio_speech_output_path,
@@ -9133,18 +9132,14 @@ async def create_freezone_audio_voice(
     )
     content = await file.read()
     try:
-        voice_name = await asyncio.to_thread(
-            unique_user_audio_voice_name,
-            username,
-            name or Path(file.filename or "").stem,
-        )
         voice = await asyncio.to_thread(
             create_user_audio_voice,
             username=username,
-            name=voice_name,
+            name=name or Path(file.filename or "").stem,
             filename=file.filename,
             content=content,
             mime_type=file.content_type or "",
+            auto_rename=True,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc

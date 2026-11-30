@@ -196,10 +196,9 @@ def user_audio_voice_name_taken(username: str, name: str) -> bool:
     )
 
 
-def unique_user_audio_voice_name(username: str, name: str) -> str:
-    """上传克隆的名字取自文件名，用户没机会改，重名时自动加序号。"""
+def _unique_voice_name(name: str, taken: set[str]) -> str:
+    """重名时自动加序号：「可莉」→「可莉 (2)」→「可莉 (3)」。"""
     base = _safe_voice_name(name)
-    taken = _taken_voice_names(_load_user_voice_records(username))
     candidate, index = base, 2
     while _voice_name_key(candidate) in taken:
         candidate = f"{base[:74]} ({index})"
@@ -362,14 +361,24 @@ def create_user_audio_voice(
     content: bytes,
     mime_type: str = "",
     save_identity: dict[str, str] | None = None,
+    auto_rename: bool = False,
 ) -> dict:
+    """写入账号级音色。
+
+    名称在账号锁内校验：`auto_rename=True`（上传克隆，名字取自文件名、用户没机会改）
+    时重名自动加序号；否则重名抛 `DuplicateVoiceNameError`（手动保存，提示用户改名）。
+    选名与写入同在一把锁里，并发同名上传不会互相撞名。
+    """
     if not content:
         raise ValueError("voice audio file is empty")
     extension = _safe_extension(filename)
     with _user_audio_voice_lock(username):
         records = _load_user_voice_records(username, strict=True)
+        taken = _taken_voice_names(records)
         safe_name = _safe_voice_name(name)
-        if _voice_name_key(safe_name) in _taken_voice_names(records):
+        if auto_rename:
+            safe_name = _unique_voice_name(safe_name, taken)
+        elif _voice_name_key(safe_name) in taken:
             raise DuplicateVoiceNameError(safe_name)
         voice_id = f"fv_{uuid.uuid4().hex[:16]}"
         rel_path = f"_account/freezone/audio/voices/{voice_id}/reference{extension}"

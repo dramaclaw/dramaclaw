@@ -784,6 +784,8 @@ function VoiceDesignSession(props: Props) {
               <SelectContent
                 align="start"
                 alignItemWithTrigger={false}
+                // 可能嵌在 z-[100] 的音色选择弹窗里，菜单挂在 body 上，要压过弹窗遮罩才能点选。
+                positionerClassName="z-[110]"
                 className={flat
                   ? "rounded-[10px] border border-white/10 bg-[#202024] p-1 text-text-dark shadow-[0_14px_34px_rgba(0,0,0,0.5)] ring-0"
                   : "rounded-md border border-white/10 bg-popover p-1 shadow-xl shadow-black/20 ring-0"}

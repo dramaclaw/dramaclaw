@@ -257,12 +257,47 @@ def test_user_audio_voice_names_are_unique_per_account(
     # 其他账号不受影响
     create("可莉", username="other")
     # 上传克隆的名字来自文件名，重名时自动加序号
-    assert audio_node.unique_user_audio_voice_name("admin", "可莉") == "可莉 (2)"
-    create("可莉 (2)")
-    assert audio_node.unique_user_audio_voice_name("admin", "可莉") == "可莉 (3)"
+    def upload(name: str) -> dict:
+        return create_user_audio_voice(
+            username="admin", name=name, filename="a.mp3", content=b"audio", auto_rename=True
+        )
+
+    assert upload("可莉")["name"] == "可莉 (2)"
+    assert upload(" 可莉")["name"] == "可莉 (3)"
     assert audio_node.user_audio_voice_name_taken("admin", "可莉")
     assert not audio_node.user_audio_voice_name_taken("admin", "迪卢克")
-    assert [v["name"] for v in list_user_audio_voices("admin")] == ["可莉", "可莉 (2)"]
+    assert [v["name"] for v in list_user_audio_voices("admin")] == ["可莉", "可莉 (2)", "可莉 (3)"]
+
+
+def test_concurrent_same_name_uploads_all_succeed_with_unique_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """选名与写入在同一把账号锁内：并发同名上传不会有一个撞名失败。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+    workers = 6
+    barrier = Barrier(workers)
+
+    def upload(_: int) -> str:
+        barrier.wait()
+        return create_user_audio_voice(
+            username="admin",
+            name="Narrator",
+            filename="a.mp3",
+            content=b"audio",
+            auto_rename=True,
+        )["name"]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        names = list(pool.map(upload, range(workers)))
+
+    expected = {"Narrator"} | {f"Narrator ({i})" for i in range(2, workers + 1)}
+    assert set(names) == expected
+    assert {v["name"] for v in list_user_audio_voices("admin")} == expected
 
 
 def test_delete_user_audio_voice_removes_record_and_file(
