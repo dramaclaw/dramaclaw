@@ -12561,6 +12561,22 @@ async def freezone_audio_speech(
         if clone_choice["requiresVoiceId"]:
             raise HTTPException(409, "This speech model requires a provider voice ID, not reference audio")
 
+    billing_params = {
+        **(
+            {
+                "pricing_kind": "audio",
+                "pricing_model": clone_choice["model"],
+                "catalog_id": clone_choice["id"],
+            }
+            if clone_choice else {}
+        ),
+        "operation": "speech",
+        "billable_chars": billable_chars,
+        "pricing_quantity": billable_chars,
+    }
+    if _generation_billing_probe.get():
+        raise _GenerationBillingProbe("freezone.audio_speech", billing_params, billable_chars)
+
     logger.info(
         "freezone_audio_speech_voice_resolved",
         extra={
@@ -12614,22 +12630,7 @@ async def freezone_audio_speech(
                     **({"canvas_id": body.canvas_id} if body.canvas_id else {}),
                     **({"node_id": body.node_id} if body.node_id else {}),
                     **workflow_link,
-                    "billing": freezone_audio_task_billing(
-                        "freezone.audio_speech",
-                        {
-                            **(
-                                {
-                                    "pricing_kind": "audio",
-                                    "pricing_model": clone_choice["model"],
-                                    "catalog_id": clone_choice["id"],
-                                }
-                                if clone_choice else {}
-                            ),
-                            "operation": "speech",
-                            "billable_chars": billable_chars,
-                            "pricing_quantity": billable_chars,
-                        },
-                    ),
+                    "billing": freezone_audio_task_billing("freezone.audio_speech", billing_params),
                     **projection_payload,
                 },
             )
@@ -12688,6 +12689,14 @@ async def freezone_audio_eleven_music(
     if len(prompt) > 4100:
         raise HTTPException(400, "input must be <= 4100 characters")
 
+    billing_params = {
+        "operation": "music",
+        "model": body.model,
+        "music_length_ms": body.music_length_ms,
+    }
+    if _generation_billing_probe.get():
+        raise _GenerationBillingProbe("freezone.audio_music", billing_params, 1)
+
     try:
         job_id = _new_job_id()
         if ctx is not None:
@@ -12711,14 +12720,7 @@ async def freezone_audio_eleven_music(
                     "canvas_id": body.canvas_id,
                     "node_id": body.node_id,
                     **workflow_link,
-                    "billing": freezone_audio_task_billing(
-                        "freezone.audio_music",
-                        {
-                            "operation": "music",
-                            "model": body.model,
-                            "music_length_ms": body.music_length_ms,
-                        },
-                    ),
+                    "billing": freezone_audio_task_billing("freezone.audio_music", billing_params),
                 },
             )
         _raise_project_context_required("freezone_audio_eleven_music")
