@@ -214,12 +214,15 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                         reason = "actor_forbidden" if exc.status_code == 403 else "project_not_found"
                 if held or reason:
                     if not held:
-                        await asyncio.to_thread(
+                        held = await asyncio.to_thread(
                             hold_for_manual_review, project_dir, project_id=entry["project_id"],
                             canvas_id=entry["canvas_id"], run_id=run_id, actor_id=actor, reason=reason,
                         )
-                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                    results.append(dict(run_id=run_id, action="manual_review"))
+                    removed = await asyncio.to_thread(
+                        unregister_server_workflow_run, run_id, expected_entry=entry,
+                    )
+                    action = "manual_review" if held else "unregistered"
+                    results.append(dict(run_id=run_id, action=action if removed else "skipped"))
                     continue
                 if ctx.project_id != record.id or not ctx.is_home_node or Path(ctx.state_dir) != project_dir:
                     results.append(dict(run_id=run_id, action="skipped"))

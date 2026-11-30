@@ -288,3 +288,74 @@ def test_obsolete_claim_cannot_park_new_work_after_authorization_fails(tmp_path,
     with sqlite3.connect(tmp_path / "data.db") as db:
         assert not db.execute("SELECT 1 FROM workflow_recovery_manual_review").fetchone()
     assert [r["run_id"] for r in recovery._due_runs(tmp_path, now=time.time())] == [scope["run_id"]]
+
+
+@pytest.mark.parametrize("race", [None, "replacement", "new_obligation"])
+def test_index_first_recovery_preserves_only_real_obligations(tmp_path, monkeypatch, race):
+    from fastapi import HTTPException
+    from novelvideo import config, project_context
+    from novelvideo.freezone import server_workflow_index as index
+
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "system")
+    ctx = _context(tmp_path)
+    fee_scope, _, _ = _charged_run(tmp_path)
+    closed, held = [
+        store.create_workflow_run(
+            project_dir=tmp_path, project_id=ctx.project_id, actor_id="local", canvas_id="default",
+            actions=[{"node_id": "image", "action": "generate_image"}],
+        )["run_id"] for _ in range(2)
+    ]
+    unpaid = fee_scope["run_id"]
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        db.execute("UPDATE workflow_runs SET status='completed', metadata_json=json_set(metadata_json,'$.owner_kind','server'), "
+                   "lease_expires_at=NULL, completed_at='2000-01-01'")
+        db.execute("UPDATE workflow_run_actions SET status='completed', artifact_status='valid'")
+        db.execute("DELETE FROM workflow_recovery_queue")
+        db.execute("DELETE FROM workflow_recovery_migration")
+        db.execute("INSERT INTO workflow_recovery_manual_review VALUES(?,?,?,?,?,?)",
+                   (held, ctx.project_id, "default", "local", "actor_forbidden", 42))
+    for run_id in (closed, unpaid, held):
+        index.register_server_workflow_run(project_id=ctx.project_id, state_dir=tmp_path,
+                                           run_id=run_id, canvas_id="default", requester={"user_id":"local"})
+
+    async def registry_get(project_id):
+        assert project_id == ctx.project_id
+        return _record(tmp_path)
+
+    changed = False
+
+    async def denied(**kwargs):
+        nonlocal changed
+        assert kwargs["user"]["id"] == "local" and kwargs["required_role"] == "editor"
+        if not changed and race == "new_obligation":
+            products.create_agent_product_operation(
+                project_dir=tmp_path, project_id=ctx.project_id, canvas_id="default",
+                artifact_id="image", generation_session_id=closed, product_kind="recipe_result",
+                idempotency_key="concurrent-operation",
+            )
+        if not changed and race == "replacement":
+            index.register_server_workflow_run(project_id="replacement", state_dir=tmp_path / "other",
+                                               run_id=closed, canvas_id="default", requester={"user_id":"other"})
+        changed = True
+        raise HTTPException(403)
+
+    monkeypatch.setattr(index, "get_project_registry", lambda: SimpleNamespace(get_project=registry_get))
+    monkeypatch.setattr(project_context, "resolve_project_context", denied)
+    monkeypatch.setattr(recovery, "resolve_project_context", denied)
+    result = {r["run_id"]: r["action"] for r in asyncio.run(index.sweep_server_workflow_runs())}
+    closed_action = {None: "unregistered", "replacement": "skipped", "new_obligation": "manual_review"}[race]
+    assert result == {closed: closed_action,
+                      unpaid: "manual_review", held: "manual_review"}
+    assert [entry["project_id"] for entry in index.list_server_workflow_runs()] == (
+        ["replacement"] if race == "replacement" else []
+    )
+    asyncio.run(recovery.recover_project(_record(tmp_path), now=time.time()))
+    with sqlite3.connect(tmp_path / "data.db") as db:
+        reviews = dict(db.execute("SELECT run_id,reason FROM workflow_recovery_manual_review"))
+        expected = {held: "actor_forbidden", unpaid: "actor_forbidden"}
+        if race == "new_obligation":
+            expected[closed] = "actor_forbidden"
+        assert reviews == expected
+        assert db.execute("SELECT created_at FROM workflow_recovery_manual_review WHERE run_id=?",
+                          (held,)).fetchone() == (42,)
+    assert store.prune_workflow_runs(project_dir=tmp_path, canvas_id="default") == ([] if race == "new_obligation" else [closed])

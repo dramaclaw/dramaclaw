@@ -16,6 +16,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from novelvideo.freezone import workflow_runs as store
+from novelvideo.freezone.recovery_review import retire_completed_claim
 from novelvideo.freezone.workflow_diagnostics import (
     log_workflow_error,
     workflow_execution,
@@ -223,44 +224,6 @@ def _retire(project_dir: Path, row: dict) -> None:
             "DELETE FROM workflow_recovery_queue WHERE run_id=? AND revision=? AND claim=?",
             (row["run_id"], row["revision"], row["claim"]),
         )
-
-
-def _retire_completed_if_proven(project_dir, row):
-    """Release a queue claim only when local records prove there is no recovery work."""
-    with store._connect(project_dir) as db:
-        db.execute("BEGIN IMMEDIATE")
-        run_id = row["run_id"]
-        completed = db.execute(
-            """SELECT 1 FROM workflow_runs r JOIN workflow_recovery_queue q USING(run_id)
-                WHERE r.run_id=? AND r.canvas_id=? AND r.project_id=? AND r.status='completed'
-                  AND q.revision=? AND q.claim=? AND q.ready_since IS NULL
-                  AND (r.lease_expires_at IS NULL OR julianday(r.lease_expires_at)<=julianday('now'))
-                  AND NOT EXISTS (SELECT 1 FROM workflow_recovery_ready WHERE run_id=r.run_id)
-                  AND EXISTS (SELECT 1 FROM workflow_run_actions WHERE run_id=r.run_id)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM workflow_run_actions a WHERE a.run_id=r.run_id AND (
-                          a.status!='completed' OR coalesce(a.artifact_status,'')!='valid'
-                          OR coalesce(a.product_operation_id,'')!='' OR coalesce(a.task_key,'')!=''
-                          OR coalesce(a.job_id,'')!='' OR a.media_claimed_at IS NOT NULL
-                          OR coalesce(a.generation_attempt_id,'')!=''
-                          OR coalesce(a.media_request_fingerprint,'')!=''
-                      )
-                  )""",
-            (run_id, row["canvas_id"], row["project_id"], row["revision"], row["claim"]),
-        ).fetchone()
-        if not completed:
-            return False
-        # A legacy product operation may exist before the action link was persisted.
-        has_product_table = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='freezone_agent_product_operations'"
-        ).fetchone()
-        if has_product_table and db.execute(
-            "SELECT 1 FROM freezone_agent_product_operations WHERE generation_session_id=? LIMIT 1",
-            (run_id,),
-        ).fetchone():
-            return False
-        db.execute("DELETE FROM workflow_recovery_queue WHERE run_id=?", (run_id,))
-        return True
 
 
 def _timestamp(value, default=None):
@@ -513,7 +476,7 @@ async def recover_project(record, *, now: float) -> None:
                 if row["project_id"] != record.id:
                     continue
                 if row["status"] == "completed" and await asyncio.to_thread(
-                    _retire_completed_if_proven, project_dir, row
+                    retire_completed_claim, project_dir, row
                 ):
                     continue
                 ctx = await _authorized_recovery_context(record, row)
