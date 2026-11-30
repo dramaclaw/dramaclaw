@@ -65,15 +65,18 @@ def _quotable_action(action: str, node: dict) -> bool:
 async def _build_audio_request(host: InProcessActionHost, canvas: dict, node_id: str) -> dict:
     node = next(node for node in canvas["nodes"] if node["id"] == node_id)
     data = node["data"]
+    preview_data = dict(data)
+    preview_data.pop("isGenerating", None)  # Busy state does not change billing inputs.
     text = data.get("text")
     if not isinstance(text, str) or not text.strip():
         text = audio_workflow_upstream_text(canvas, node_id)
         if not text:
             return {"request": {"ok": False, "code": "no_speakable_text"}}
-        canvas = {**canvas, "nodes": [
-            {**node, "data": {**data, "text": text}} if item["id"] == node_id else item
-            for item in canvas["nodes"]
-        ]}
+        preview_data["text"] = text
+    canvas = {**canvas, "nodes": [
+        {**node, "data": preview_data} if item["id"] == node_id else item
+        for item in canvas["nodes"]
+    ]}
     payload = {
         "canvas": canvas, "node_id": node_id,
         "env": {"locale": host.locale, "project": host.ctx.project_id, "canvasId": host.canvas_id},
@@ -227,7 +230,9 @@ async def _price_action(
                 return {"status": "unknown", "reason": "action_not_quoted"}, shown
             if built is None:
                 built = await _build_request(host, canvas, action)
-            shown["request"] = built
+            # A rejected audio request contains a diagnostic, not the inputs to confirm.
+            if name != "generate_audio" or built["request"]["ok"]:
+                shown["request"] = built
             if not with_price:
                 return {}, shown
             request = built["request"]
