@@ -23,10 +23,14 @@ _context = ContextVar("workflow_execution_context", default=None)
 _EMAIL = re.compile(r"[\w.+%-]+@[\w.-]+\.[A-Za-z]{2,}")
 _PHONE = re.compile(r"(?<![\w])\+?\d(?:[ ().-]*\d){7,14}(?![\w])")
 _BEARER = re.compile(r"(?i)\bbearer\s+[^\s'\",;]+")
-_PRIVATE_FIELD = re.compile(
-    r"""(?i)\b(?:[\w-]*token|authorization|cookie|password|passwd|secret|api[_-]?key|"""
-    r"""e?mail|phone(?:[_-]?number)?|mobile(?:[_-]?number)?|full[_-]?name|address)"""
-    r"""["']?\s*[:=]"""
+_FIELD = re.compile(r"""(?i)\b([a-z][a-z0-9_-]*)["']?\s*[:=]""")
+# Match normalized field names in JSON, mapping reprs and key=value messages.
+# Qualifiers can appear on either side, e.g. user_password or billingAddressLine1.
+_PRIVATE_PARTS = (
+    "password", "passwd", "credential", "secret", "token", "apikey", "authorization",
+    "cookie", "email", "phone", "mobile", "address", "firstname", "lastname",
+    "fullname", "givenname", "familyname", "middlename", "dateofbirth",
+    "socialsecurity", "passportnumber",
 )
 
 
@@ -35,8 +39,11 @@ def _safe(value):
     # Exception reprs can contain nested objects, quoted values with delimiters,
     # or malformed payload fragments. Preserve the diagnostic prefix and omit
     # the untrusted tail instead of guessing where a private value ends.
-    if private := _PRIVATE_FIELD.search(text):
-        text = text[:private.end()] + "[redacted]"
+    for field in _FIELD.finditer(text):
+        key = field.group(1).lower().replace("_", "").replace("-", "")
+        if key in {"pwd", "mail", "ssn"} or any(part in key for part in _PRIVATE_PARTS):
+            text = text[:field.end()] + "[redacted]"
+            break
     return redact_error_detail(_PHONE.sub("[phone]", _EMAIL.sub("[email]", text)))
 
 

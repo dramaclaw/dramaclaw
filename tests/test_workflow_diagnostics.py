@@ -136,3 +136,29 @@ def test_authorization_and_private_accounting_diagnostics_are_scrubbed(caplog):
     assert "nested credential rejected" in caplog.text
     assert "provider private body" not in caplog.text
     assert "[private]" in caplog.text and "RuntimeError" in caplog.text
+
+
+def test_compound_private_fields_are_redacted_in_nested_exception_causes(caplog):
+    import json
+
+    from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+
+    keys = (
+        "user_password", "userPassword", "first_name", "lastName", "home_address",
+        "homeAddress", "customer_phone_number", "profileEmailAddress", "refreshToken",
+        "contact_first_name", "customerLastName", "billingAddressLine1",
+    )
+    for key in keys:
+        caplog.clear()
+        marker = "synthetic-sensitive-value"
+        payload = {"metadata": {"contact": [{key: [{"value": marker}]}]}}
+        try:
+            try:
+                raise ValueError("provider rejected " + json.dumps(payload))
+            except ValueError as exc:
+                raise RuntimeError("persist failed " + repr(payload)) from exc
+        except RuntimeError as exc:
+            log_workflow_error("settlement", exc)
+        assert marker not in caplog.text, key
+        for detail in ("RuntimeError", "persist failed", "ValueError", "provider rejected", "settlement"):
+            assert detail in caplog.text
