@@ -9,11 +9,16 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import heapq
 import json
 import logging
 import os
 import re
+import sqlite3
 import time
+from collections import deque
+from collections.abc import Iterator
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,8 +39,8 @@ logger = logging.getLogger("novelvideo.freezone.history")
 _SAFE_ID_RE = re.compile(r"[^a-zA-Z0-9_.-]+")
 _DEFAULT_LIMIT = 100
 
-# Cap the prompt stored per history attempt. History is append-only JSONL read
-# whole into memory, so an uncapped prompt would bloat disk + the read response
+# Cap the prompt stored per history attempt. An uncapped prompt would bloat
+# disk and the read response
 # on heavily-regenerated nodes. The frontend only needs enough to identify the
 # version, not the full multi-KB prompt.
 MAX_HISTORY_PROMPT_CHARS = 4000
@@ -206,7 +211,7 @@ def _compact_if_large(path: Path, *, fence) -> bool:
         return False
     kept = [
         json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-        for record in _read_history_file(path)[-HISTORY_RETENTION_RECORDS:]
+        for record in deque(_read_history_file(path), maxlen=HISTORY_RETENTION_RECORDS)
     ]
     tmp = path.with_name(f".{path.name}.{os.getpid()}.compact.tmp")
     try:
@@ -341,28 +346,52 @@ def prewarm_history_thumbnail(project_dir: Path, record: dict[str, Any]) -> int:
     return 0
 
 
-def _read_history_file(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    records: list[dict[str, Any]] = []
-    deleted_record_ids: set[str] = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
+def _read_history_file(path: Path) -> Iterator[dict[str, Any]]:
+    """Stream a single inode snapshot, applying tombstones anywhere in that snapshot."""
+    with ExitStack() as stack:
         try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(value, dict):
-            continue
-        deleted_record_id = value.get("_deleted_record_id")
-        if isinstance(deleted_record_id, str) and deleted_record_id:
-            deleted_record_ids.add(deleted_record_id)
-            continue
-        records.append(value)
-    if not deleted_record_ids:
-        return records
-    return [record for record in records if record.get("id") not in deleted_record_ids]
+            stream = stack.enter_context(path.open("rb"))
+        except FileNotFoundError:
+            return
+        end = os.fstat(stream.fileno()).st_size
+
+        def rows(*, tombstones_only: bool = False):
+            stream.seek(0)
+            remaining = end
+            while remaining:
+                line = stream.readline(remaining)
+                if not line:
+                    break
+                remaining -= len(line)
+                if tombstones_only and b'"_deleted_record_id"' not in line and b"\\u" not in line:
+                    continue
+                try:
+                    value = json.loads(line)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(value, dict):
+                    yield value
+
+        # Tombstones apply even to subsequent records with the same ID. Spill
+        # the index to a temporary database so a legacy file with many deletes
+        # cannot consume one Python object per tombstone.
+        deleted = None
+        for value in rows(tombstones_only=True):
+            key = value.get("_deleted_record_id")
+            if isinstance(key, str) and key:
+                if deleted is None:
+                    deleted = stack.enter_context(closing(sqlite3.connect("")))
+                    deleted.execute("CREATE TABLE tombstone (id TEXT PRIMARY KEY) WITHOUT ROWID")
+                deleted.execute("INSERT OR IGNORE INTO tombstone VALUES (?)", (key,))
+        for value in rows():
+            key = value.get("_deleted_record_id")
+            if isinstance(key, str) and key:
+                continue
+            record_id = value.get("id")
+            if deleted is not None and isinstance(record_id, str):
+                if deleted.execute("SELECT 1 FROM tombstone WHERE id=?", (record_id,)).fetchone():
+                    continue
+            yield value
 
 
 def delete_generation_history_record(
@@ -405,8 +434,8 @@ def read_generation_history(
         generation_history_path(project_dir, canvas_id, node_id)
     )
     if limit <= 0:
-        return records
-    return records[-limit:]
+        return list(records)
+    return list(deque(records, maxlen=limit))
 
 
 def read_canvas_generation_history(
@@ -428,11 +457,13 @@ def read_canvas_generation_history(
     canvas_dir = generation_history_dir(project_dir) / canvas
     if not canvas_dir.is_dir():
         return []
-    records: list[dict[str, Any]] = []
-    for path in canvas_dir.glob("*.jsonl"):
-        records.extend(_read_history_file(path))
-    # Newest first; records without a usable timestamp sort last (empty string).
-    records.sort(key=lambda record: str(record.get("recorded_at") or ""), reverse=True)
+    records = (
+        record for path in canvas_dir.glob("*.jsonl") for record in _read_history_file(path)
+    )
+
+    def timestamp(record: dict[str, Any]) -> str:
+        return str(record.get("recorded_at") or "")
+
     if limit <= 0:
-        return records
-    return records[:limit]
+        return sorted(records, key=timestamp, reverse=True)
+    return heapq.nlargest(limit, records, key=timestamp)
