@@ -96,3 +96,31 @@ def test_manual_hold_survives_retention_and_is_omitted_from_due_queue(tmp_path):
     assert [row["run_id"] for row in recovery._due_runs(tmp_path, now=1)] == [ordinary]
     assert store.prune_workflow_runs(project_dir=tmp_path, canvas_id="default") == [ordinary]
     assert store.read_workflow_run(project_dir=tmp_path, canvas_id="default", run_id=held)
+
+
+def test_valid_task_text_short_circuits_unusable_history_path(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    def unexpected_stat(*args, **kwargs):
+        raise AssertionError("text evidence should short-circuit filesystem access")
+
+    result = {"path": "x" * 5000, "text": "finished"}
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", unexpected_stat)
+        assert store._validate_action_artifact(
+            action="generate_text", task_result=result, history_record={"result": {"path": "y" * 5000}},
+            project_dir=tmp_path,
+        ) == ("valid", None)
+
+
+def test_media_validates_other_candidates_after_an_invalid_path(tmp_path):
+    bad_path = "x" * 5000
+    for good in ("/static/images/result.png", "artifact.png"):
+        (tmp_path / "artifact.png").write_bytes(b"image")
+        assert store._validate_action_artifact(
+            action="generate_image", task_result={"path": bad_path},
+            history_record={"result": {"images": [{"path": bad_path}, {"path": good}]}},
+            project_dir=tmp_path,
+        ) == ("valid", None)
+    proof = store.history_artifact_proof({"path": bad_path}, tmp_path)
+    assert proof.media_status != "valid" and len(repr(proof)) < 1000

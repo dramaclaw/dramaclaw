@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -406,6 +407,7 @@ def history_artifact_proof(result: Any, project_dir: Path) -> HistoryArtifactPro
     text_present = False
     media_valid = False
     first_missing = None
+    unreadable = False
     for key, value in _artifact_values(result if isinstance(result, dict) else {}):
         if key in {"content", "text"}:
             text_present = True
@@ -414,14 +416,21 @@ def history_artifact_proof(result: Any, project_dir: Path) -> HistoryArtifactPro
         if value[:8].lower().startswith(("http://", "https://", "blob:", "data:", "/static/", "/api/")):
             media_valid = True
             continue
-        path = project_dir / value
-        if path.is_file() and path.stat().st_size > 0:
+        try:
+            info = (project_dir / value).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            info = None
+        except (OSError, ValueError):
+            # Unreadable and malformed paths provide no proof; later candidates still can.
+            unreadable = True
+            continue
+        if info and stat.S_ISREG(info.st_mode) and info.st_size > 0:
             media_valid = True
         elif first_missing is None:
             first_missing = value[:500]
     if media_valid:
         return HistoryArtifactProof(text_present, "valid", None)
-    if first_missing is not None:
+    if first_missing is not None and not unreadable:
         return HistoryArtifactProof(text_present, "missing", f"任务完成但产物文件不存在：{first_missing}")
     return HistoryArtifactProof(text_present, "unverified", "任务已结束但没有可核验的持久化产物。")
 
@@ -435,16 +444,23 @@ def _validate_action_artifact(
 ) -> tuple[str, str | None]:
     if action not in GENERATION_ACTIONS:
         return "not_required", None
-    task = history_artifact_proof(task_result, project_dir)
     record = history_record if isinstance(history_record, dict) else {}
     history = record.get("artifact_proof")
+    if action in {"generate_text", "generate_story_script"}:
+        if isinstance(history, HistoryArtifactProof) and history.text_present:
+            return "valid", None
+        for result in (task_result, record.get("result")):
+            if isinstance(result, dict) and any(
+                key in {"text", "content"} for key, _ in _artifact_values(result)
+            ):
+                return "valid", None
+    task = history_artifact_proof(task_result, project_dir)
+    if task.media_status == "valid":
+        return "valid", None
     if not isinstance(history, HistoryArtifactProof):
         history = history_artifact_proof(record.get("result"), project_dir)
-    for proof in (task, history):
-        if proof.media_status == "valid" or (
-            proof.text_present and action in {"generate_text", "generate_story_script"}
-        ):
-            return "valid", None
+    if history.media_status == "valid":
+        return "valid", None
     failure = task if task.media_status == "missing" else history
     return failure.media_status, failure.media_error
 
