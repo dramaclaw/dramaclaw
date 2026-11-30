@@ -202,6 +202,54 @@ def _register_index_run(state_dir: Path, run_id: str) -> None:
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case,removed", [
+    ("purged", True), ("soft_deleted", False), ("foreign_home", False),
+    ("different_project", False), ("different_directory", False),
+])
+async def test_index_purge_requires_matching_project_and_home(
+    tmp_path, monkeypatch, project_registry, case, removed,
+):
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "index")
+    _register_index_run(tmp_path, "run")
+    project_registry.status = "deleted"
+    if case != "soft_deleted":
+        project_registry.purged_at = "2026-01-01T00:00:00Z"
+    if case == "foreign_home":
+        project_registry.home_node_id = "remote"
+    elif case == "different_project":
+        project_registry.id = "different"
+    elif case == "different_directory":
+        project_registry.state_dir = tmp_path / "moved"
+    lookup = index.get_project_registry().get_project
+    monkeypatch.setattr(store, "read_workflow_run", lambda **kw: pytest.fail("opened project"))
+    expected = [{"run_id": "run", "action": "unregistered" if removed else "skipped"}]
+    assert await index.sweep_server_workflow_runs() == expected
+    assert await index.sweep_server_workflow_runs() == ([] if removed else expected)
+    assert lookup.await_count == (1 if removed else 2)
+    assert bool(index.list_server_workflow_runs()) is not removed
+
+
+@pytest.mark.asyncio
+async def test_purge_keeps_index_replacement_during_registry_lookup(
+    tmp_path, monkeypatch, project_registry,
+):
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "index")
+    _register_index_run(tmp_path, "run")
+    project_registry.purged_at = "2026-01-01T00:00:00Z"
+
+    async def replace(project_id):
+        index.register_server_workflow_run(
+            project_id="replacement", state_dir=tmp_path / "new", canvas_id="default",
+            run_id="run", requester={"user_id": "new"},
+        )
+        return project_registry
+
+    index.get_project_registry().get_project.side_effect = replace
+    assert await index.sweep_server_workflow_runs() == [{"run_id": "run", "action": "skipped"}]
+    assert [entry["project_id"] for entry in index.list_server_workflow_runs()] == ["replacement"]
+
+
 def _update_index_runs(
     state_dir: Path, run_ids: tuple[str, ...], ready, read_gate=None, *, unregister=False,
 ) -> None:

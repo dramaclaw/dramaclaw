@@ -118,12 +118,17 @@ def list_server_workflow_runs() -> list[dict]:
         return _read()
 
 
-def unregister_server_workflow_run(run_id: str) -> None:
+def unregister_server_workflow_run(run_id: str, *, expected_entry: dict | None = None) -> bool:
     with _index_lock():
         entries = _read()
-        remaining = [entry for entry in entries if entry["run_id"] != run_id]
-        if len(remaining) != len(entries):
-            _write(remaining)
+        remaining = [
+            entry for entry in entries if entry["run_id"] != run_id
+            or (expected_entry is not None and entry != expected_entry)
+        ]
+        if len(remaining) == len(entries):
+            return False
+        _write(remaining)
+        return True
 
 
 async def enqueue_server_workflow_drive(
@@ -162,10 +167,19 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
             try:
                 record = await get_project_registry().get_project(entry["project_id"])
                 if (
-                    record is None or record.id != entry["project_id"] or record.status != "active"
-                    or record.purged_at or not is_record_home_node(record)
+                    record is None or record.id != entry["project_id"]
+                    or not is_record_home_node(record)
                     or Path(record.state_dir) != scope["project_dir"]
                 ):
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
+                if record.purged_at:
+                    removed = await asyncio.to_thread(
+                        unregister_server_workflow_run, run_id, expected_entry=entry,
+                    )
+                    results.append(dict(run_id=run_id, action="unregistered" if removed else "skipped"))
+                    continue
+                if record.status != "active":
                     results.append(dict(run_id=run_id, action="skipped"))
                     continue
                 run = await asyncio.to_thread(store.read_workflow_run, **scope)
