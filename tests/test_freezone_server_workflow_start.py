@@ -413,7 +413,7 @@ async def test_mainline_auto_commit_refused_before_metered_admission(setup, monk
 
 async def test_sweep_recovers_unregistered_run_after_restart(setup, monkeypatch):
     """Crash after committing the run. A fresh sweeper only knows the project registry."""
-    from novelvideo import ports, project_context
+    from novelvideo import project_context
     from novelvideo.freezone import server_workflow_index as index
     from novelvideo.ports.local.project import SQLiteProjectRegistry
 
@@ -422,7 +422,7 @@ async def test_sweep_recovers_unregistered_run_after_restart(setup, monkeypatch)
         name="project", state_dir=str(setup.root))
     setup.ctx.project_id = project.id
     setup.ctx.is_home_node = True
-    monkeypatch.setattr(ports, "get_project_registry", lambda: registry)
+    monkeypatch.setattr(index, "get_project_registry", lambda: registry)
     async def resolve(**kwargs):
         return setup.ctx
     monkeypatch.setattr(project_context, "resolve_project_context", resolve)
@@ -450,6 +450,9 @@ async def test_start_and_sweeper_cannot_admit_or_dispatch_before_preparation(set
     from novelvideo import project_context
     from novelvideo.freezone import server_workflow_index as index
 
+    from task_context_helper import mock_recovery_registry
+
+    mock_recovery_registry(monkeypatch, setup.root)
     paused, release = asyncio.Event(), asyncio.Event()
     admission = routes.admit_canvas_workflow_run_actions
 
@@ -509,7 +512,7 @@ async def test_killed_launcher_recovers_through_project_registry(
     import asyncio
     import multiprocessing
     import signal
-    from novelvideo import ports, project_context
+    from novelvideo import project_context
     from novelvideo.freezone import server_workflow_index as index
     from novelvideo.freezone.server_workflow_driver import drive_server_workflow_run
     from novelvideo.ports.local.project import AllowAllProjectAccess, SQLiteProjectRegistry
@@ -518,7 +521,7 @@ async def test_killed_launcher_recovers_through_project_registry(
     registry_root = tmp_path / "state"
     monkeypatch.setattr(config, "STATE_DIR", registry_root)
     registry = SQLiteProjectRegistry()
-    monkeypatch.setattr(ports, "get_project_registry", lambda: registry)
+    monkeypatch.setattr(index, "get_project_registry", lambda: registry)
     monkeypatch.setattr(project_context, "get_project_registry", lambda: registry)
     monkeypatch.setattr(project_context, "get_project_access", AllowAllProjectAccess)
     monkeypatch.setattr(start, "get_usage_meter", NoOpUsageMeter)

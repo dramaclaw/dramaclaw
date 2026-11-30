@@ -6342,6 +6342,7 @@
     "copied": "Copied",
     "download": "Download",
     "ungroup": "Ungroup",
+    "deleteGroup": "Delete",
     "saveAs": "Save as...",
     "noDownloadPresetPathsHint": "No quick-save folder. Use default download.",
     "storyboardLine": "Cell {{index}}: {{content}}",
@@ -6863,7 +6864,8 @@
         "textToVideo": "Text to Video",
         "imageToPrompt": "Image to Prompt",
         "textToMusic": "Clone Audio",
-        "textToMusicGen": "Text to Music"
+        "textToMusicGen": "Text to Music",
+        "textToVoiceDesign": "Text to Voice"
       },
       "placeholder": "Write a story, scene, or character idea. For example: in an old station on a rainy night, a late letter changes everyone's choice.",
       "generatePlaceholder": "Describe the story, scene, character, dialogue, or creative prompt you want to generate…",
@@ -6876,7 +6878,8 @@
         "textToVideo": "Text-to-video group",
         "imageToPrompt": "Image-to-prompt group",
         "textToMusic": "Text-to-music group",
-        "cloneAudio": "Voice clone group"
+        "cloneAudio": "Voice clone group",
+        "textToVoiceDesign": "Text-to-voice group"
       },
       "detachUpstreamImage": "Detach this reference"
     },
@@ -7296,6 +7299,14 @@
       "copied": "Copied",
       "copyFailed": "Copy failed",
       "copyVoiceRef": "Copy voice reference",
+      "currentVoice": "Voice: {{name}}",
+      "voiceMissingShort": "None selected",
+      "browseVoices": "Browse voice library…",
+      "designVoice": "Describe a new voice",
+      "uploadCloneVoice": "Clone from a recording",
+      "backToSpeech": "Back to speech",
+      "quickDesignSave": "Save and use here",
+      "quickVoiceApplied": "Now using new voice: {{name}}",
       "switchVoice": "Choose voice"
     },
     "voiceRef": {
@@ -7310,6 +7321,18 @@
       "identityFallback": "Identity"
     },
     "voiceModal": {
+      "deleteVoice": "Delete \"{{name}}\"",
+      "deleteTitle": "Delete voice \"{{name}}\"?",
+      "deleteDescription": "This can't be undone. Nodes that use this voice will need a new one.",
+      "delete": "Delete",
+      "deleted": "Deleted \"{{name}}\"",
+      "deleteFailed": "Could not delete the voice. Please try again.",
+      "playPreview": "Preview \"{{name}}\"",
+      "pausePreview": "Pause preview",
+      "previewFailed": "Could not play preview",
+      "noPreview": "No preview audio",
+      "backToList": "Back to voices",
+      "saveAndUse": "Save and use",
       "title": "Pick a voice",
       "close": "Close",
       "tab": {

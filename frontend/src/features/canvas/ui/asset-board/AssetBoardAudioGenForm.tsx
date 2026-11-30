@@ -328,6 +328,7 @@ export function AssetBoardAudioGenForm({
       <VoiceSelectionModal
         open={voiceModalOpen}
         onClose={() => setVoiceModalOpen(false)}
+        draftScope={nodeId}
         currentRef={currentVoiceRef}
         onPick={({ ref, label, language }) => {
           patch({

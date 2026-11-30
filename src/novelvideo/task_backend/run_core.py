@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 import logging
 import os
+from pathlib import Path
 import time
 from typing import Any, Mapping
 import uuid
@@ -61,6 +62,7 @@ class SettlementIntentResult:
 
     accepted: bool
     retryable: bool
+    completed: bool = False
 
 
 _PROJECT_TASK_RESOURCE_KINDS = {
@@ -393,20 +395,22 @@ async def _confirm_feature_credit_reservation(
     reservation_id: str,
     *,
     metadata: dict[str, Any] | None = None,
-) -> bool:
+) -> str | None:
     if not reservation_id:
-        return False
+        return None
     try:
         settlement = await get_usage_meter().settle_feature_credit_reservation(
             reservation_id,
             action="confirm",
             metadata=metadata,
         )
-        return (
+        if (
             isinstance(settlement, dict)
             and settlement.get("status") in {"pending", "completed"}
             and settlement.get("action") in {None, "confirm"}
-        )
+            and settlement.get("reservation_id", reservation_id) == reservation_id
+        ):
+            return settlement["status"]
     except FeatureCreditSettlementConflict as exc:
         logger.warning(
             "feature_credit_settlement_conflict",
@@ -425,7 +429,7 @@ async def _confirm_feature_credit_reservation(
                 "error_id": uuid.uuid4().hex,
             },
         )
-    return False
+    return None
 
 
 async def _refund_feature_credit_reservation(
@@ -479,7 +483,7 @@ async def refund_undelivered_feature_credit_reservation(
     if not reservation_id:
         return SettlementIntentResult(accepted=True, retryable=False)
     try:
-        await get_usage_meter().settle_cancelled_feature_credit_reservation(
+        response = await get_usage_meter().settle_cancelled_feature_credit_reservation(
             reservation_id,
             metadata=metadata,
         )
@@ -502,7 +506,10 @@ async def refund_undelivered_feature_credit_reservation(
             },
         )
         return SettlementIntentResult(accepted=False, retryable=True)
-    return SettlementIntentResult(accepted=True, retryable=False)
+    completed = bool(isinstance(response, dict) and response.get("status") == "completed"
+                     and response.get("action", response.get("decision", "refund")) == "refund"
+                     and response.get("reservation_id", reservation_id) == reservation_id)
+    return SettlementIntentResult(accepted=True, retryable=False, completed=completed)
 
 
 async def release_interrupted_inline_task_reservation(task: TaskState) -> None:
@@ -1325,6 +1332,7 @@ def run_project_task_core_sync(
                         expected_task_id=run_task_id,
                         metadata={
                             "feature_credit_confirmed_reservation_id": feature_reservation_id,
+                            "feature_credit_confirm_state": credit_confirmed,
                         },
                     )
                 except Exception:
@@ -1345,3 +1353,20 @@ def run_project_task_core_sync(
         return result or {"ok": True}
     finally:
         _clear_project_task_metrics_context()
+        canvas_id = delivery.payload.get("canvas_id")
+        if canvas_id and getattr(ctx, "is_home_node", False) and task_type.startswith("freezone_"):
+            from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+            from novelvideo.freezone.workflow_recovery import wake_for_task
+            from novelvideo.task_identity import project_task_state_key
+
+            try:
+                task = manager.get_task_for_project(ctx, task_type, episode, beat_num, scope)
+                if task is not None and task.task_id == run_task_id and task.status in {"completed", "failed", "cancelled"}:
+                    wake_for_task(
+                        Path(ctx.state_dir), canvas_id=str(canvas_id),
+                        task_key=project_task_state_key(task_type, ctx.project_id, episode, beat_num, scope),
+                        operation_id=str(delivery.payload.get("product_operation_id") or ""),
+                    )
+            except Exception as exc:
+                # Wakeup is optional. The durable recovery queue will retry.
+                log_workflow_error("task_recovery_wakeup", exc)

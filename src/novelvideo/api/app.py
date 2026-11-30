@@ -93,7 +93,11 @@ async def _stop_codex_turn_sweeper(application: FastAPI) -> None:
 
 def _start_server_workflow_sweeper(application: FastAPI) -> None:
     from novelvideo.freezone.server_workflow_index import run_server_workflow_sweeper
+    from novelvideo.ports import get_project_registry
 
+    from novelvideo.ports.project import workflow_recovery_project_pager
+
+    workflow_recovery_project_pager(get_project_registry())
     application.state.server_workflow_sweeper = asyncio.create_task(
         run_server_workflow_sweeper(), name="server-workflow-sweeper",
     )

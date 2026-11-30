@@ -19,6 +19,9 @@ from novelvideo.freezone.agent_canvas import core_canvas_input
 from novelvideo.freezone.canvas_lock import canvas_lock_path
 from novelvideo.freezone.canvas_core_pool import CanvasCoreError, get_canvas_core_pool
 from novelvideo.freezone.canvas_ui_locale import recorded_ui_locale
+from novelvideo.freezone.workflow_diagnostics import (
+    current_request_id, log_workflow_error, workflow_execution, workflow_log_context,
+)
 from novelvideo.freezone.server_workflow_actions import (
     IMAGE_TOOL_SERVER_ACTIONS,
     server_action_refusal,
@@ -448,35 +451,34 @@ async def start_server_workflow_run(
     run = await asyncio.to_thread(
         read_workflow_run, project_dir=state_dir, canvas_id=canvas_id, run_id=run["run_id"],
     )
-    attempt = await asyncio.to_thread(
-        mark_server_workflow_drive_enqueued, project_dir=state_dir, canvas_id=canvas_id,
-        run_id=run["run_id"], now=current,
-    )
-    if attempt is not None:
-        try:
-            await enqueue_server_workflow_drive(
-                ctx, canvas_id=canvas_id, run_id=run["run_id"], attempt=attempt,
-            )
-        except Exception as exc:
+    with workflow_execution(request_id=current_request_id(), canvas_id=canvas_id, run_id=run["run_id"]):
+        attempt = await asyncio.to_thread(
+            mark_server_workflow_drive_enqueued, project_dir=state_dir, canvas_id=canvas_id,
+            run_id=run["run_id"], now=current,
+        )
+        if attempt is not None:
             try:
-                await asyncio.to_thread(
-                    record_server_workflow_drive_enqueue_failed, project_dir=state_dir,
-                    canvas_id=canvas_id, run_id=run["run_id"], attempt=attempt,
-                    error_kind=type(exc).__name__,
+                await enqueue_server_workflow_drive(
+                    ctx, canvas_id=canvas_id, run_id=run["run_id"], attempt=attempt,
                 )
-            except Exception:
-                logger.warning("Server workflow enqueue failure recording deferred run_id=%s",
-                               run["run_id"])
-            logger.error("Server workflow enqueue deferred run_id=%s", run["run_id"])
-        else:
-            try:
-                await asyncio.to_thread(
-                    acknowledge_server_workflow_drive, project_dir=state_dir,
-                    canvas_id=canvas_id, run_id=run["run_id"], attempt=attempt,
-                )
-            except Exception:
-                logger.warning("Server workflow drive acknowledgement deferred run_id=%s",
-                               run["run_id"])
-    logger.info("Server workflow run started run_id=%s actions=%d refused=%d",
-                run["run_id"], len(actions), len(refusals))
+            except Exception as exc:
+                try:
+                    await asyncio.to_thread(
+                        record_server_workflow_drive_enqueue_failed, project_dir=state_dir,
+                        canvas_id=canvas_id, run_id=run["run_id"], attempt=attempt,
+                        error_kind=type(exc).__name__,
+                    )
+                except Exception as accounting_error:
+                    log_workflow_error("record_enqueue_failure", accounting_error, include_message=False)
+                log_workflow_error("enqueue_drive", exc, include_message=False)
+            else:
+                try:
+                    await asyncio.to_thread(
+                        acknowledge_server_workflow_drive, project_dir=state_dir,
+                        canvas_id=canvas_id, run_id=run["run_id"], attempt=attempt,
+                    )
+                except Exception as exc:
+                    log_workflow_error("drive_acknowledgement", exc, include_message=False)
+        logger.info("workflow_start stage=dispatch %s actions=%d refused=%d",
+                    workflow_log_context(), len(actions), len(refusals))
     return run

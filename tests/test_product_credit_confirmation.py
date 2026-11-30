@@ -228,7 +228,7 @@ def test_worker_confirmation_survives_reload_and_polling(
         freezone._settle_delivered_agent_product_task(ctx=ctx, operation=operation)
     )
     assert confirmations == ["reservation"] * (
-        1 if accepted and not marker_write_fails else 2
+        1 if settlement == "completed" and not marker_write_fails else 2
     )
 
 

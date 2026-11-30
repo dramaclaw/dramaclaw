@@ -149,6 +149,16 @@ def _narration_text(data: dict) -> str:
     return "\n".join(lines)
 
 
+def audio_workflow_upstream_text(canvas: dict, node_id: str) -> str:
+    """Use the first connected source with narration text, in edge order."""
+    nodes = {node["id"]: node for node in canvas["nodes"]}
+    return next((
+        text for edge in canvas["edges"]
+        if edge["target"] == node_id
+        and (text := _narration_text((nodes.get(edge["source"]) or {}).get("data") or {}))
+    ), "")
+
+
 class WorkflowActionRunner:
     def __init__(
         self, *, host: ActionHost, project_id: str, canvas_id: str, run_id: str,
@@ -1018,12 +1028,7 @@ class _ActionExecution:
             canvas = await self.host.read_canvas()
             data = next((n["data"] for n in canvas["nodes"] if n["id"] == self.node_id), {})
             if not existing_task and not _nonempty_text(data.get("text")):
-                nodes = {node["id"]: node for node in canvas["nodes"]}
-                text = next((text for edge in canvas["edges"]
-                             if edge["target"] == self.node_id
-                             and (text := _narration_text(
-                                 (nodes.get(edge["source"]) or {}).get("data") or {},
-                             ))), "")
+                text = audio_workflow_upstream_text(canvas, self.node_id)
                 if not text:
                     return {"status": "failed", "error": (
                         "旁白节点缺少上游生成的文本，已停止提交 TTS 请求；"

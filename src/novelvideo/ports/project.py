@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -75,9 +76,15 @@ class ProjectRegistry(Protocol):
         runtime_dir: str | None = None,
     ) -> ProjectRecord: ...
 
-    async def list_local_recovery_projects(
-        self, *, home_node_id: str, after_id: str, limit: int,
-    ) -> list[ProjectRecord]: ...
+    async def list_workflow_recovery_projects(
+        self, *, after: str, limit: int
+    ) -> list[ProjectRecord]:
+        """List active, unpurged projects on this home node, ordered by ID after the cursor.
+
+        Discovery supplies candidates only. Each recovery attempt checks its home
+        node, original requester and current permissions before executing work.
+        """
+        ...
 
     async def list_accessible_projects(
         self,
@@ -99,6 +106,27 @@ class ProjectRegistry(Protocol):
     async def resolve_username_by_user_id(self, user_id: str) -> str | None: ...
 
     async def resolve_user_id_by_username(self, username: str) -> str | None: ...
+
+
+def workflow_recovery_project_pager(
+    registry: ProjectRegistry,
+) -> Callable[..., Awaitable[list[ProjectRecord]]]:
+    """Resolve a concrete home-scoped pager at startup and in recovery workers."""
+    page = getattr(registry, "list_workflow_recovery_projects", None)
+    if callable(page) and getattr(page, "__func__", None) is not ProjectRegistry.list_workflow_recovery_projects:
+        return page
+    local_page = getattr(registry, "list_local_recovery_projects", None)
+    if callable(local_page):
+        from novelvideo.shared.node_identity import resolve_worker_id
+
+        async def page_on_home(*, after: str, limit: int):
+            return await local_page(home_node_id=resolve_worker_id(), after_id=after, limit=limit)
+
+        return page_on_home
+    raise RuntimeError(
+        "ProjectRegistry must implement list_workflow_recovery_projects or "
+        "list_local_recovery_projects before workflow recovery can start"
+    )
 
 
 class ProjectAccess(Protocol):

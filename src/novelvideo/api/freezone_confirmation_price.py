@@ -20,7 +20,10 @@ from novelvideo.freezone.generation_inputs import (
     empty_generation_inputs,
     upstream_ids,
 )
-from novelvideo.freezone.server_workflow_actions import CLEAR_GENERATION
+from novelvideo.freezone.server_workflow_actions import (
+    CLEAR_GENERATION,
+    audio_workflow_upstream_text,
+)
 from novelvideo.ports import get_usage_meter
 from novelvideo.ports.local.usage import NoOpUsageMeter
 from novelvideo.project_context import ProjectContext
@@ -44,6 +47,7 @@ _RUN_STATE_DATA_KEYS = frozenset(CLEAR_GENERATION) | {
 _UNCONSUMED_DATA_KEYS = _PRESENTATION_DATA_KEYS | _RUN_STATE_DATA_KEYS
 
 _GENERATION_ROUTES = {
+    "generate_audio": {"audio/speech", "audio/eleven-music"},
     "generate_image": {"gen"},
     "generate_video": {
         "video/gen", "video/i2v", "video/keyframes", "video/omni-gen",
@@ -58,7 +62,33 @@ def _quotable_action(action: str, node: dict) -> bool:
     )
 
 
+async def _build_audio_request(host: InProcessActionHost, canvas: dict, node_id: str) -> dict:
+    node = next(node for node in canvas["nodes"] if node["id"] == node_id)
+    data = node["data"]
+    preview_data = dict(data)
+    preview_data.pop("isGenerating", None)  # Busy state does not change billing inputs.
+    text = data.get("text")
+    if not isinstance(text, str) or not text.strip():
+        text = audio_workflow_upstream_text(canvas, node_id)
+        if not text:
+            return {"request": {"ok": False, "code": "no_speakable_text"}}
+        preview_data["text"] = text
+    canvas = {**canvas, "nodes": [
+        {**node, "data": preview_data} if item["id"] == node_id else item
+        for item in canvas["nodes"]
+    ]}
+    payload = {
+        "canvas": canvas, "node_id": node_id,
+        "env": {"locale": host.locale, "project": host.ctx.project_id, "canvasId": host.canvas_id},
+    }
+    return await asyncio.to_thread(
+        canvas_core_pool.get_canvas_core_pool().call_value, "audio_generation_request", payload,
+    )
+
+
 async def _build_request(host: InProcessActionHost, canvas: dict, action: dict) -> dict:
+    if action["action"] == "generate_audio":
+        return await _build_audio_request(host, canvas, action["node_id"])
     video = action["action"] == "generate_video"
     catalogs = await host.catalogs(video=video)
     env = {
@@ -200,16 +230,29 @@ async def _price_action(
                 return {"status": "unknown", "reason": "action_not_quoted"}, shown
             if built is None:
                 built = await _build_request(host, canvas, action)
-            shown["request"] = built
+            # A rejected audio request contains a diagnostic, not the inputs to confirm.
+            if name != "generate_audio" or built["request"]["ok"]:
+                shown["request"] = built
             if not with_price:
                 return {}, shown
             request = built["request"]
+            compile_input = built.get("compile_input") or {}
+            if name == "generate_audio" and request.get("code") in {
+                "no_effective_prompt", "no_speakable_text",
+            }:
+                return {"status": "unknown", "reason": "input_pending"}, shown
             if (
                 request["ok"] and len(request["requests"]) == 1
                 and built.get("trim_requirement") is None
-                and (built.get("compile_input") or {}).get("ok") is not False
+                and compile_input.get("ok") is not False
             ):
-                parts.append(await _quote_request(host, name, request["requests"][0]))
+                submission = request["requests"][0]
+                # The workflow compiler can change the billable speech text.
+                if name == "generate_audio" and submission["path"].endswith("/audio/speech"):
+                    compiles_speech = binding.get("recipe_id") and compile_input.get("kind") == "compile"
+                    if input_pending or compiles_speech:
+                        return {"status": "unknown", "reason": "input_pending"}, shown
+                parts.append(await _quote_request(host, name, submission))
             else:
                 reason = (
                     "input_pending"
