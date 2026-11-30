@@ -138,7 +138,8 @@ def test_paid_confirmation_instruction_quotes_server_price(agent, monkeypatch, e
     instruction = result["agent_instruction"].lower()
     assert "do not give any estimate" not in instruction
     assert "without giving any estimate" not in instruction
-    assert re.search(r"quot\w*[^.!?]*price_text[^.!?]*exactly", instruction)
+    assert "user's language" in instruction
+    assert re.search(r"preserve[^.!?]*amount[^.!?]*exactly", instruction)
     assert re.search(r"price is unknown[^.!?]*tell the user[^.!?]*unknown", instruction)
     assert re.search(r"(?:never|do not) estimate[^.!?]*compute[^.!?]*guess", instruction)
 

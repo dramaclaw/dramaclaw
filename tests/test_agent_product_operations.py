@@ -314,7 +314,7 @@ async def test_cancel_pending_operation_terminalizes_task_and_refunds_reservatio
 
     async def refund(reservation_id, *, metadata):
         refunds.append((reservation_id, metadata))
-        return SimpleNamespace(accepted=True, retryable=False)
+        return SimpleNamespace(accepted=True, retryable=False, completed=True)
 
     monkeypatch.setattr(operations, "get_task_manager", lambda: Manager(), raising=False)
     monkeypatch.setattr(

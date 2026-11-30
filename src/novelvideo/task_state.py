@@ -23,7 +23,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterable
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -1946,6 +1946,42 @@ class TaskStateManager:
                 expires_at,
             ),
         )
+
+
+def read_task_failure_details(manager, ctx: ProjectContext, task_keys: list[str]) -> dict:
+    """Read only the fields consumed by workflow failure summaries."""
+    if type(manager) is not TaskStateManager:
+        # Extension backends own their storage and the existing batch-read contract.
+        tasks = manager.get_tasks_for_project(ctx, task_keys, include_logs=False)
+        return {
+            key: {"error": task.error, "metadata": task.metadata} for key, task in tasks.items()
+        }
+
+    require_project_home_node(ctx, operation="read project task failure details")
+    path = get_project_task_db_path_for_context(ctx)
+    if not path.is_file():
+        return {}
+    details = {}
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='task_states'").fetchone():
+            return {}
+        for offset in range(0, len(task_keys), TASK_READ_BATCH_SIZE):
+            batch = task_keys[offset:offset + TASK_READ_BATCH_SIZE]
+            placeholders = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"""SELECT task_key, error, expires_at,
+                           json_extract(result_json, '$.task_metadata')
+                      FROM task_states
+                     WHERE project_id = ? AND task_key IN ({placeholders})""",
+                [ctx.project_id, *batch],
+            )
+            for key, error, expires, metadata in rows:
+                if not manager._is_expired(expires):
+                    details[key] = {
+                        "error": error,
+                        "metadata": json.loads(metadata) if metadata else {},
+                    }
+    return details
 
 
 # 全局单例

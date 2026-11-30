@@ -41,6 +41,7 @@ from test_canvas_confirmation_routes import (
 RECIPE_PRICE_KEY = "freezone.agent.recipe_result"
 TEXT = {"type": "run_node_action", "node_id": "n3", "action": "generate_text"}
 VIDEO = {"type": "run_node_action", "node_id": "n2", "action": "generate_video"}
+AUDIO = {"type": "run_node_action", "node_id": "n1", "action": "generate_audio"}
 FRAME = "/static/projects/proj/freezone/frame.png"
 KEYFRAME_ERROR = "A source keyframe is required."
 PATH = "/projects/proj/freezone/"
@@ -52,6 +53,12 @@ VIDEO_BODY = {
     "prompt": "A ship", "first_frame_url": FRAME, "gen_mode": "firstFrame",
     "duration_seconds": 5, "resolution": "720p", "canvas_id": "default", "node_id": "n2",
 }
+
+SPEECH_BODY = {
+    "text": "一走进科技馆，就看见满天星星的穹顶。",
+    "speech_mode": "clone", "clone_model_id": "seed", "canvas_id": "default", "node_id": "n1",
+}
+MUSIC_BODY = {"input": "Piano", "music_length_ms": 15000, "canvas_id": "default", "node_id": "n1"}
 
 
 def set_plan(setup, *commands, **metadata):
@@ -105,6 +112,8 @@ class QuotePort:
             RECIPE_PRICE_KEY: 11,
             "freezone.image_generate": 15,
             "freezone.video_generate": 24,
+            "freezone.audio_speech": 5,
+            "freezone.audio_music": 7,
         }
 
     def cost(self, model, params, quantity):
@@ -127,6 +136,19 @@ def generation_core(setup, monkeypatch):
         calls.append((op, deepcopy(payload)))
         if op == "recipe_compile_request":
             pytest.fail("A confirmation quote must never build a recipe compile request")
+        if op == "audio_generation_request":
+            node = next(n for n in payload["canvas"]["nodes"] if n["id"] == payload["node_id"])
+            music = node["data"].get("audioKind") == "music"
+            endpoint, body = ("eleven-music", MUSIC_BODY) if music else ("speech", SPEECH_BODY)
+            body = {**body, ("input" if music else "text"): node["data"]["text"]}
+            return {
+                "compile_input": {"kind": "compile", "input": {
+                    "nodeKind": "audio", "fallbackPrompt": body.get("input") or body.get("text"),
+                }},
+                "request": {"ok": True, "requests": [{
+                    "path": PATH.lstrip("/") + "audio/" + endpoint, "method": "POST", "body": body,
+                }]},
+            }
         assert op in {"image_generation_request", "video_generation_request"}
         if op == "image_generation_request":
             endpoint, body = "gen", IMAGE_BODY
@@ -287,6 +309,94 @@ def test_single_action_quote_matches_generation_billing(
     assert call["quantity"] == quantity
 
 
+@pytest.mark.parametrize(
+    "endpoint,body,feature,cost,quantity,upstream",
+    [
+        ("speech", SPEECH_BODY, "freezone.audio_speech", 90, 18, False),
+        ("speech", SPEECH_BODY, "freezone.audio_speech", 90, 18, True),
+        ("eleven-music", MUSIC_BODY, "freezone.audio_music", 7, 1, False),
+    ],
+    ids=["speech", "upstream-speech", "music"],
+)
+def test_audio_confirmation_quote_matches_generation_billing(
+    setup, monkeypatch, pricing, endpoint, body, feature, cost, quantity, upstream,
+):
+    async def clone_choices(_):
+        return [{"id": "seed", "model": "seed-audio-1.0", "requiresVoiceId": False}]
+
+    async def projection(**kwargs):
+        return {}
+
+    async def store_for_context(_):
+        async def close():
+            pass
+        return SimpleNamespace(close=close)
+
+    async def resolve_voice(**kwargs):
+        return "", SimpleNamespace(source="user_custom")
+
+    billed = []
+
+    async def stop_at_enqueue(**kwargs):
+        billed.append(kwargs["payload"]["billing"])
+        raise HTTPException(418, "Stopped before enqueue")
+
+    async def reject_enqueue(**kwargs):
+        pytest.fail("A confirmation quote must never enqueue audio")
+
+    monkeypatch.setattr(routes, "_audio_clone_choices", clone_choices)
+    monkeypatch.setattr(routes, "make_sqlite_store_for_context", store_for_context)
+    monkeypatch.setattr(routes, "resolve_speech_voice", resolve_voice)
+    monkeypatch.setattr(routes, "_task_projection_payload", projection)
+    monkeypatch.setattr(routes, "_enqueue_freezone_background_job", reject_enqueue)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(routes, "_enqueue_freezone_background_job", stop_at_enqueue)
+        response = setup.client.post(PATH + "audio/" + endpoint, json=body)
+        assert response.status_code == 418, response.text
+
+    def change(canvas):
+        node = canvas["nodes"][0]
+        node["type"] = "audioNode"
+        text = body.get("text") or body["input"]
+        if upstream:
+            canvas["nodes"][2]["data"]["content"] = text
+            canvas["edges"].append({"id": "speech-input", "source": "n3", "target": "n1"})
+        else:
+            node["data"]["text"] = text
+        if endpoint == "eleven-music":
+            node["data"]["audioKind"] = "music"
+        return canvas
+
+    edit_canvas(setup, change)
+    before = canvas_store.read_canvas(setup.root, "default")
+    data = create(setup, commands=set_plan(setup, AUDIO))
+    assert data["price"]["status"] == "known"
+    assert data["price"]["credits"] == cost
+    assert canvas_store.read_canvas(setup.root, "default") == before
+    call, = pricing.calls
+    assert call["model"] == feature
+    assert call["quantity"] == quantity
+    assert billed == [{"feature_key": feature, **call["params"]}]
+
+
+def test_speech_confirmation_does_not_price_recipe_fallback_text(setup, pricing, generation_core):
+    def change(canvas):
+        node = canvas["nodes"][0]
+        node["type"] = "audioNode"
+        node["data"].update(
+            text=SPEECH_BODY["text"], workflowCatalog={"recipeId": "test-recipe"},
+        )
+        return canvas
+
+    edit_canvas(setup, change)
+    data = create(setup, commands=set_plan(setup, AUDIO, recipe_id="test-recipe"))
+    assert generation_core[0][0] == "audio_generation_request"
+    assert data["price"]["status"] == "unknown"
+    assert data["price"]["reason"] == "input_pending"
+    assert pricing.calls == []
+
+
 def test_pending_video_input_preserves_known_image_price(setup, pricing):
     set_frame(setup, source_type="imageGenNode")
     data = create(setup, commands=set_plan(setup, PAID[0], VIDEO))
@@ -405,16 +515,21 @@ def test_unquotable_action_still_creates_confirmation(setup, pricing, reason):
     command = PAID[0]
     metadata = {}
     if reason == "action_not_quoted":
-        command = {**command, "action": "generate_audio"}
-        metadata["recipe_id"] = "test-recipe"
-        bind_recipe(setup, command, node_type="audioNode")
+        command = VIDEO
+
+        def change(canvas):
+            canvas["nodes"][1]["data"]["isUpscaleNode"] = True
+            return canvas
+
+        edit_canvas(setup, change)
     else:
         pricing.fail = True
     data = create(setup, commands=set_plan(setup, command, **metadata))
     assert record(setup, data)["status"] == "pending"
     assert data["price"] == {
         "status": "unknown", "reason": reason, "items": [{
-            "node_id": "n1", "action": command["action"], "status": "unknown", "reason": reason,
+            "node_id": command["node_id"], "action": command["action"],
+            "status": "unknown", "reason": reason,
         }],
     }
     assert len(pricing.calls) == (1 if pricing.fail else 0)

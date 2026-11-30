@@ -239,6 +239,97 @@ async def test_newapi_audio_retries_transient_gateway_failure(
     assert sleeps == [1]
 
 
+def test_user_audio_voice_names_are_unique_per_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+
+    def create(name: str, username: str = "admin") -> dict:
+        return create_user_audio_voice(
+            username=username, name=name, filename="a.mp3", content=b"audio"
+        )
+
+    create("可莉")
+    with pytest.raises(audio_node.DuplicateVoiceNameError):
+        create("  可莉 ")
+    # 其他账号不受影响
+    create("可莉", username="other")
+    # 上传克隆的名字来自文件名，重名时自动加序号
+    def upload(name: str) -> dict:
+        return create_user_audio_voice(
+            username="admin", name=name, filename="a.mp3", content=b"audio", auto_rename=True
+        )
+
+    assert upload("可莉")["name"] == "可莉 (2)"
+    assert upload(" 可莉")["name"] == "可莉 (3)"
+    assert audio_node.user_audio_voice_name_taken("admin", "可莉")
+    assert not audio_node.user_audio_voice_name_taken("admin", "迪卢克")
+    assert [v["name"] for v in list_user_audio_voices("admin")] == ["可莉", "可莉 (2)", "可莉 (3)"]
+
+
+def test_concurrent_same_name_uploads_all_succeed_with_unique_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """选名与写入在同一把账号锁内：并发同名上传不会有一个撞名失败。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+    workers = 6
+    barrier = Barrier(workers)
+
+    def upload(_: int) -> str:
+        barrier.wait()
+        return create_user_audio_voice(
+            username="admin",
+            name="Narrator",
+            filename="a.mp3",
+            content=b"audio",
+            auto_rename=True,
+        )["name"]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        names = list(pool.map(upload, range(workers)))
+
+    expected = {"Narrator"} | {f"Narrator ({i})" for i in range(2, workers + 1)}
+    assert set(names) == expected
+    assert {v["name"] for v in list_user_audio_voices("admin")} == expected
+
+
+def test_delete_user_audio_voice_removes_record_and_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+    keep = create_user_audio_voice(
+        username="admin", name="迪卢克", filename="a.mp3", content=b"audio"
+    )
+    gone = create_user_audio_voice(
+        username="admin", name="可莉", filename="a.mp3", content=b"audio"
+    )
+    voices_dir = audio_node.user_audio_voices_dir("admin")
+    assert (voices_dir / gone["voice_id"]).is_dir()
+
+    assert audio_node.delete_user_audio_voice("admin", gone["voice_id"]) is True
+    assert [v["voice_id"] for v in list_user_audio_voices("admin")] == [keep["voice_id"]]
+    assert not (voices_dir / gone["voice_id"]).exists()
+    assert (voices_dir / keep["voice_id"]).is_dir()
+    with pytest.raises(RuntimeError):
+        audio_node.resolve_user_audio_voice("admin", gone["voice_id"])
+    # 删掉后同名可以重新用
+    assert not audio_node.user_audio_voice_name_taken("admin", "可莉")
+    # 不存在 / 别人的 / 路径穿越都不删任何东西
+    assert audio_node.delete_user_audio_voice("admin", gone["voice_id"]) is False
+    assert audio_node.delete_user_audio_voice("other", keep["voice_id"]) is False
+    assert audio_node.delete_user_audio_voice("admin", "..") is False
+    assert (voices_dir / keep["voice_id"]).is_dir()
+
+
 def test_create_user_audio_voice_rejects_unsupported_extension(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -886,3 +977,34 @@ async def test_freezone_audio_eleven_music_rejects_out_of_range_length(tmp_path:
             prompt="short sting",
             music_length_ms=2999,
         )
+
+
+async def test_delete_freezone_audio_voice_route_uses_requester_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    ctx = SimpleNamespace(requester_username="viewer")
+    calls: list[tuple[str, str]] = []
+
+    async def fake_resolve(*_args, **_kwargs):
+        return ctx, "owner", "demo", tmp_path, str(tmp_path)
+
+    def fake_delete(username: str, voice_id: str) -> bool:
+        calls.append((username, voice_id))
+        return voice_id == "fv_mine"
+
+    monkeypatch.setattr(freezone_routes, "_resolve_freezone_project", fake_resolve)
+    monkeypatch.setattr(freezone_routes, "delete_user_audio_voice", fake_delete)
+
+    result = await freezone_routes.delete_freezone_audio_voice(
+        "proj_demo", "fv_mine", user={"username": "viewer"}
+    )
+    assert result == {"ok": True, "data": {"voice_id": "fv_mine"}}
+    with pytest.raises(HTTPException) as exc:
+        await freezone_routes.delete_freezone_audio_voice(
+            "proj_demo", "fv_missing", user={"username": "viewer"}
+        )
+    assert exc.value.status_code == 404
+    assert calls == [("viewer", "fv_mine"), ("viewer", "fv_missing")]

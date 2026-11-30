@@ -15,13 +15,72 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
-from functools import partial
 from typing import Any, TypeVar
 
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from starlette.datastructures import MutableHeaders
+
+from novelvideo.shared.billing_errors import BillingError
+
+from novelvideo.freezone.workflow_diagnostics import (
+    log_workflow_error,
+    worker_peak_rss_bytes,
+    workflow_execution,
+    workflow_log_context,
+)
 
 logger = logging.getLogger("novelvideo.api.workflow_reads")
 T = TypeVar("T")
+
+
+class WorkflowDiagnosticsRoute(APIRoute):
+    """Include dependency and parameter validation in the same request trace."""
+
+    def _is_workflow(self):
+        return "/workflow-runs" in self.path or self.path.endswith(
+            "/confirmations/{confirmation_id}/decision"
+        )
+
+    async def handle(self, scope, receive, send):
+        if not self._is_workflow():
+            return await super().handle(scope, receive, send)
+        params = scope.get("path_params", {})
+        with workflow_execution(
+            canvas_id=params.get("canvas_id"), run_id=params.get("run_id")
+        ) as trace:
+
+            async def send_with_id(message):
+                if message["type"] == "http.response.start":
+                    MutableHeaders(scope=message)["x-request-id"] = trace["request_id"]
+                await send(message)
+
+            return await super().handle(scope, receive, send_with_id)
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if not self._is_workflow():
+            return handler
+
+        async def observed(request):
+            with workflow_read_stage("request"):
+                try:
+                    return await handler(request)
+                except (HTTPException, RequestValidationError, BillingError):
+                    raise
+                except Exception as exc:
+                    # Business and extension handlers own their response contracts.
+                    if any(
+                        cls in request.app.exception_handlers
+                        for cls in type(exc).__mro__
+                        if cls is not Exception
+                    ):
+                        raise
+                    # Avoid exposing the original traceback via the ASGI fallback.
+                    raise HTTPException(500, "Workflow request failed") from exc
+
+        return observed
 
 
 def _positive_env(name: str, default: int) -> int:
@@ -46,18 +105,23 @@ def _observe(
     duration_ms = (time.perf_counter() - started) * 1000
     level = (
         logging.INFO
-        if duration_ms + queue_ms >= 1000 or os.getenv("ST_WORKFLOW_READ_TRACE") == "1"
+        if stage in {"request", "maintenance", "settlement"}
+        or duration_ms + queue_ms >= 1000
+        or os.getenv("ST_WORKFLOW_READ_TRACE") == "1"
         else logging.DEBUG
     )
-    # Fixed stage names only: never log users, task results, paths or credentials.
+    if not logger.isEnabledFor(level):
+        return
     logger.log(
         level,
-        "workflow_read stage=%s duration_ms=%.1f queue_ms=%.1f failed=%s pid=%s",
+        "workflow_read stage=%s duration_ms=%.1f queue_ms=%.1f failed=%s pid=%s worker_peak_rss_bytes=%s %s",
         stage,
         duration_ms,
         queue_ms,
         failed,
         os.getpid(),
+        worker_peak_rss_bytes(),
+        workflow_log_context(),
     )
 
 
@@ -68,6 +132,9 @@ def workflow_read_stage(stage: str):
     try:
         yield
         failed = False
+    except Exception as exc:
+        log_workflow_error(stage, exc)
+        raise
     finally:
         _observe(stage, started, failed=failed)
 
@@ -90,7 +157,9 @@ class WorkflowReadExecutor:
         with self._lock:
             if self._outstanding >= self.capacity:
                 logger.warning(
-                    "workflow_read stage=admission rejected=true pid=%s", os.getpid()
+                    "workflow_read stage=admission rejected=true pid=%s %s",
+                    os.getpid(),
+                    workflow_log_context(),
                 )
                 raise WorkflowReadBusy()
             self._outstanding += 1
@@ -107,9 +176,12 @@ class WorkflowReadExecutor:
             started = time.perf_counter()
             failed = True
             try:
-                result = context.run(partial(function, *args, **kwargs))
+                result = function(*args, **kwargs)
                 failed = False
                 return result
+            except Exception as exc:
+                log_workflow_error(stage, exc)
+                raise
             finally:
                 _observe(
                     stage, started, queue_ms=(started - submitted) * 1000, failed=failed
@@ -120,7 +192,7 @@ class WorkflowReadExecutor:
                 self._outstanding -= 1
 
         try:
-            future = self._pool.submit(invoke)
+            future = self._pool.submit(context.run, invoke)
         except BaseException:
             release(None)
             raise
@@ -155,17 +227,18 @@ class WorkflowReadMaintenance:
     """Event-loop-local single flight, bounded independently of HTTP waiters."""
 
     def __init__(self):
-        self._tasks: dict[tuple[str, str, str], asyncio.Task] = {}
+        self._tasks: dict[tuple[str, ...], asyncio.Task] = {}
 
     async def run(
-        self, key: tuple[str, str, str], work: Callable[[], Awaitable[None]]
+        self, key: tuple[str, ...], work: Callable[[], Awaitable[None]]
     ) -> None:
         task = self._tasks.get(key)
         if task is None:
             if len(self._tasks) >= workflow_read_executor().capacity:
                 logger.warning(
-                    "workflow_read stage=maintenance_admission rejected=true pid=%s",
+                    "workflow_read stage=maintenance_admission rejected=true pid=%s %s",
                     os.getpid(),
+                    workflow_log_context(),
                 )
                 raise WorkflowReadBusy()
 

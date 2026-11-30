@@ -294,13 +294,15 @@ function mount(entry: Entry) {
       });
     });
   else {
-    if (entry === 'panel')
-      fireEvent.click(screen.getByRole('button', { name: '音色设置' }));
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: entry === 'panel' ? '选择声线' : '更换自定义声线',
-      }),
-    );
+    if (entry === 'panel') {
+      fireEvent.pointerDown(screen.getByRole('button', { name: /^音色：/ }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      fireEvent.click(screen.getByRole('menuitem', { name: '上传录音克隆' }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: '更换自定义声线' }));
+    }
   }
 }
 const current = () =>
@@ -319,7 +321,8 @@ async function generate() {
     target: { value: text },
   });
   await screen.findByText('本次生成：7 积分 / 次');
-  await screen.findByText('暂无未保存的试听。');
+  // 画布入口用精简模式：没有未保存试听时不显示「最近试听」区块。
+  expect(screen.queryByText('暂无未保存的试听。')).toBeNull();
   expect(screen.queryByRole('button', { name: '刷新列表' })).toBeNull();
   const generateButton = screen.getByRole('button', { name: '生成试听' });
   await waitFor(() => expect(generateButton).toBeEnabled());
@@ -352,14 +355,16 @@ it.each(
     });
     await waitFor(() =>
       expect(
-        screen.getByRole('button', { name: '保存到我的音色' }),
+        screen.getByRole('button', { name: '保存并使用' }),
       ).toBeEnabled(),
     );
-    fireEvent.click(screen.getByRole('button', { name: '保存到我的音色' }));
-    await screen.findByText('新生成音色', { exact: true });
     expect(current()?.voiceRef).toEqual(oldRef);
-    expect(current()?.voiceLabel).toBe('原有音色');
-    fireEvent.click(screen.getByRole('button', { name: '选择' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存并使用' }));
+    // 从选音色弹窗进入：保存后直接选用新音色并关闭弹窗，不用回列表再点「选择」。
+    await waitFor(() =>
+      expect(current()?.voiceRef).toEqual({ scope: 'user_custom', voiceId: 'fv_generated' }),
+    );
+    await waitFor(() => expect(screen.queryByText('音色选择')).toBeNull());
     expect(current()).toMatchObject({
       speechMode: 'clone',
       voiceRef: { scope: 'user_custom', voiceId: 'fv_generated' },
@@ -400,10 +405,10 @@ it('preserves inputs, previous preview and selected reference when regeneration 
   failSave = true;
   await waitFor(() =>
     expect(
-      screen.getByRole('button', { name: '保存到我的音色' }),
+      screen.getByRole('button', { name: '保存并使用' }),
     ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole('button', { name: '保存到我的音色' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存并使用' }));
   await screen.findByText('保存失败，请重试', { exact: true });
   expect(current()?.voiceRef).toEqual(oldRef);
   expect(screen.getByLabelText('音色名称', { exact: true })).toHaveValue(
@@ -413,11 +418,108 @@ it('preserves inputs, previous preview and selected reference when regeneration 
   failSave = false;
   await waitFor(() =>
     expect(
-      screen.getByRole('button', { name: '保存到我的音色' }),
+      screen.getByRole('button', { name: '保存并使用' }),
     ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole('button', { name: '保存到我的音色' }));
-  await screen.findByText('重试音色', { exact: true });
+  fireEvent.click(screen.getByRole('button', { name: '保存并使用' }));
+  // 重试沿用同一个保存请求，成功后直接选用。
+  await waitFor(() =>
+    expect(current()?.voiceRef).toEqual({ scope: 'user_custom', voiceId: 'fv_generated' }),
+  );
   expect(calls[calls.length - 1]).toEqual(first);
-  expect(current()?.voiceRef).toEqual(oldRef);
+});
+
+it('音色设计草稿按画布节点隔离：节点 A 的试听不会出现在节点 B', async () => {
+  const data: AudioNodeData = { audioUrl: null, audioKind: 'speech', voiceDesignOpen: true };
+  useCanvasStore.getState().setCanvasData(
+    [
+      { id: 'audio-a', type: CANVAS_NODE_TYPES.audio, position: { x: 0, y: 0 }, data },
+      { id: 'audio-b', type: CANVAS_NODE_TYPES.audio, position: { x: 0, y: 400 }, data },
+    ],
+    [],
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const panel = (nodeId: string) => (
+    <QueryClientProvider client={client}>
+      <ReactFlowProvider>
+        <AudioOperationsPanel key={nodeId} nodeId={nodeId} data={data} />
+      </ReactFlowProvider>
+    </QueryClientProvider>
+  );
+  const view = render(panel('audio-a'));
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: '生成模型' })).toHaveTextContent(designModels[0].label),
+  );
+  fireEvent.change(screen.getByLabelText('音色描述', { exact: true }), {
+    target: { value: '温柔，明亮的青年声音' },
+  });
+  fireEvent.change(screen.getByLabelText('试听文本', { exact: true }), { target: { value: text } });
+  const generateButton = await screen.findByRole('button', { name: '生成试听' });
+  await waitFor(() => expect(generateButton).toBeEnabled());
+  fireEvent.click(generateButton);
+  await screen.findByText('3.0 秒', { exact: true });
+
+  view.rerender(panel('audio-b'));
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: '生成模型' })).toHaveTextContent(designModels[0].label),
+  );
+  expect(screen.queryByText('3.0 秒', { exact: true })).toBeNull();
+  expect(screen.getByLabelText('音色描述', { exact: true })).toHaveValue('');
+
+  // 切回 A：A 自己的草稿仍在。
+  view.rerender(panel('audio-a'));
+  expect(await screen.findByText('3.0 秒', { exact: true })).toBeTruthy();
+  expect(calls).toHaveLength(1);
+});
+
+it('文生音色：派生节点直接打开表单，上游文本作为音色描述引用并拼进生成请求', async () => {
+  const data: AudioNodeData = {
+    audioUrl: null,
+    audioKind: 'speech',
+    voiceDesignOpen: true,
+  };
+  useCanvasStore.getState().setCanvasData(
+    [
+      {
+        id: 'txt-1',
+        type: CANVAS_NODE_TYPES.textAnnotation,
+        position: { x: -500, y: 0 },
+        data: { content: '低沉沙哑的中年男声', displayName: '音色设定' },
+      },
+      { id: 'audio-1', type: CANVAS_NODE_TYPES.audio, position: { x: 0, y: 0 }, data },
+    ],
+    [{ id: 'e-1', source: 'txt-1', target: 'audio-1' }],
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ReactFlowProvider>
+        <AudioOperationsPanel nodeId="audio-1" data={data} />
+      </ReactFlowProvider>
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: '生成模型' })).toHaveTextContent(designModels[0].label),
+  );
+  expect(screen.getByRole('button', { name: '返回配音' })).toBeTruthy();
+  // 引用不回显进输入框，只以文本图标呈现（hover 预览）。
+  expect(screen.getByLabelText('音色描述', { exact: true })).toHaveValue('');
+  const chip = screen.getByTitle('音色设定');
+  fireEvent.mouseEnter(chip.parentElement!);
+  expect(await screen.findByText('低沉沙哑的中年男声')).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('音色描述', { exact: true }), {
+    target: { value: '语速偏慢' },
+  });
+  fireEvent.change(screen.getByLabelText('试听文本', { exact: true }), {
+    target: { value: text },
+  });
+  const generateButton = await screen.findByRole('button', { name: '生成试听' });
+  await waitFor(() => expect(generateButton).toBeEnabled());
+  fireEvent.click(generateButton);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({ description: '低沉沙哑的中年男声\n语速偏慢' });
+
+  fireEvent.click(screen.getByRole('button', { name: '返回配音' }));
+  await waitFor(() => expect(current()?.voiceDesignOpen).toBe(false));
 });

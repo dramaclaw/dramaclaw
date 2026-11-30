@@ -347,3 +347,25 @@ def test_lease_lost_during_compaction_does_not_duplicate_the_record(tmp_path: Pa
     path = generation_history_path(project_dir, "default", "node_a")
     assert _ids_in_file(path) == ["video:job1"]
     assert not list(path.parent.glob(".*.tmp"))
+
+def test_history_top_k_streams_legacy_file_with_late_tombstone(tmp_path: Path):
+    import json
+    import tracemalloc
+
+    path = generation_history_path(tmp_path, "default", "archived-node")
+    path.parent.mkdir(parents=True)
+    with path.open("w") as stream:
+        for index in range(1024):
+            row = {"id": str(index), "recorded_at": str(index).zfill(4), "prompt": "x" * 8192}
+            stream.write(json.dumps(row) + "\n")
+        stream.write('{"_deleted_record_id":"1023"}\n')
+
+    # A small page must never materialize this entire 8 MiB legacy file.
+    tracemalloc.start()
+    try:
+        result = read_canvas_generation_history(project_dir=tmp_path, canvas_id="default", limit=2)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert [row["id"] for row in result] == ["1022", "1021"]
+    assert peak < 4 * 1024 * 1024

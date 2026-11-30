@@ -308,7 +308,8 @@ def test_only_placement_free_canvas_routes_opt_out_of_the_home_node_guard() -> N
     # The workflow-draft revision-conflict read is a canvas route that reads the drafts
     # table in the project's local SQLite, so it keeps the default guard like the draft routes.
     # The project audio model catalog is an audio route with the default home-node guard.
-    assert router_decorators == 132
+    # Deleting an account voice (DELETE audio/voices/{voice_id}) is an audio route with the default guard.
+    assert router_decorators == 133
     assert len(canvas_routes) == 40
 
     assert set(canvas_routes) >= PLACEMENT_FREE_CANVAS_ROUTES
