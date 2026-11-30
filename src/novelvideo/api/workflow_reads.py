@@ -22,6 +22,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from starlette.datastructures import MutableHeaders
 
+from novelvideo.shared.billing_errors import BillingError
+
 from novelvideo.freezone.workflow_diagnostics import (
     log_workflow_error,
     worker_peak_rss_bytes,
@@ -65,10 +67,17 @@ class WorkflowDiagnosticsRoute(APIRoute):
             with workflow_read_stage("request"):
                 try:
                     return await handler(request)
-                except (HTTPException, RequestValidationError):
+                except (HTTPException, RequestValidationError, BillingError):
                     raise
                 except Exception as exc:
-                    # Report the sanitized cause while preserving its classification.
+                    # Business and extension handlers own their response contracts.
+                    if any(
+                        cls in request.app.exception_handlers
+                        for cls in type(exc).__mro__
+                        if cls is not Exception
+                    ):
+                        raise
+                    # Avoid exposing the original traceback via the ASGI fallback.
                     raise HTTPException(500, "Workflow request failed") from exc
 
         return observed
