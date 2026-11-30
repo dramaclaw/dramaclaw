@@ -295,3 +295,38 @@ def test_many_processes_register_without_losing_runs(tmp_path, monkeypatch):
     actual = sorted(entry["run_id"] for entry in index.list_server_workflow_runs())
     expected = sorted(run_id for run_ids in run_ids_by_worker for run_id in run_ids)
     assert actual == expected
+
+
+def test_discovery_keysets_through_old_rows_without_creating_empty_project_databases(tmp_path):
+    untouched = tmp_path / "unused-project"
+    page = store.discover_server_run_page
+    assert page(untouched, project_id="p", after_row=0, limit=1) == ([], 0)
+    assert not untouched.exists()
+
+    scope = dict(project_dir=tmp_path, project_id="p", actions=[{"node_id": "n", "action": "save"}])
+    store.create_workflow_run(**scope, canvas_id="browser")
+    store.create_workflow_run(**scope, canvas_id="server", owner_kind="server",
+                              metadata={"requester": {"user_id": "u", "username": "user"}})
+    first, cursor = page(tmp_path, project_id="p", after_row=0, limit=1)
+    assert first == [] and cursor > 0
+    second, cursor = page(tmp_path, project_id="p", after_row=cursor, limit=1)
+    assert [item["canvas_id"] for item in second] == ["server"]
+    assert page(tmp_path, project_id="p", after_row=cursor, limit=1) == ([], 0)
+    assert page(tmp_path, project_id="other", after_row=0, limit=5) == ([], 0)
+
+
+@pytest.mark.asyncio
+async def test_moved_project_does_not_reserve_drive_in_old_home(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "index")
+    scope = dict(project_dir=tmp_path, canvas_id="default")
+    run = store.create_workflow_run(**scope, project_id="project", owner_kind="server",
+                                    actions=[{"node_id": "one", "action": "save"}])
+    index.register_server_workflow_run(project_id="project", state_dir=tmp_path, canvas_id="default",
+                                       run_id=run["run_id"], requester=dict(user_id="u", username="u"))
+    async def moved(**kwargs):
+        return replace(task_context(tmp_path), state_dir=tmp_path / "moved")
+    monkeypatch.setattr(project_context, "resolve_project_context", moved)
+    assert await index.sweep_server_workflow_runs() == [dict(run_id=run["run_id"], action="skipped")]
+    assert "drive_attempt" not in store.read_workflow_run(**scope, run_id=run["run_id"])["metadata"]

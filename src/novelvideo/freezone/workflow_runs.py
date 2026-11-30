@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     updated_at           TEXT NOT NULL,
     completed_at         TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_active_project
+ON workflow_runs(project_id) WHERE status = 'running';
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_canvas_created
 ON workflow_runs(canvas_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_canvas_status
@@ -1301,6 +1303,18 @@ def acquire_server_workflow_run(
         return {"run": payload, "acquired": True, "took_over": took_over}
 
 
+def server_workflow_drive_due(
+    run: dict, current: datetime, lease_seconds: int = WORKFLOW_RUN_LEASE_SECONDS,
+) -> bool:
+    if run["owner_kind"] != "server" or run["status"] != "running":
+        return False
+    expires = _parse_timestamp(run.get("lease_expires_at"))
+    if run.get("runner_id") and (expires is None or expires > current):
+        return False
+    marked = _parse_timestamp(run["metadata"].get("drive_enqueued_at"))
+    return marked is None or current >= marked + timedelta(seconds=lease_seconds)
+
+
 def mark_server_workflow_drive_enqueued(
     *,
     project_dir: Path,
@@ -1315,15 +1329,9 @@ def mark_server_workflow_drive_enqueued(
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
         run = _read_run(conn, canvas_id=canvas_id, run_id=run_id)
-        if run is None or run["owner_kind"] != "server" or run["status"] != "running":
-            return None
-        expires = _parse_timestamp(run.get("lease_expires_at"))
-        if run.get("runner_id") and (expires is None or expires > current):
+        if run is None or not server_workflow_drive_due(run, current, lease_seconds):
             return None
         metadata = run["metadata"]
-        marked = _parse_timestamp(metadata.get("drive_enqueued_at"))
-        if marked is not None and current < marked + timedelta(seconds=lease_seconds):
-            return None
         attempt = max(
             int(metadata.get("drive_attempt") or 0),
             int(metadata.get("drive_generation") or 0),
@@ -1373,6 +1381,47 @@ def record_server_workflow_drive_enqueue_failed(
         metadata["drive_enqueue_failures"] = int(metadata.get("drive_enqueue_failures") or 0) + 1
         metadata["drive_last_enqueue_error"] = error_kind
         _write_run(conn, run)
+
+
+def discover_server_run_page(
+    project_dir: Path, *, project_id: str, after_row: int, limit: int,
+) -> tuple[list[dict], int]:
+    """Bound the number of rows read even for projects with a long terminal history."""
+    path = workflow_runs_db_path(project_dir)
+    if not path.is_file():
+        return [], 0
+    uri = path.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_runs'"
+        ).fetchone():
+            return [], 0
+        rows = conn.execute(
+            """SELECT rowid, run_id, canvas_id, metadata_json
+               FROM workflow_runs WHERE project_id=? AND status='running'
+               AND rowid > ? ORDER BY rowid LIMIT ?""",
+            (project_id, after_row, limit),
+        ).fetchall()
+    entries = []
+    for _, run_id, canvas_id, raw in rows:
+        metadata = _decode_metadata(raw)
+        requester = metadata.get("requester")
+        if (metadata.get("owner_kind") == "server" and isinstance(requester, dict)
+                and requester.get("user_id") and "username" in requester):
+            entries.append(dict(project_id=project_id, state_dir=str(project_dir),
+                                canvas_id=canvas_id, run_id=run_id, requester=requester))
+    return entries, rows[-1][0] if len(rows) == limit else 0
+
+
+def mark_server_workflow_prepared(*, project_dir: Path, canvas_id: str, run_id: str) -> bool:
+    with _connect(project_dir) as conn:
+        changed = conn.execute(
+            """UPDATE workflow_runs SET metadata_json=json_set(metadata_json,'$.prepared',1)
+               WHERE canvas_id=? AND run_id=? AND status='running'
+               AND json_extract(metadata_json,'$.owner_kind')='server'""",
+            (canvas_id, run_id),
+        )
+        return changed.rowcount == 1
 
 
 def list_server_workflow_runs_needing_driver(

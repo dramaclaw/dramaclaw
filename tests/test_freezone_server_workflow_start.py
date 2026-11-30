@@ -23,7 +23,7 @@ from tests.recording_usage_meter import RecordingUsageMeter
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     ctx = SimpleNamespace(project_id="project", requester_user_id="initiator",
-                          requester_username="", state_dir=tmp_path, output_dir=tmp_path)
+                          requester_username="", is_home_node=True, state_dir=tmp_path, output_dir=tmp_path)
     canvas = canvas_store.ensure_default_canvas(tmp_path, project_id="project").payload
     canvas["nodes"] = [
         {"id": node_id, "type": kind, "position": {"x": 0, "y": 0}, "data": {
@@ -168,10 +168,11 @@ async def test_start_refused_recipe_keeps_rows_filters_admission_and_invalidatio
     ]
     assert run["metadata"]["action_manifest"] == [
         {"command_index": 0, "node_id": "image", "action": "generate_image", "label": "Image",
-         "execution_mode": "task", "parameters": {"prompt": "A tree"}},
+         "execution_mode": "task", "invalidation_reason": "upstream_changed",
+         "parameters": {"prompt": "A tree"}},
         {"command_index": 0, "node_id": "text", "action": "generate_text", "label": "Text",
-         "execution_mode": "inline", "refusal": {
-             "code": "canvas_open_required", "reason": "recipe_required"}},
+         "execution_mode": "inline", "invalidation_reason": "upstream_changed",
+         "refusal": {"code": "canvas_open_required", "reason": "recipe_required"}},
     ]
     expected_action = {"node_id": "image", "action": "generate_image",
                        "generation_attempt_id":
@@ -409,3 +410,182 @@ async def test_mainline_auto_commit_refused_before_metered_admission(setup, monk
                                   'label': 'Image', 'reason': 'mainline_auto_commit'}]
     assert admissions == []
     assert [c for c in setup.meter.calls if c[0] == 'reserve_feature_start_credits'] == []
+
+async def test_sweep_recovers_unregistered_run_after_restart(setup, monkeypatch):
+    """Crash after committing the run. A fresh sweeper only knows the project registry."""
+    from novelvideo import ports, project_context
+    from novelvideo.freezone import server_workflow_index as index
+    from novelvideo.ports.local.project import SQLiteProjectRegistry
+
+    registry = SQLiteProjectRegistry()
+    project = await registry.create_project(owner_user_id="local", owner_username="local",
+        name="project", state_dir=str(setup.root))
+    setup.ctx.project_id = project.id
+    setup.ctx.is_home_node = True
+    monkeypatch.setattr(ports, "get_project_registry", lambda: registry)
+    async def resolve(**kwargs):
+        return setup.ctx
+    monkeypatch.setattr(project_context, "resolve_project_context", resolve)
+    def die(**kwargs):
+        raise SystemExit("process stopped")
+    monkeypatch.setattr(start, "register_server_workflow_run", die)
+    setup.plan["actions"][0]["invalidation_reason"] = "explicit_regeneration"
+    with pytest.raises(SystemExit):
+        await launch(setup)
+
+    drives = []
+    async def enqueue(ctx, **kwargs):
+        drives.append(kwargs["payload"]["run_id"])
+    await index.sweep_server_workflow_runs(enqueue=enqueue)
+    await index.sweep_server_workflow_runs(enqueue=enqueue)
+    run, = workflow_runs.list_workflow_runs(project_dir=setup.root, canvas_id="default")
+    assert drives == [run["run_id"]]
+    assert all(item["product_operation_id"] for item in run["actions"])
+    assert len(setup.queued) == 2
+    assert canvas_store.read_canvas(setup.root, "default")["nodes"][0]["data"]["workflowResultStale"]
+
+
+async def test_start_and_sweeper_cannot_admit_or_dispatch_before_preparation(setup, monkeypatch):
+    import asyncio
+    from novelvideo import project_context
+    from novelvideo.freezone import server_workflow_index as index
+
+    paused, release = asyncio.Event(), asyncio.Event()
+    admission = routes.admit_canvas_workflow_run_actions
+
+    async def admit(**kwargs):
+        if "run" in kwargs:
+            paused.set()
+            await release.wait()
+        return await admission(**kwargs)
+
+    async def resolve(**kwargs):
+        return setup.ctx
+
+    monkeypatch.setattr(routes, "admit_canvas_workflow_run_actions", admit)
+    monkeypatch.setattr(project_context, "resolve_project_context", resolve)
+    launching = asyncio.create_task(launch(setup))
+    try:
+        await asyncio.wait_for(paused.wait(), timeout=5)
+        assert (await index.sweep_server_workflow_runs())[0]["action"] == "skipped"
+        assert setup.queued == []
+    finally:
+        release.set()
+        await launching
+    assert [task["task_type"] for task in setup.queued] == [
+        "freezone_agent_recipe_result", "freezone_agent_recipe_result", "freezone_workflow_drive",
+    ]
+
+
+def _launch_until_killed(ctx, registry_root, kill_after_registration):
+    import asyncio
+    import os
+    import signal
+    from unittest.mock import patch
+
+    config.STATE_DIR = registry_root
+    register_port("usage_meter", NoOpUsageMeter())
+    original_register = start.register_server_workflow_run
+
+    def kill_at_registration(**entry):
+        if kill_after_registration:
+            original_register(**entry)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    plan = {"actions": [dict(command_index=0, node_id="image", action="generate_image",
+                             label="Image", execution_mode="task")],
+            "levels": [[0]], "dependencies": {}}
+    with patch.object(start, "register_server_workflow_run", kill_at_registration):
+        asyncio.run(start.start_server_workflow_run(
+            ctx=ctx, state_dir=ctx.state_dir, canvas_id="default", plan=plan,
+            confirmation=dict(id="restart", agent_id="main", username="local"), actor_id="local",
+        ))
+
+
+@pytest.mark.parametrize("kill_after_registration", [False, True])
+async def test_killed_launcher_recovers_through_project_registry(
+    tmp_path, monkeypatch, kill_after_registration,
+):
+    import asyncio
+    import multiprocessing
+    import signal
+    from novelvideo import ports, project_context
+    from novelvideo.freezone import server_workflow_index as index
+    from novelvideo.freezone.server_workflow_driver import drive_server_workflow_run
+    from novelvideo.ports.local.project import AllowAllProjectAccess, SQLiteProjectRegistry
+    from tests.test_server_workflow_driver import FakeRunner
+
+    registry_root = tmp_path / "state"
+    monkeypatch.setattr(config, "STATE_DIR", registry_root)
+    registry = SQLiteProjectRegistry()
+    monkeypatch.setattr(ports, "get_project_registry", lambda: registry)
+    monkeypatch.setattr(project_context, "get_project_registry", lambda: registry)
+    monkeypatch.setattr(project_context, "get_project_access", AllowAllProjectAccess)
+    monkeypatch.setattr(start, "get_usage_meter", NoOpUsageMeter)
+    project = await registry.create_project(owner_user_id="local", owner_username="local",
+                                            name="project", state_dir=str(tmp_path / "custom"))
+    ctx = await project_context.resolve_project_context(
+        user=dict(id="local", username="local"), project_id=project.id, required_role="editor",
+    )
+    canvas = canvas_store.ensure_default_canvas(ctx.state_dir, project_id=project.id).payload
+    canvas["nodes"] = [{"id": "image", "type": "imageGenNode", "data": {},
+                        "position": {"x": 0, "y": 0}}]
+    canvas_store.atomic_write_json(canvas_store.canvas_path(ctx.state_dir, "default"), canvas)
+    proc = multiprocessing.get_context("spawn").Process(
+        target=_launch_until_killed, args=(ctx, registry_root, kill_after_registration),
+    )
+    proc.start()
+    try:
+        await asyncio.to_thread(proc.join, 30)
+        assert proc.exitcode == -signal.SIGKILL
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            await asyncio.to_thread(proc.join)
+        proc.close()
+    scope = dict(project_dir=ctx.state_dir, canvas_id="default")
+    run, = workflow_runs.list_workflow_runs(**scope)
+    scope["run_id"] = run["run_id"]
+    assert len(index.list_server_workflow_runs()) == int(kill_after_registration)
+    drives = []
+    runner = FakeRunner(scope)
+
+    async def enqueue(context, **kwargs):
+        drives.append(kwargs["payload"]["run_id"])
+        await drive_server_workflow_run(
+            **scope, runner_id="recovered", action_runner_factory=lambda run, guard: runner,
+        )
+
+    await index.sweep_server_workflow_runs(enqueue=enqueue)
+    await index.sweep_server_workflow_runs(enqueue=enqueue)
+    assert drives == [run["run_id"]]
+    assert len(runner.calls) == 1
+    assert workflow_runs.read_workflow_run(**scope)["status"] == "completed"
+
+
+async def test_metered_recovery_defers_until_meter_is_available(setup, monkeypatch):
+    def stop(**kwargs):
+        raise SystemExit
+    monkeypatch.setattr(start, "register_server_workflow_run", stop)
+    with pytest.raises(SystemExit):
+        await launch(setup)
+    scope = dict(project_dir=setup.root, canvas_id="default")
+    run, = workflow_runs.list_workflow_runs(**scope)
+    monkeypatch.setattr(start, "get_usage_meter", NoOpUsageMeter)
+    with pytest.raises(RuntimeError, match="admission unavailable"):
+        await start.prepare_server_workflow_run(ctx=setup.ctx, state_dir=setup.root, run=run)
+    assert not workflow_runs.read_workflow_run(**scope, run_id=run["run_id"])["metadata"]["prepared"]
+    assert setup.queued == []
+
+
+async def test_legacy_unindexed_manifest_replays_preparation_without_invalidation_reason(setup):
+    run = workflow_runs.create_workflow_run(
+        project_dir=setup.root, project_id=setup.ctx.project_id, canvas_id="default",
+        owner_kind="server", actions=[{"node_id": "image", "action": "generate_image"}],
+        metadata={"confirmation": {"id": "old"}, "action_manifest": [
+            {"node_id": "image", "action": "generate_image"}]},
+    )
+    register_port("usage_meter", NoOpUsageMeter())
+    assert await start.prepare_server_workflow_run(ctx=setup.ctx, state_dir=setup.root, run=run)
+    node = canvas_store.read_canvas(setup.root, "default")["nodes"][0]
+    assert node["data"]["workflowResultStale"] and node["data"]["workflowInvalidationReason"] == "workflow_recovery"

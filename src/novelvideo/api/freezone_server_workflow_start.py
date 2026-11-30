@@ -10,11 +10,13 @@ import logging
 from pathlib import Path
 import re
 
+import portalocker
 from fastapi import HTTPException
 
 from novelvideo.api.freezone_server_workflow_host import InProcessActionHost
 from novelvideo.freezone import canvas_store
 from novelvideo.freezone.agent_canvas import core_canvas_input
+from novelvideo.freezone.canvas_lock import canvas_lock_path
 from novelvideo.freezone.canvas_core_pool import CanvasCoreError, get_canvas_core_pool
 from novelvideo.freezone.canvas_ui_locale import recorded_ui_locale
 from novelvideo.freezone.server_workflow_actions import (
@@ -31,6 +33,7 @@ from novelvideo.freezone.workflow_runs import (
     acknowledge_server_workflow_drive,
     create_workflow_run,
     mark_server_workflow_drive_enqueued,
+    mark_server_workflow_prepared,
     read_workflow_run,
     record_server_workflow_drive_enqueue_failed,
 )
@@ -335,6 +338,58 @@ def canvas_open_required_detail(check: dict) -> dict:
     return {"code": "canvas_open_required", "message": message, "blocked": check["blocked"]}
 
 
+def workflow_preparation_pending(run: dict) -> bool:
+    metadata = run["metadata"]
+    return bool(run["status"] == "running" and metadata.get("confirmation")
+                and not metadata.get("prepared") and not run.get("runner_id"))
+
+
+async def prepare_server_workflow_run(*, ctx: ProjectContext, state_dir: Path, run: dict) -> bool:
+    """Only the process holding the lock prepares the first drive. Death releases the lock."""
+    if not workflow_preparation_pending(run):
+        return True
+    from novelvideo.api.routes import freezone as routes
+
+    scope = dict(project_dir=state_dir, canvas_id=run["canvas_id"], run_id=run["run_id"])
+    # One lock per canvas allows independent workflows to start concurrently.
+    path = canvas_lock_path(state_dir, run["canvas_id"]).with_suffix(".start.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as f:
+        try:
+            portalocker.lock(f, portalocker.LOCK_EX | portalocker.LOCK_NB)
+        except portalocker.exceptions.AlreadyLocked:
+            return False
+        run = await asyncio.to_thread(read_workflow_run, **scope)
+        if not run or run["status"] != "running":
+            return False
+        if not workflow_preparation_pending(run):
+            return True
+        manifest = run["metadata"].get("action_manifest") or []
+        refused = {(a["node_id"], a["action"]) for a in manifest if a.get("refusal")}
+        metered = not isinstance(get_usage_meter(), NoOpUsageMeter)
+        if run["metadata"].get("requires_admission") and not metered:
+            raise RuntimeError("Workflow admission unavailable during recovery")
+        if metered:
+            await routes.admit_canvas_workflow_run_actions(
+                ctx=ctx, state_dir=state_dir, canvas_id=run["canvas_id"],
+                run={**run, "actions": [a for a in run["actions"]
+                                       if (a["node_id"], a["action"]) not in refused]},
+            )
+        host = InProcessActionHost(ctx=ctx, canvas_id=run["canvas_id"], assert_lease=lambda: None)
+        # Older manifests did not carry invalidation reasons. For a legacy run that
+        # never dispatched, its generation targets are about to be regenerated.
+        legacy_start = "prepared" not in run["metadata"] and not run["metadata"].get("drive_attempt")
+        for action in manifest:
+            reason = action.get("invalidation_reason") or ("workflow_recovery" if legacy_start else "")
+            if (not action.get("refusal") and action["action"] in GENERATION_ACTIONS
+                    and reason):
+                await host.patch_node(action["node_id"], {
+                    "workflowResultStale": True, "workflowInvalidatedAt": run["created_at"],
+                    "workflowInvalidationReason": reason,
+                })
+        return await asyncio.to_thread(mark_server_workflow_prepared, **scope)
+
+
 async def start_server_workflow_run(
     *, ctx: ProjectContext, state_dir: Path, canvas_id: str, plan: dict,
     confirmation: dict, actor_id: str, now: datetime | None = None,
@@ -354,6 +409,8 @@ async def start_server_workflow_run(
         entry = {key: planned[key] for key in (
             "command_index", "node_id", "action", "label", "execution_mode",
         )}
+        if planned.get("invalidation_reason"):
+            entry["invalidation_reason"] = planned["invalidation_reason"]
         if "parameters" in planned:
             entry["parameters"] = planned["parameters"]
         refusal = refusals.get((planned["node_id"], planned["action"]))
@@ -373,7 +430,7 @@ async def start_server_workflow_run(
         actor_id=actor_id, owner_kind="server",
         idempotency_key=idempotency_key,
         metadata={"levels": plan["levels"], "dependencies": plan["dependencies"],
-                  "action_manifest": manifest,
+                  "action_manifest": manifest, "prepared": False, "requires_admission": metered,
                   "requester": requester,
                   "confirmation": {key: confirmation[key]
                                    for key in ("id", "agent_id", "username")}},
@@ -384,26 +441,11 @@ async def start_server_workflow_run(
         register_server_workflow_run, project_id=ctx.project_id, state_dir=state_dir,
         canvas_id=canvas_id, run_id=run["run_id"], requester=requester,
     )
-    if metered:
-        await routes.admit_canvas_workflow_run_actions(
-            ctx=ctx, state_dir=state_dir, canvas_id=canvas_id,
-            run={**run, "actions": [item for item in run["actions"]
-                                   if (item["node_id"], item["action"]) not in refusals]},
-        )
-        run = await asyncio.to_thread(
-            read_workflow_run, project_dir=state_dir, canvas_id=canvas_id, run_id=run["run_id"],
-        )
-    host = InProcessActionHost(ctx=ctx, canvas_id=canvas_id, assert_lease=lambda: None)
-    timestamp = current.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    for action in plan["actions"]:
-        if (
-            (action["node_id"], action["action"]) not in refusals
-            and action["action"] in GENERATION_ACTIONS and action.get("invalidation_reason")
-        ):
-            await host.patch_node(action["node_id"], {
-                "workflowResultStale": True, "workflowInvalidatedAt": timestamp,
-                "workflowInvalidationReason": action["invalidation_reason"],
-            })
+    if not await prepare_server_workflow_run(ctx=ctx, state_dir=state_dir, run=run):
+        return run
+    run = await asyncio.to_thread(
+        read_workflow_run, project_dir=state_dir, canvas_id=canvas_id, run_id=run["run_id"],
+    )
     attempt = await asyncio.to_thread(
         mark_server_workflow_drive_enqueued, project_dir=state_dir, canvas_id=canvas_id,
         run_id=run["run_id"], now=current,

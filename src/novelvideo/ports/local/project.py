@@ -218,6 +218,19 @@ class SQLiteProjectRegistry:
             await db.close()
         return _row_to_record(row)
 
+    async def list_local_recovery_projects(
+        self, *, home_node_id: str, after_id: str, limit: int,
+    ) -> list[ProjectRecord]:
+        db = await self._connect()
+        try:
+            rows = await _fetchall(db, """
+                SELECT * FROM projects WHERE home_node_id IN ('local', ?) AND id > ?
+                  AND status = 'active' AND purged_at IS NULL ORDER BY id LIMIT ?
+            """, (home_node_id, after_id, limit))
+        finally:
+            await db.close()
+        return [_row_to_record(row) for row in rows]
+
     async def list_accessible_projects(
         self,
         principals: list[tuple[str, str]],

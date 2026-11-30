@@ -9,6 +9,7 @@ import os
 import tempfile
 import time
 import uuid
+from dataclasses import dataclass, field
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -107,10 +108,11 @@ def list_server_workflow_runs() -> list[dict]:
         return _read()
 
 
-def unregister_server_workflow_run(run_id: str) -> None:
+def unregister_server_workflow_run(run_id: str, *, expected: dict | None = None) -> None:
     with _index_lock():
         entries = _read()
-        remaining = [entry for entry in entries if entry["run_id"] != run_id]
+        remaining = [entry for entry in entries
+                     if entry["run_id"] != run_id or (expected is not None and entry != expected)]
         if len(remaining) != len(entries):
             _write(remaining)
 
@@ -128,7 +130,47 @@ async def enqueue_server_workflow_drive(
     )
 
 
-async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=None) -> list[dict]:
+@dataclass
+class RecoveryDiscovery:
+    """A sweep visits at most eight registry projects and 128 workflow rows per project."""
+    after_project: str = ""
+    row_by_project: dict[str, int] = field(default_factory=dict)
+
+    async def find_missing_runs(self, indexed: dict[str, dict]) -> None:
+        from novelvideo.ports import get_project_registry
+        from novelvideo.shared.node_identity import resolve_worker_id
+
+        # Older adapters can still use the durable fast index during rolling upgrades.
+        page = getattr(get_project_registry(), "list_local_recovery_projects", None)
+        if page is None:
+            return
+        projects = await asyncio.wait_for(
+            page(home_node_id=resolve_worker_id(), after_id=self.after_project, limit=8),
+            timeout=5,
+        )
+        if not projects:
+            self.after_project = ""
+            return
+        for project in projects:
+            try:
+                entries, cursor = await asyncio.to_thread(
+                    store.discover_server_run_page, Path(project.state_dir), project_id=project.id,
+                    after_row=self.row_by_project.pop(project.id, 0),
+                    limit=128,
+                )
+                for entry in entries:
+                    if indexed.get(entry["run_id"]) != entry:
+                        await asyncio.to_thread(register_server_workflow_run, **entry)
+                if cursor:
+                    self.row_by_project[project.id] = cursor
+            except Exception:
+                logger.exception("Workflow run discovery deferred project=%s", project.id)
+            self.after_project = project.id
+
+
+async def sweep_server_workflow_runs(
+    *, now: datetime | None = None, enqueue=None, discovery: RecoveryDiscovery | None = None,
+) -> list[dict]:
     from novelvideo.project_context import resolve_project_context
     from novelvideo.api.freezone_server_workflow_host import clear_server_generation_markers
     from novelvideo.task_state import get_task_manager
@@ -138,16 +180,25 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
         read_agent_product_operation,
     )
 
+    from novelvideo.api.freezone_server_workflow_start import prepare_server_workflow_run
+
     current = now or datetime.now(timezone.utc)
     results = []
+    try:
+        indexed = await asyncio.to_thread(list_server_workflow_runs)
+        await (discovery or RecoveryDiscovery()).find_missing_runs({e["run_id"]: e for e in indexed})
+    except Exception:
+        logger.exception("Workflow discovery deferred; continuing indexed runs")
     for entry in await asyncio.to_thread(list_server_workflow_runs):
         run_id = entry["run_id"]
         scope = dict(project_dir=Path(entry["state_dir"]), canvas_id=entry["canvas_id"],
                      run_id=run_id)
         try:
-            run = await asyncio.to_thread(store.read_workflow_run, **scope)
-            if run is None:
-                await asyncio.to_thread(unregister_server_workflow_run, run_id)
+            run = await asyncio.to_thread(store.read_workflow_run, **scope) if (
+                store.workflow_runs_db_path(scope["project_dir"]).is_file()
+            ) else None
+            if run is None or run["project_id"] != entry["project_id"]:
+                await asyncio.to_thread(unregister_server_workflow_run, run_id, expected=entry)
                 results.append(dict(run_id=run_id, action="unregistered"))
                 continue
             terminal = run["status"] != "running"
@@ -157,13 +208,9 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                 if run.get("runner_id") and expires and expires > current:
                     results.append(dict(run_id=run_id, action="skipped"))
                     continue
-            else:
-                attempt = await asyncio.to_thread(
-                    store.mark_server_workflow_drive_enqueued, **scope, now=current,
-                )
-                if attempt is None:
-                    results.append(dict(run_id=run_id, action="skipped"))
-                    continue
+            elif not store.server_workflow_drive_due(run, current):
+                results.append(dict(run_id=run_id, action="skipped"))
+                continue
             requester = entry["requester"]
             try:
                 ctx = await resolve_project_context(
@@ -184,9 +231,25 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                             store.update_workflow_run, **scope, status="failed",
                             owner_kind="server", runner_id=runner_id, now=current,
                         )
-                await asyncio.to_thread(unregister_server_workflow_run, run_id)
+                await asyncio.to_thread(unregister_server_workflow_run, run_id, expected=entry)
                 results.append(dict(run_id=run_id, action="unregistered" if terminal else "failed"))
                 continue
+            if (Path(ctx.state_dir).resolve() != scope["project_dir"].resolve()
+                    or not ctx.is_home_node):
+                logger.warning("Workflow recovery deferred: project home changed run_id=%s", run_id)
+                results.append(dict(run_id=run_id, action="skipped"))
+                continue
+            if not terminal:
+                if not await prepare_server_workflow_run(
+                    ctx=ctx, state_dir=scope["project_dir"], run=run,
+                ):
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
+                attempt = await asyncio.to_thread(store.mark_server_workflow_drive_enqueued,
+                                                  **scope, now=current)
+                if attempt is None:
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
             try:
                 # Fail tasks of a dead process first, so the next drive does not wait on them.
                 await asyncio.to_thread(get_task_manager().sweep_stale_tasks_for_project, ctx)
@@ -223,7 +286,7 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                 if pending:
                     logger.warning("Server workflow delivery grace expired run_id=%s pending=%s",
                                    run_id, pending)
-                await asyncio.to_thread(unregister_server_workflow_run, run_id)
+                await asyncio.to_thread(unregister_server_workflow_run, run_id, expected=entry)
                 results.append(dict(run_id=run_id, action="unregistered"))
             else:
                 try:
@@ -259,9 +322,10 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
 
 
 async def run_server_workflow_sweeper(interval_seconds: float = 30.0) -> None:
+    discovery = RecoveryDiscovery()
     while True:
         try:
-            await sweep_server_workflow_runs()
+            await sweep_server_workflow_runs(discovery=discovery)
         except Exception:
             logger.exception("Server workflow sweeper failed")
         await asyncio.sleep(interval_seconds)

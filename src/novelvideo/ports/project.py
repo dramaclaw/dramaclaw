@@ -75,6 +75,10 @@ class ProjectRegistry(Protocol):
         runtime_dir: str | None = None,
     ) -> ProjectRecord: ...
 
+    async def list_local_recovery_projects(
+        self, *, home_node_id: str, after_id: str, limit: int,
+    ) -> list[ProjectRecord]: ...
+
     async def list_accessible_projects(
         self,
         principals: list[tuple[str, str]],
