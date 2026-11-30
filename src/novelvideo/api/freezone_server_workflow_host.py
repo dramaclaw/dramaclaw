@@ -304,9 +304,15 @@ class InProcessActionHost:
         )
         if state is None:
             return None
-        signal = sanitize_failure_signal(getattr(state, "metadata", None))
+        metadata = getattr(state, "metadata", None) or {}
+        signal = sanitize_failure_signal(metadata)
+        awaiting_receipt = (
+            state.status == "running" and metadata.get("error_code") == "VIDEO_SUBMISSION_UNKNOWN"
+            and metadata.get("settlement_status") == "awaiting_reconciliation"
+        )
         return {
             "status": state.status, "result": state.result, "error": state.error,
+            **({"awaiting_reconciliation": True} if awaiting_receipt else {}),
             **({"signal": signal} if signal else {}),
         }
 

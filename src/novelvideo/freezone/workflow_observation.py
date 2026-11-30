@@ -161,6 +161,11 @@ def summarize_workflow_run(
         "progress": progress,
         "problems": problems,
         "observation_token": token,
+        **({"waiting_for": "video_submission_reconciliation",
+            "message": "视频提交结果正在核对，请等待原任务回执，无需再次提交。"} if (
+                not terminal and any(item.get("phase") == "awaiting_reconciliation"
+                                     and item.get("status") == "running" for item in actions)
+            ) else {}),
         "next_action": (
             "inspect_results"
             if state == "completed"

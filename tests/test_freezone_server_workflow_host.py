@@ -1039,3 +1039,20 @@ async def test_story_attach_real_worker_round_trip(host, context, monkeypatch):
         assert await host.read_canvas() == saved
     finally:
         pool.close()
+
+
+@pytest.mark.parametrize("status,code,pending", [
+    ("running", "VIDEO_SUBMISSION_UNKNOWN", True),
+    ("completed", "VIDEO_SUBMISSION_UNKNOWN", False),
+    ("running", "AGENT_PRODUCT_SETTLEMENT_PENDING", False),
+])
+async def test_host_projects_ordinary_video_receipt_wait_only(host, monkeypatch, status, code, pending):
+    from novelvideo.api import freezone_server_workflow_host as host_module
+
+    state = SimpleNamespace(status=status, error=None, result=None, metadata={
+        "settlement_status": "awaiting_reconciliation", "error_code": code,
+    })
+    monkeypatch.setattr(host_module, "get_task_manager", lambda: SimpleNamespace(
+        get_task_for_project=lambda *args, **kwargs: state,
+    ))
+    assert bool((await host.task_status(TASK)).get("awaiting_reconciliation")) is pending

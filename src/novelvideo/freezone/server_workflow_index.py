@@ -168,6 +168,23 @@ class RecoveryDiscovery:
             self.after_project = project.id
 
 
+def _waiting_for_video_receipt(ctx, run, task_manager) -> bool:
+    from novelvideo.freezone.server_workflow_driver import workflow_levels
+
+    for level in workflow_levels(run):
+        unfinished = [run["actions"][n] for n in level
+                      if run["actions"][n]["status"] in {"pending", "running"}]
+        if not unfinished:
+            continue
+        if any(item.get("phase") != "awaiting_reconciliation" for item in unfinished):
+            return False
+        tasks = task_manager.get_tasks_for_project(
+            ctx, [item["task_key"] for item in unfinished], include_logs=False,
+        )
+        return not any(task.status in store.TERMINAL_TASK_STATUSES for task in tasks.values())
+    return False
+
+
 async def sweep_server_workflow_runs(
     *, now: datetime | None = None, enqueue=None, discovery: RecoveryDiscovery | None = None,
 ) -> list[dict]:
@@ -240,6 +257,9 @@ async def sweep_server_workflow_runs(
                 results.append(dict(run_id=run_id, action="skipped"))
                 continue
             if not terminal:
+                if await asyncio.to_thread(_waiting_for_video_receipt, ctx, run, get_task_manager()):
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
                 if not await prepare_server_workflow_run(
                     ctx=ctx, state_dir=scope["project_dir"], run=run,
                 ):

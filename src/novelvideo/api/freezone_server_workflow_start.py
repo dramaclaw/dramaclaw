@@ -379,12 +379,14 @@ async def prepare_server_workflow_run(*, ctx: ProjectContext, state_dir: Path, r
         # Older manifests did not carry invalidation reasons. For a legacy run that
         # never dispatched, its generation targets are about to be regenerated.
         legacy_start = "prepared" not in run["metadata"] and not run["metadata"].get("drive_attempt")
+        created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        timestamp = created.isoformat(timespec="milliseconds").replace("+00:00", "Z")
         for action in manifest:
             reason = action.get("invalidation_reason") or ("workflow_recovery" if legacy_start else "")
             if (not action.get("refusal") and action["action"] in GENERATION_ACTIONS
                     and reason):
                 await host.patch_node(action["node_id"], {
-                    "workflowResultStale": True, "workflowInvalidatedAt": run["created_at"],
+                    "workflowResultStale": True, "workflowInvalidatedAt": timestamp,
                     "workflowInvalidationReason": reason,
                 })
         return await asyncio.to_thread(mark_server_workflow_prepared, **scope)

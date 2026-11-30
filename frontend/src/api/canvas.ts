@@ -132,6 +132,7 @@ export type WorkflowRunActionPhase =
   | "submitting"
   | "generating"
   | "syncing_result"
+  | "awaiting_reconciliation"
   | "retrying";
 
 export interface FreezoneWorkflowRunAction {

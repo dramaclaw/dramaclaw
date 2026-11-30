@@ -7074,6 +7074,7 @@
         "modelUnsupported": "This model doesn’t support omni reference. Switch models or pick another generation mode."
       },
       "generation": {
+        "awaitingReceipt": "Checking the video submission. Wait for the original result before submitting again.",
         "noResult": "Video generation returned no result",
         "failed": "Video generation failed",
         "missingKeyframe": "No usable first or last frame image was found. Check the video node's image connections.",

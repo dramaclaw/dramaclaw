@@ -70,6 +70,7 @@ NODE_PHASES = {
     "generating",
     "syncing_result",
     "retrying",
+    "awaiting_reconciliation",
 }
 RESUMABLE_RUN_STATUSES = {"running", "failed", "interrupted"}
 RESUMABLE_ACTION_STATUSES = {"pending", "running", "failed", "blocked"}
