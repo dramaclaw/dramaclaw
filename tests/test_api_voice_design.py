@@ -131,6 +131,7 @@ ERRORS = [
     (409, "candidate_not_ready", True),
     (409, "slot_changed", False),
     (409, "slot_occupied", False),
+    (409, "voice_name_taken", False),
     (410, "candidate_expired", False),
     (422, "invalid_input", False),
     (422, "content_rejected", False),
@@ -1149,6 +1150,9 @@ def test_final_app_lifespan_cleans_old_users_without_requests(
         pass
 
     original_get = registry.get_port
+    from novelvideo.ports.local.project import SQLiteProjectRegistry
+
+    monkeypatch.setattr("novelvideo.ports.get_project_registry", SQLiteProjectRegistry)
     monkeypatch.setattr(registry, "ensure_bootstrap", lambda: None)
     monkeypatch.setattr(
         registry,

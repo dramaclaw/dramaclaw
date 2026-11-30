@@ -438,7 +438,10 @@ export type TextNodeMode =
   // textToMusic: 历史命名,实为「克隆音频」(语音克隆 TTS),派生语音音频节点。
   | 'textToMusic'
   // textToMusicGen: 「文字生成音乐」,派生 audioKind='music' 的音频节点(走 /freezone/audio/music)。
-  | 'textToMusicGen';
+  | 'textToMusicGen'
+  // textToVoiceDesign: 「文生音色」,派生语音音频节点并直接打开「描述生成新音色」,
+  // 文本节点正文作为音色描述的引用。
+  | 'textToVoiceDesign';
 
 export interface TextAnnotationNodeData extends NodeDisplayData {
   content: string;
@@ -684,6 +687,8 @@ export interface AudioNodeData extends NodeDisplayData {
    * - 'music'：文字生成音乐(/freezone/audio/eleven-music),用 text 作为音乐描述 prompt。
    */
   audioKind?: 'speech' | 'music';
+  /** 由「文生音色」派生：面板默认打开「描述生成新音色」，上游文本作为音色描述引用。 */
+  voiceDesignOpen?: boolean;
   /**
    * speech 模式的音色来源：
    * - preset：系统音色，直接文生语音，不需要参考音频。

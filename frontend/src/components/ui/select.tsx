@@ -68,8 +68,12 @@ function SelectContent({
   // 下拉面板挂在触发器下方，而不是 base-ui 默认的「选中项对齐触发器」——
   // 后者会让面板整个压在触发器上，看着像错位。
   alignItemWithTrigger = false,
+  positionerClassName,
   ...props
-}: SelectPrimitive.Popup.Props &
+}: SelectPrimitive.Popup.Props & {
+  /** 定位容器的额外类名：菜单挂在 body 上，宿主是更高层级的自定义弹窗时用它抬 z-index。 */
+  positionerClassName?: string
+} &
   Pick<
     SelectPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
@@ -82,7 +86,7 @@ function SelectContent({
         align={align}
         alignOffset={alignOffset}
         alignItemWithTrigger={alignItemWithTrigger}
-        className="isolate z-50"
+        className={cn("isolate z-50", positionerClassName)}
       >
         <SelectPrimitive.Popup
           data-slot="select-content"
