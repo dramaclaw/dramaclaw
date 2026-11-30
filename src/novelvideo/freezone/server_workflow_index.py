@@ -181,7 +181,16 @@ def _waiting_for_video_receipt(ctx, run, task_manager) -> bool:
         tasks = task_manager.get_tasks_for_project(
             ctx, [item["task_key"] for item in unfinished], include_logs=False,
         )
-        return not any(task.status in store.TERMINAL_TASK_STATUSES for task in tasks.values())
+        from novelvideo.freezone.workflow_video_receipts import archived_video_status
+
+        for item in unfinished:
+            snapshot = tasks.get(item["task_key"])
+            if snapshot and (not item.get("receipt_task_id") or snapshot.task_id == item["receipt_task_id"]):
+                if snapshot.status in store.TERMINAL_TASK_STATUSES:
+                    return False
+            elif archived_video_status(ctx, run["canvas_id"], item, task_manager):
+                return False
+        return True
     return False
 
 

@@ -289,16 +289,18 @@ describe('VideoNode reports refusals and failed upscales to the subscriber', () 
 });
 
 
-it('shows the original video receipt wait instead of estimated progress for a parked job', async () => {
-  const node = videoNode({ generationTaskKey: 'video:job', generationOwner: 'server', isGenerating: true });
+it.each([true, false])('shows the original receipt wait with task snapshot present=%s', async (hasSnapshot) => {
+  const node = videoNode({ generationTaskKey: 'video:job', generationOwner: 'server', isGenerating: true,
+    ...(hasSnapshot ? {} : { generationTaskJobId: 'job', videoReceiptPendingJobId: 'job' }),
+  });
   useCanvasStore.getState().setCanvasData([node], []);
   const previous = useTaskCenterStore.getState().tasks;
-  useTaskCenterStore.setState({ tasks: new Map([['video:job', {
+  useTaskCenterStore.setState({ tasks: new Map(hasSnapshot ? [['video:job', {
     task_key: 'video:job', task_id: 'task', task_type: 'freezone_video_gen', username: 'u',
     project: 'p', episode: 0, beat_num: null, scope: 'job', status: 'running', progress: 0,
     current_task: '', result: null, error: null, logs: [], created_at: '', updated_at: '', completed_at: '',
     metadata: { error_code: 'VIDEO_SUBMISSION_UNKNOWN', settlement_status: 'awaiting_reconciliation' },
-  }]]) });
+  }]] : []) });
   try {
     const view = render(<QueryClientProvider client={new QueryClient()}>
       <ReactFlowProvider><TargetNode /></ReactFlowProvider>

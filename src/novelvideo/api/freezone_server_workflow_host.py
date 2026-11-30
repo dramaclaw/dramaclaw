@@ -302,7 +302,14 @@ class InProcessActionHost:
             get_task_manager().get_task_for_project, self.ctx, task["task_type"], 0,
             beat_num=None, scope=task["job_id"],
         )
-        if state is None:
+        receipt_task_id = task.get("receipt_task_id")
+        if state is None or (receipt_task_id and state.task_id != receipt_task_id):
+            if task.get("awaiting_reconciliation"):
+                from novelvideo.freezone.workflow_video_receipts import archived_video_status
+
+                return await asyncio.to_thread(
+                    archived_video_status, self.ctx, self.canvas_id, task, get_task_manager(),
+                )
             return None
         metadata = getattr(state, "metadata", None) or {}
         signal = sanitize_failure_signal(metadata)
@@ -312,7 +319,8 @@ class InProcessActionHost:
         )
         return {
             "status": state.status, "result": state.result, "error": state.error,
-            **({"awaiting_reconciliation": True} if awaiting_receipt else {}),
+            **({"awaiting_reconciliation": True, "receipt_task_id": getattr(state, "task_id", None)}
+               if awaiting_receipt else {}),
             **({"signal": signal} if signal else {}),
         }
 

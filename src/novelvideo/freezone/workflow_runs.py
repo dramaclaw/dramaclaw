@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_actions (
     task_key             TEXT,
     task_type            TEXT,
     job_id               TEXT,
+    receipt_task_id      TEXT,
     retry_count          INTEGER NOT NULL DEFAULT 0,
     artifact_status      TEXT,
     recipe_id            TEXT,
@@ -455,6 +456,7 @@ def _connect(project_dir: Path):
                     "media_claimed_at",
                     "media_claim_retry_count",
                     "failure_signal",
+                    "receipt_task_id",
                 ):
                     if column not in columns:
                         column_type = {
@@ -521,6 +523,7 @@ def _action_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "error_fingerprint",
         "user_error",
         "artifact_status",
+        "receipt_task_id",
     ):
         if row[field] is not None:
             action[field] = row[field]
@@ -625,8 +628,8 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
                 error_fingerprint, user_error, task_key, task_type, job_id,
                 retry_count, artifact_status, recipe_id, recipe_version,
                 generation_attempt_id, product_operation_id,
-                media_request_fingerprint, media_claimed_at, failure_signal
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                media_request_fingerprint, media_claimed_at, failure_signal, receipt_task_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id, node_id, action) DO UPDATE SET
                 sequence_no = excluded.sequence_no,
                 status = excluded.status,
@@ -639,6 +642,7 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
                 error_fingerprint = excluded.error_fingerprint,
                 user_error = excluded.user_error,
                 failure_signal = excluded.failure_signal,
+                receipt_task_id = excluded.receipt_task_id,
                 task_key = excluded.task_key,
                 task_type = excluded.task_type,
                 job_id = excluded.job_id,
@@ -685,6 +689,7 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
                     if item["status"] == "failed" and (signal := item.get("failure_signal"))
                     else None
                 ),
+                item.get("receipt_task_id"),
             ),
         )
 
@@ -1887,6 +1892,11 @@ def update_workflow_run(
                         "claimed workflow media task identity cannot change"
                     )
                 item[field] = value[:256] or None
+            if owner_kind == "server" and update.get("receipt_task_id"):
+                receipt_id = str(update["receipt_task_id"])
+                if item.get("receipt_task_id") not in {None, receipt_id}:
+                    raise WorkflowRunLeaseConflict("video receipt task identity changed")
+                item["receipt_task_id"] = receipt_id
             if "retry_count" in update:
                 try:
                     item["retry_count"] = max(0, min(int(update["retry_count"]), 10))

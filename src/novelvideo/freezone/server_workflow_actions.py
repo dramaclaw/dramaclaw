@@ -667,6 +667,9 @@ class _ActionExecution:
             if existing_task:
                 task = {k: existing_task[k] for k in ("task_key", "task_type", "job_id")}
                 parked = existing_task.get("awaiting_reconciliation", False)
+                if parked:
+                    task.update(awaiting_reconciliation=True, node_id=self.node_id,
+                                receipt_task_id=existing_task.get("receipt_task_id"))
                 if parked or await self.host.task_status(task) is not None:
                     if not parked:
                         await self.phase("generating")
@@ -799,7 +802,10 @@ class _ActionExecution:
             park_unknown_video=True, parked=parked,
         )
         if outcome["kind"] == "awaiting_reconciliation":
-            return {"status": "awaiting_reconciliation"}
+            await self.patch({"videoReceiptPendingJobId": task["job_id"]})
+            return {"status": "awaiting_reconciliation", **{
+                k: outcome[k] for k in ("receipt_task_id",) if outcome.get(k)
+            }}
         if upscale:
             if outcome["kind"] == "completed":
                 result = outcome.get("result") or {}
@@ -912,7 +918,13 @@ class _ActionExecution:
         started = self.runner.monotonic()
         while True:
             self.check()
-            status = await self.host.task_status(task)
+            try:
+                status = await self.host.task_status(task)
+            except Exception:
+                if not parked:
+                    raise
+                logger.exception("Parked video receipt lookup deferred job_id=%s", task["job_id"])
+                status = None
             self.check()
             if status:
                 if status["status"] == "completed":
@@ -923,7 +935,8 @@ class _ActionExecution:
                     fallback = "任务已取消" if kind == "cancelled" else failed_message
                     return {"kind": kind, "message": status.get("error") or fallback}
             if parked or (park_unknown_video and status and status.get("awaiting_reconciliation")):
-                return {"kind": "awaiting_reconciliation"}
+                return {"kind": "awaiting_reconciliation",
+                        "receipt_task_id": (status or {}).get("receipt_task_id")}
             if self.runner.monotonic() - started > self.runner.task_timeout_seconds:
                 return {"kind": "failed", "message": timeout_message, "timed_out": True}
             self.check()

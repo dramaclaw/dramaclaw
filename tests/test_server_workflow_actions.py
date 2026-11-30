@@ -89,7 +89,7 @@ class FakeHost:
         return response
 
     async def task_status(self, task):
-        assert task == self.task
+        assert all(task[k] == v for k, v in self.task.items())
         return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
     async def job_result(self, task):

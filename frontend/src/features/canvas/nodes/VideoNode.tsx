@@ -820,9 +820,10 @@ export const VideoNode = memo(
     );
     const cameraTemplatesLoading = cameraTemplatesQuery.isLoading;
     const { isGenerating, task: generationTask } = useNodeGenerationTaskState(data);
-    const awaitingReceipt = generationTask?.status === "running"
+    const awaitingReceipt = (data.generationOwner === "server" && data.videoReceiptPendingJobId
+      && data.videoReceiptPendingJobId === data.generationTaskJobId) || (generationTask?.status === "running"
       && generationTask.metadata?.error_code === "VIDEO_SUBMISSION_UNKNOWN"
-      && generationTask.metadata?.settlement_status === "awaiting_reconciliation";
+      && generationTask.metadata?.settlement_status === "awaiting_reconciliation");
     const generationError =
       typeof data.generationError === 'string' ? data.generationError.trim() : '';
     // Only treat as a failure-state once generation has stopped and produced no

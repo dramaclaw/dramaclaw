@@ -280,6 +280,8 @@ async def drive_server_workflow_run(
             parked = existing_task and item.get("phase") == "awaiting_reconciliation"
             if parked:
                 existing_task["awaiting_reconciliation"] = True
+                if item.get("receipt_task_id"):
+                    existing_task["receipt_task_id"] = item["receipt_task_id"]
             retry_count = item.get("retry_count", 0)
             while not should_stop():
                 # Observing an accepted video consumes no new provider or project slot.
@@ -336,7 +338,7 @@ async def drive_server_workflow_run(
                     assert_lease()
                     return
                 if outcome["status"] == "awaiting_reconciliation":
-                    await update(phase="awaiting_reconciliation")
+                    await update(phase="awaiting_reconciliation", receipt_task_id=outcome.get("receipt_task_id"))
                     return
                 if outcome["status"] == "skipped":
                     await update(status="skipped", error=outcome.get("error"))

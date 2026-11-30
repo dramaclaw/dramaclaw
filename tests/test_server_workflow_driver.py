@@ -880,7 +880,9 @@ async def test_video_reconciliation_releases_worker_and_reuses_original_job(tmp_
         {"node_id": "video", "action": "generate_video"},
         {"node_id": "after", "action": "generate_image"},
     ], levels=[[0], [1]], metadata={"dependencies": {"after": ["video"]}})
-    runner = FakeRunner(scope, scripts={"video": [{"status": "awaiting_reconciliation"}]})
+    runner = FakeRunner(scope, scripts={"video": [{
+        "status": "awaiting_reconciliation", "receipt_task_id": "original",
+    }]})
     assert (await drive(scope, clock, runner))["status"] == "awaiting_reconciliation"
     parked = store.read_workflow_run(**scope)
     assert parked["status"] == "running"
@@ -889,8 +891,8 @@ async def test_video_reconciliation_releases_worker_and_reuses_original_job(tmp_
     observation = summarize_workflow_run(parked)
     assert observation["waiting_for"] == "video_submission_reconciliation"
     assert observation["next_action"] == "observe_same_run"
-    for state, expected in [(None, True), (SimpleNamespace(status="running"), True),
-                            (SimpleNamespace(status=receipt), False)]:
+    for state, expected in [(None, True), (SimpleNamespace(status="running", task_id="original"), True),
+                            (SimpleNamespace(status=receipt, task_id="original"), False)]:
         def read_tasks(ctx, keys, *, include_logs):
             assert keys == ["task:video"] and not include_logs
             return {keys[0]: state} if state else {}
@@ -904,7 +906,8 @@ async def test_video_reconciliation_releases_worker_and_reuses_original_job(tmp_
     assert (await drive(scope, clock, runner, "next"))["status"] == receipt
     calls = [task for node, task in runner.calls if node == "video"]
     assert calls == [None, {"job_id": "video", "task_key": "task:video",
-                            "task_type": "freezone_gen", "awaiting_reconciliation": True}]
+                            "task_type": "freezone_gen", "awaiting_reconciliation": True,
+                            "receipt_task_id": "original"}]
     assert store.read_workflow_run(**scope)["actions"][1]["status"] == (
         "completed" if receipt == "completed" else "blocked"
     )

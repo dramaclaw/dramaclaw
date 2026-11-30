@@ -1056,3 +1056,66 @@ async def test_host_projects_ordinary_video_receipt_wait_only(host, monkeypatch,
         get_task_for_project=lambda *args, **kwargs: state,
     ))
     assert bool((await host.task_status(TASK)).get("awaiting_reconciliation")) is pending
+
+
+@pytest.mark.parametrize("evidence,expected", [
+    ("delivered", "completed"), ("legacy_history", "completed"), ("provider_failed", "failed"),
+    ("expired_refund", "failed"), ("missing_media", None), ("wrong_node", None), ("bare_file", None),
+    ("truncated", None), ("wrong_root", None), ("corrupt", None),
+])
+async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, evidence, expected):
+    from task_context_helper import task_context
+    from novelvideo.api import freezone_server_workflow_host as host_module
+    from novelvideo.freezone import server_workflow_index as index
+    from novelvideo.freezone.history import append_generation_history, build_node_history_record
+    from novelvideo.freezone.paths import outputs_dir
+    from novelvideo.task_identity import project_task_state_key
+    from novelvideo.task_state import TaskStateManager
+    from unittest.mock import Mock
+    import hashlib
+
+    ctx = task_context(tmp_path)
+    host = host_module.InProcessActionHost(ctx=ctx, canvas_id="default", assert_lease=lambda: None)
+    manager = TaskStateManager()
+    task_type, job_id = "freezone_video_gen", "video-job"
+    key = project_task_state_key(task_type, ctx.project_id, 0, scope=job_id)
+    state, _ = manager.reserve_task_for_project(ctx, task_type, 0, scope=job_id)
+    manager.complete_task_for_project(ctx, task_type, 0, scope=job_id, result={"ok": True})
+    with manager._connect_context(ctx) as conn:
+        conn.execute("UPDATE task_states SET expires_at='1970-01-01T00:00:00Z' WHERE task_key=?", (key,))
+    refund = Mock(return_value=evidence == "expired_refund")
+    monkeypatch.setattr(manager, "get_expired_video_review_for_project", refund, raising=False)
+    monkeypatch.setattr(host_module, "get_task_manager", lambda: manager)
+    item = dict(node_id="node", action="generate_video", status="running", phase="awaiting_reconciliation",
+                receipt_task_id=state.task_id, task_type=task_type, task_key=key, job_id=job_id)
+    path = ctx.state_dir / "freezone/accepted_video_jobs/video-job.json"
+    if evidence in {"delivered", "wrong_node", "missing_media", "provider_failed", "truncated", "wrong_root", "corrupt"}:
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "route": "r", "task_id": "provider", "delivery_state": (
+                "failed" if evidence == "provider_failed" else "completed"
+            ),
+            "delivery_sha256": hashlib.sha256(b"archived media").hexdigest(),
+            "delivery_size": len(b"archived media") + int(evidence == "truncated"),
+            "resume": {"root_task_id": "other" if evidence == "wrong_root" else state.task_id,
+                       "project_id": ctx.project_id, "flat": {
+                "scope": job_id, "payload": {"job_id": job_id, "canvas_id": "default",
+                                             "node_id": "other" if evidence == "wrong_node" else "node"},
+            }},
+        }))
+    output = outputs_dir(ctx.output_dir, task_type) / f"{job_id}.mp4"
+    if evidence in {"delivered", "wrong_node", "bare_file", "legacy_history", "truncated", "wrong_root", "corrupt"}:
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"tampered media" if evidence == "corrupt" else b"archived media")
+    if evidence == "legacy_history":
+        append_generation_history(project_dir=ctx.output_dir, canvas_id="default", node_id="node",
+            record=build_node_history_record(task_type=task_type, task_key=key, job_id=job_id,
+                media_type="video", status="completed", result={"job_id": job_id}))
+    run = {"canvas_id": "default", "actions": [item], "metadata": {}}
+    assert index._waiting_for_video_receipt(ctx, run, manager) is (expected is None)
+    projected = await host.task_status({**item, "awaiting_reconciliation": True})
+    assert (projected or {}).get("status") == expected
+    if expected == "completed":
+        assert "video-job.mp4" in projected["result"]["output_url"]
+    if evidence == "expired_refund":
+        refund.assert_called_with(ctx, job_id=job_id, task_id=state.task_id)
