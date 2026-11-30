@@ -1,0 +1,141 @@
+"""Serialize ordinary Freezone video submissions and retain ambiguous outcomes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from contextlib import contextmanager
+from functools import wraps
+from pathlib import Path
+
+import portalocker
+
+from novelvideo.utils.state_index_files import write_json_atomic
+
+
+def video_route_fingerprints(base_url: str, model: str, api_key: str) -> dict[str, str]:
+    # The route digest preserves the format of accepted receipts written before
+    # submission intents. The account digest also fences task IDs across models.
+    def digest(parts):
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+    return {
+        "freezone_video_route": "ordinary_newapi_video",
+        "freezone_video_route_fingerprint": digest([base_url, model, api_key]),
+        "freezone_video_account_fingerprint": digest([base_url, api_key]),
+    }
+
+
+class VideoSubmissionInProgress(RuntimeError):
+    """Another live worker is submitting or delivering this exact job."""
+
+
+class VideoSubmissionUnknown(RuntimeError):
+    code = "VIDEO_SUBMISSION_UNKNOWN"
+
+    def __init__(
+        self,
+        path: Path,
+        reason: str,
+        reservation_id: str = "",
+        provider_task_id: str = "",
+    ) -> None:
+        self.operation_id = path.stem
+        self.provider_task_id = provider_task_id
+        self.route_metadata: dict[str, str] = {}
+        self.reason = reason
+        self.reservation_id = reservation_id
+        super().__init__(f"{self.code}: {self.operation_id} ({reason})")
+
+    def review_metadata(self) -> dict[str, str]:
+        return {
+            "source": "freezone_video_submission_unknown",
+            "error_code": self.code,
+            "operation_id": self.operation_id,
+            "operation_status": "submission_unknown",
+            "reason": self.reason,
+            **self.route_metadata,
+            **(
+                {"provider_task_id": self.provider_task_id}
+                if self.provider_task_id
+                else {}
+            ),
+        }
+
+
+@contextmanager
+def exclusive_video_job(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Only the advisory lock's ownership expires on worker death. Unlinking
+    # the lock file would let two processes lock different inodes for one job.
+    with path.with_suffix(".lock").open("a+b") as stream:
+        try:
+            portalocker.lock(stream, portalocker.LOCK_EX | portalocker.LOCK_NB)
+        except portalocker.exceptions.AlreadyLocked as exc:
+            raise VideoSubmissionInProgress(path.stem) from exc
+        yield
+
+
+def serialize_video_job(generate):
+    @wraps(generate)
+    async def guarded(self, *args, **kwargs):
+        path = kwargs.get("accepted_job_receipt")
+        context = self._request_egress_context(kwargs) if path else None
+        if not path or (context is not None and context.is_organization):
+            return await generate(self, *args, **kwargs)
+        with exclusive_video_job(path):
+            try:
+                return await generate(self, *args, **kwargs)
+            except VideoSubmissionUnknown as exc:
+                if exc.reason not in {
+                    "legacy_job_without_receipt",
+                    "unreadable_receipt",
+                    "invalid_receipt",
+                    "route_changed",
+                }:
+                    exc.route_metadata = video_route_fingerprints(
+                        self.base_url, self.model, self.api_key
+                    )
+                raise
+
+    return guarded
+
+
+def read_video_submission(path: Path, route: str, *, allow_new: bool) -> dict | None:
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if allow_new:
+            return None
+        raise VideoSubmissionUnknown(path, "legacy_job_without_receipt") from None
+    except (OSError, ValueError) as exc:
+        raise VideoSubmissionUnknown(path, "unreadable_receipt") from exc
+    if not isinstance(receipt, dict):
+        raise VideoSubmissionUnknown(path, "invalid_receipt")
+    reservation = receipt.get("reservation_id")
+    reservation = reservation if isinstance(reservation, str) else ""
+    if receipt.get("route") != route:
+        raise VideoSubmissionUnknown(path, "route_changed")
+    if receipt.get("state") == "submitting":
+        raise VideoSubmissionUnknown(path, "no_acceptance_receipt", reservation)
+    if not all(
+        isinstance(receipt.get(k), str)
+        for k in ("provider_request_id", "reservation_id")
+    ):
+        raise VideoSubmissionUnknown(path, "invalid_receipt", reservation)
+    if not isinstance(receipt.get("task_id"), str) or not receipt["task_id"]:
+        raise VideoSubmissionUnknown(path, "invalid_receipt", reservation)
+    return receipt
+
+
+def persist_video_submission(path: Path, receipt: dict) -> None:
+    write_json_atomic(path, receipt)
+    # This record is a precondition for sending a paid POST. Sync the rename
+    # as well as the file so a host restart cannot lose a committed intent.
+    if os.name == "posix":
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)

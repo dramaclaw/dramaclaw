@@ -1,0 +1,298 @@
+import asyncio
+import json
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from novelvideo import ports
+from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_job
+from novelvideo.freezone.video_submission import (
+    VideoSubmissionInProgress,
+    VideoSubmissionUnknown,
+)
+from novelvideo.generators import video_generator as video
+from novelvideo.ports.local import LocalAuthz
+from novelvideo.project_context import ProjectContext
+from novelvideo.task_backend.consumer import TaskEnvelopeConsumer
+from novelvideo.task_backend.producer import TaskEnvelopeProducer
+from novelvideo.task_backend.run_core import run_project_task_core_sync
+from novelvideo.task_state import get_task_manager
+
+
+def generator():
+    return video.NewApiVideoGenerator(
+        api_key="test-key", endpoint="https://gateway.invalid/v1", model="video-model"
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_delivery_and_legacy_replay_cannot_send_again(
+    monkeypatch, tmp_path
+):
+    model = generator()
+    reserve = AsyncMock(return_value="reservation")
+    monkeypatch.setattr(video, "_reserve_video_model_call", reserve)
+    refund = AsyncMock()
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def post(*args):
+        entered.set()
+        await release.wait()
+        raise video.NewApiVideoError("last channel rejected", status_code=429)
+
+    submit = AsyncMock(side_effect=post)
+    monkeypatch.setattr(model, "_post_json", submit)
+    kwargs = dict(
+        image_path=None,
+        prompt="cup",
+        output_path=str(tmp_path / "result.mp4"),
+        accepted_job_receipt=tmp_path / "job.json",
+    )
+    with pytest.raises(VideoSubmissionUnknown, match="legacy_job_without_receipt"):
+        await model.generate(**kwargs, allow_new_video_submission=False)
+    submit.assert_not_awaited()
+    original = asyncio.create_task(model.generate(**kwargs))
+    await asyncio.wait_for(entered.wait(), timeout=3)
+    try:
+        with pytest.raises(VideoSubmissionInProgress):
+            await model.generate(**kwargs)
+    finally:
+        release.set()
+    with pytest.raises(VideoSubmissionUnknown, match="ambiguous_submit"):
+        await original
+    with pytest.raises(VideoSubmissionUnknown, match="no_acceptance_receipt"):
+        await model.generate(**kwargs)
+    submit.assert_awaited_once()
+    reserve.assert_awaited_once()
+    refund.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_connection_refused_allows_a_fresh_submission(monkeypatch, tmp_path):
+    import aiohttp
+    from aiohttp.client_reqrep import ConnectionKey
+
+    model = generator()
+    connection = ConnectionKey("gateway.invalid", 443, True, True, None, None, None)
+    error = aiohttp.ClientConnectorError(connection, ConnectionRefusedError("refused"))
+    submit = AsyncMock(side_effect=[error, TimeoutError("lost reply")])
+    monkeypatch.setattr(model, "_post_json", submit)
+    monkeypatch.setattr(
+        video, "_reserve_video_model_call", AsyncMock(return_value="reservation")
+    )
+    refund = AsyncMock()
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
+    receipt = tmp_path / "job.json"
+    args = dict(
+        image_path=None,
+        prompt="test",
+        output_path=str(tmp_path / "out.mp4"),
+        accepted_job_receipt=receipt,
+    )
+    result = await model.generate(**args)
+    assert result.status == video.VideoGenStatus.FAILED
+    assert not receipt.exists()
+    refund.assert_awaited_once()
+    with pytest.raises(VideoSubmissionUnknown):
+        await model.generate(**args)
+    assert receipt.exists()
+    assert submit.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "poll_result", [{"data": {"status": "running"}}, OSError("poll dropped")]
+)
+async def test_accepted_poll_failure_retains_original_provider_identity(
+    monkeypatch, tmp_path, poll_result
+):
+    model = generator()
+    monkeypatch.setattr(
+        video, "_reserve_video_model_call", AsyncMock(return_value="reserved")
+    )
+    refund = AsyncMock()
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
+    submit = AsyncMock(return_value={"id": "provider-1"})
+    monkeypatch.setattr(model, "_post_json", submit)
+    poll = AsyncMock(side_effect=[poll_result, poll_result])
+    monkeypatch.setattr(model, "_get_json", poll)
+    for _ in range(2):
+        with pytest.raises(VideoSubmissionUnknown) as pending:
+            await model.generate(
+                image_path=None,
+                prompt="cup",
+                output_path=str(tmp_path / "r.mp4"),
+                accepted_job_receipt=tmp_path / "job.json",
+                max_polls=1,
+                poll_interval=0,
+            )
+        assert pending.value.review_metadata()["provider_task_id"] == "provider-1"
+        assert pending.value.reason == "accepted_poll_incomplete"
+    assert poll.await_count == 2
+    submit.assert_awaited_once()
+    refund.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
+    monkeypatch, tmp_path
+):
+    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+
+    ctx = ProjectContext(
+        project_id="project",
+        project_name="demo",
+        owner_type="user",
+        owner_id="u",
+        owner_username="user",
+        requester_user_id="u",
+        requester_username="user",
+        requester_principals=(("user", "u"),),
+        effective_role="editor",
+        home_node_id="local",
+        output_dir=tmp_path / "output",
+        state_dir=tmp_path / "state",
+        runtime_dir=tmp_path / "runtime",
+        is_home_node=True,
+    )
+    from novelvideo.ports import registry
+    from novelvideo.ports.local.tasks import InMemoryCancellationStore
+
+    monkeypatch.setitem(
+        registry._PORTS, "cancellation_store", InMemoryCancellationStore()
+    )
+    manager = get_task_manager()
+    task_type = "freezone_video_gen"
+    task = manager.create_task_for_project(
+        ctx, task_type, 0, scope="job", queue_kind="video"
+    )
+    keyring = {"test": bytes(range(32))}
+    authz = LocalAuthz()
+
+    def clock():
+        return datetime.now(timezone.utc)
+
+    producer = TaskEnvelopeProducer(
+        authz=authz,
+        active_key_id="test",
+        keyring=keyring,
+        clock=clock,
+        envelope_id_factory=lambda: uuid4().hex,
+    )
+    consumer = TaskEnvelopeConsumer(authz=authz, keyring=keyring, clock=clock)
+    monkeypatch.setattr(ports, "get_task_envelope_consumer", lambda: consumer)
+    flat = dict(
+        episode=0,
+        beat_num=None,
+        scope="job",
+        queue_kind="video",
+        payload=dict(
+            job_id="job",
+            prompt="red cup",
+            backend="newapi_video-model",
+            video_submission_version=1,
+        ),
+    )
+    signed = await producer.sign_top_level(
+        user_id="u",
+        root_task_id=task.task_id,
+        task_type=task_type,
+        project_id=ctx.project_id,
+        payload=flat,
+    )
+    delivery = await consumer.consume(
+        dict(
+            task_envelope_v2=signed.to_dict(),
+            project_id=ctx.project_id,
+            requester_user_id="u",
+            task_type=task_type,
+            **flat,
+        ),
+        expected_root_task_id=task.task_id,
+    )
+    model = generator()
+    submit = AsyncMock(side_effect=TimeoutError("lost reply"))
+    poll = AsyncMock(
+        return_value={
+            "data": {
+                "status": "success",
+                "id": "upstream-1",
+                "archive": _archive_payload("success", retryable=False),
+            }
+        }
+    )
+    monkeypatch.setattr(model, "_post_json", submit)
+    monkeypatch.setattr(model, "_get_json", poll)
+    monkeypatch.setattr(video, "create_video_generator", lambda **kwargs: model)
+    monkeypatch.setattr(video, "get_video_result_delivery", _ArchiveDelivery)
+    outcome = await asyncio.to_thread(
+        run_project_task_core_sync, delivery, ctx, manager, run_task_id=task.task_id
+    )
+    assert outcome["pending"]
+    row = manager.get_task_for_project(ctx, task_type, 0, scope="job")
+    assert row.status == "running"
+    assert row.metadata["error_code"] == "VIDEO_SUBMISSION_UNKNOWN"
+    path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "job.json"
+    receipt = json.loads(path.read_text())
+    args = dict(
+        ctx=ctx,
+        run_task_id=task.task_id,
+        job_id="job",
+        provider_task_id="upstream-1",
+        route_fingerprint=receipt["route"],
+        producer=producer,
+    )
+    for substitutions in (
+        dict(ctx=replace(ctx, requester_user_id="other")),
+        dict(run_task_id="stale"),
+        dict(route_fingerprint="0" * 64),
+        dict(provider_task_id="../different"),
+    ):
+        with pytest.raises(ValueError):
+            await reconcile_freezone_video_job(**{**args, **substitutions})
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "novelvideo.task_backend.run_core.is_cancel_requested",
+            AsyncMock(return_value=True),
+        )
+        cancelled = await asyncio.to_thread(
+            run_project_task_core_sync, delivery, ctx, manager, run_task_id=task.task_id
+        )
+        assert cancelled["pending"]
+        assert (
+            manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+            == "running"
+        )
+    # A fresh signature alone cannot replace the binding of an active order.
+    changed = replace(
+        delivery, payload={**delivery.payload, "prompt": "different order"}
+    )
+    replay = await asyncio.to_thread(
+        run_project_task_core_sync, changed, ctx, manager, run_task_id=task.task_id
+    )
+    assert replay == {"skipped": True}
+    assert (
+        manager.get_task_for_project(ctx, task_type, 0, scope="job").metadata[
+            "video_recovery_digest"
+        ]
+        == row.metadata["video_recovery_digest"]
+    )
+    for _ in range(2):
+        assert await reconcile_freezone_video_job(**args) == dict(
+            status="completed", task_id=task.task_id
+        )
+    row = manager.get_task_for_project(ctx, task_type, 0, scope="job")
+    assert row.status == "completed"
+    assert row.metadata["operation_status"] == "delivered"
+    assert Path(row.result["output_path"]).read_bytes() == b"archived-video"
+    with pytest.raises(ValueError, match="conflicts with the recorded acceptance"):
+        await reconcile_freezone_video_job(
+            **{**args, "provider_task_id": "another-task"}
+        )
+    submit.assert_awaited_once()
+    poll.assert_awaited_once()

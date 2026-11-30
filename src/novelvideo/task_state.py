@@ -760,6 +760,7 @@ class TaskStateManager:
         scope: str | None = None,
         expected_task_id: str,
         metadata: dict | None = None,
+        immutable_metadata_keys: tuple[str, ...] = (),
     ) -> bool:
         """Atomically move one queued task into ``running``.
 
@@ -785,7 +786,19 @@ class TaskStateManager:
             state = self._row_to_state(row)
             if state.task_id != expected_task_id:
                 return False
+            # Bind verified replay identity before any worker can dispatch. The
+            # same SQLite transaction fences first deliveries and stale replays.
+            identity = {key: metadata[key] for key in immutable_metadata_keys}
+            previous = state.metadata or {}
+            if any(
+                key in previous and previous[key] != value
+                for key, value in identity.items()
+            ):
+                return False
             if state.status == "running":
+                if any(key not in previous for key in identity):
+                    state.metadata = self._merge_task_metadata(previous, identity)
+                    self._save_on_connection(conn, task_key, state, None)
                 return True
             if state.status not in {"submitting", "queued"}:
                 return False
@@ -1668,7 +1681,7 @@ class TaskStateManager:
     def count_active_tasks_for_project(self, ctx: ProjectContext) -> int:
         try:
             with self._connect_context(ctx) as conn:
-                    return self._count_active_project_tasks_on_connection(
+                return self._count_active_project_tasks_on_connection(
                     conn,
                     project_id=ctx.project_id,
                 )

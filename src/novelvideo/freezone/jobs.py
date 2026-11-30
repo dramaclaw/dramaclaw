@@ -1833,6 +1833,8 @@ async def run_freezone_video_gen(
     model_params: Optional[dict[str, Any]] = None,
     request_schema: Optional[dict[str, Any]] = None,
     accepted_job_receipt: Path | None = None,
+    allow_new_video_submission: bool = True,
+    video_resume: dict | None = None,
 ) -> Path:
     """Freezone 文生视频。
 
@@ -1937,6 +1939,8 @@ async def run_freezone_video_gen(
             ),
             gen_mode=gen_mode,
             accepted_job_receipt=accepted_job_receipt,
+            allow_new_video_submission=allow_new_video_submission,
+            video_resume=video_resume,
             **extra_kwargs,
         )
     if not result or result.status.value != "done":

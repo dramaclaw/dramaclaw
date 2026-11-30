@@ -1045,9 +1045,16 @@ async def _start_or_enqueue_freezone_video_gen(
     }
     if _generation_billing_probe.get():
         raise _GenerationBillingProbe("freezone.video_generate", raw_params, 1)
+    from novelvideo.generators.video_generator import parse_newapi_video_backend
+
     billing = freezone_video_generate_task_billing(raw_params)
     payload = {
         "job_id": job_id,
+        **(
+            {"video_submission_version": 1}
+            if parse_newapi_video_backend(backend)
+            else {}
+        ),
         "canvas_id": canvas_id or "",
         "node_id": node_id or "",
         **workflow_link,

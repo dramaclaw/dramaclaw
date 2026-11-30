@@ -786,6 +786,9 @@ async def run_trusted_freezone_video_gen(
     gen_mode: str | None = None,
     model_params: dict[str, Any] | None = None,
     request_schema: dict[str, Any] | None = None,
+    accepted_job_receipt: Path | None = None,
+    allow_new_video_submission: bool = True,
+    video_resume: dict | None = None,
 ) -> Path:
     """Run the Freezone video leaf without losing its verified egress context."""
 
@@ -840,6 +843,15 @@ async def run_trusted_freezone_video_gen(
         "beat_num": beat_num,
         "scope": scope,
     }
+    if (
+        accepted_job_receipt is not None
+        and egress_context.billing_principal.kind == "local"
+    ):
+        generate_kwargs.update(
+            accepted_job_receipt=accepted_job_receipt,
+            allow_new_video_submission=allow_new_video_submission,
+            video_resume=video_resume,
+        )
     if audio_setting:
         generate_kwargs["audio_setting"] = audio_setting
     result = await generator.generate(**generate_kwargs)
@@ -852,6 +864,7 @@ async def run_trusted_freezone_video_gen(
     if not output_path.exists():
         raise RuntimeError("video generation returned success without output")
     return output_path
+
 
 # 全能参考音频时长：厂商（doubao-seedance-2-0 / r2v）有**两条互相独立**的规则，
 # 两条都以 400 打回，只卡其中一条就等于没卡：

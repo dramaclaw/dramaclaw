@@ -95,6 +95,7 @@ def _append_freezone_video_node_history(
         canvas_id=str(payload.get("canvas_id") or "default"),
         node_id=node_id,
         record=record,
+        idempotency_key=record["id"] if result else None,
     )
 
 
@@ -886,6 +887,10 @@ async def _run_freezone_video_gen_async(
 ) -> dict[str, Any]:
     from novelvideo.api.deps import make_static_url_for_context
     from novelvideo.freezone.jobs import ensure_freezone_dirs, run_freezone_video_gen
+    from novelvideo.freezone.video_submission import (
+        VideoSubmissionInProgress,
+        VideoSubmissionUnknown,
+    )
 
     payload = envelope.get("payload") or {}
     job_id = str(payload["job_id"])
@@ -905,9 +910,15 @@ async def _run_freezone_video_gen_async(
 
     trusted_context = envelope.get("__trusted_egress_context")
     video_leaf = run_freezone_video_gen
-    trusted_kwargs: dict[str, Any] = {
-        "accepted_job_receipt": ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json",
+    submission_kwargs = {
+        "allow_new_video_submission": payload.get("video_submission_version") == 1,
+        "video_resume": envelope.get("__video_resume"),
+        "accepted_job_receipt": ctx.state_dir
+        / "freezone"
+        / "accepted_video_jobs"
+        / f"{job_id}.json",
     }
+    trusted_kwargs = submission_kwargs
     if trusted_context is not None and trusted_context.billing_principal.kind in {
         "organization",
         "local",
@@ -922,6 +933,11 @@ async def _run_freezone_video_gen_async(
             "beat_num": int(envelope.get("beat_num") or 0),
             "scope": str(envelope.get("scope") or job_id),
         }
+
+        if trusted_context.billing_principal.kind == "local" and envelope.get(
+            "__video_resume"
+        ):
+            trusted_kwargs.update(submission_kwargs)
 
     try:
         out_path = await video_leaf(
@@ -943,6 +959,8 @@ async def _run_freezone_video_gen_async(
             request_schema=payload.get("request_schema") or None,
             **trusted_kwargs,
         )
+    except (VideoSubmissionInProgress, VideoSubmissionUnknown):
+        raise
     except Exception as exc:
         user_hint = _omni_video_edit_hint(payload, exc)
         _append_freezone_video_node_history(
