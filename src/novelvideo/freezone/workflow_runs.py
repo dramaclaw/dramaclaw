@@ -1646,15 +1646,16 @@ def list_workflow_runs(
         return _list_runs_in_transaction(conn, canvas_id=canvas_id, limit=limit)
 
 
-def workflow_task_keys(
-    *, project_dir: Path, canvas_id: str, generation_history: list[dict[str, Any]]
-) -> set[str]:
-    """Collect linked keys before batching, including taskless late delivery.
+WORKFLOW_RECOVERY_MEDIA_TYPES = {
+    "generate_image": {"freezone_gen"},
+    "generate_video": {"freezone_video_gen"},
+    "generate_text_video": {"freezone_video_gen"},
+    "generate_audio": {"freezone_audio_speech", "freezone_audio_eleven_music"},
+}
 
-    No response limit: older/cancelled runs can still have delivery obligations.
-    History candidates must match the operation, attempt, node and media type.
-    The delivery reconciler remains responsible for choosing an unambiguous key.
-    """
+
+def workflow_history_links(*, project_dir: Path, canvas_id: str):
+    """Read trusted links before opening the history for matching nodes."""
     _validate_scope(canvas_id)
     with _connect(project_dir) as conn:
         actions = conn.execute(
@@ -1663,36 +1664,14 @@ def workflow_task_keys(
             "JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.canvas_id = ?",
             (canvas_id,),
         ).fetchall()
-    keys = {str(action["task_key"]).strip() for action in actions if action["task_key"]}
+    linked = {(row["task_key"], row["node_id"]) for row in actions if row["task_key"]}
     missing = {
-        (
-            action["product_operation_id"],
-            action["generation_attempt_id"],
-            action["node_id"],
-        ): action["action"]
-        for action in actions
-        if action["product_operation_id"] and not str(action["task_key"] or "").strip()
+        (row["product_operation_id"], row["generation_attempt_id"], row["node_id"]):
+        WORKFLOW_RECOVERY_MEDIA_TYPES[row["action"]]
+        for row in actions if not row["task_key"] and row["product_operation_id"]
+        and row["action"] in WORKFLOW_RECOVERY_MEDIA_TYPES
     }
-    expected_types = {
-        "generate_image": {"freezone_gen"},
-        "generate_video": {"freezone_video_gen"},
-        "generate_text_video": {"freezone_video_gen"},
-        "generate_audio": {"freezone_audio_speech", "freezone_audio_eleven_music"},
-    }
-    for record in generation_history:
-        if not isinstance(record, dict) or record.get("status") != "completed":
-            continue
-        action = missing.get(
-            (
-                str(record.get("product_operation_id") or "").strip(),
-                str(record.get("generation_attempt_id") or "").strip(),
-                str(record.get("node_id") or "").strip(),
-            )
-        )
-        key = str(record.get("task_key") or "").strip()
-        if key and record.get("task_type") in expected_types.get(action, set()):
-            keys.add(key)
-    return keys
+    return linked, missing
 
 
 def prune_workflow_runs(

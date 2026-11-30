@@ -4141,6 +4141,12 @@ def test_cancelled_workflow_recovers_completed_video_without_persisted_task_key(
                 result=result,
             ),
         )
+    # The admission may predate the latest thousand history entries.
+    from novelvideo.freezone.history import generation_history_path
+    history_file = generation_history_path(workflow_run_client.state_dir, "default", "video-1")
+    with history_file.open("a", encoding="utf-8") as stream:
+        for index in range(1001):
+            stream.write(json.dumps({"id": str(index), "recorded_at": "2999", "node_id": "video-1"}) + "\n")
     media_task = SimpleNamespace(
         task_type="freezone_video_gen",
         status="completed",

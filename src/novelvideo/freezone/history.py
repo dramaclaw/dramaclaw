@@ -465,25 +465,32 @@ def read_canvas_generation_history(
     present on the canvas — a node deleted from the canvas keeps its history file,
     so its past attempts stay recoverable here. Malformed lines/files are skipped.
     """
-    canvas = (canvas_id or "").strip() or "default"
-    if not CANVAS_ID_RE.match(canvas):
-        raise ValueError(f"invalid canvas_id: {canvas_id!r}")
-    canvas_dir = generation_history_dir(project_dir) / canvas
-    from novelvideo.freezone.workflow_diagnostics import workflow_log_context, worker_peak_rss_bytes
-
-    started = time.monotonic()
-    scan = _HistoryScan()
-    records = (
-        record for path in canvas_dir.glob("*.jsonl") for record in _read_history_file(path, scan)
-    )
+    records = iter_canvas_history_records(project_dir, canvas_id)
 
     def timestamp(record: dict[str, Any]) -> str:
         return str(record.get("recorded_at") or "")
 
+    if limit <= 0:
+        return sorted(records, key=timestamp, reverse=True)
+    return heapq.nlargest(limit, records, key=timestamp)
+
+
+def iter_canvas_history_records(project_dir: Path, canvas_id: str, *, node_ids=None):
+    """Stream retained records; recovery only needs files for admitted actions."""
+    from novelvideo.freezone.workflow_diagnostics import workflow_log_context, worker_peak_rss_bytes
+
+    canvas = (canvas_id or "").strip() or "default"
+    if not CANVAS_ID_RE.match(canvas):
+        raise ValueError(f"invalid canvas_id: {canvas_id!r}")
+    if node_ids is None:
+        paths = (generation_history_dir(project_dir) / canvas).glob("*.jsonl")
+    else:
+        paths = sorted({generation_history_path(project_dir, canvas, node) for node in node_ids})
+    started = time.monotonic()
+    scan = _HistoryScan()
     try:
-        if limit <= 0:
-            return sorted(records, key=timestamp, reverse=True)
-        return heapq.nlargest(limit, records, key=timestamp)
+        for path in paths:
+            yield from _read_history_file(path, scan)
     finally:
         logger.info(
             "workflow_history stage=history_scan %s scan_files=%d scan_records=%d "

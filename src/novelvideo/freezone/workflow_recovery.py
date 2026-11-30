@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import lru_cache
 import sqlite3
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime
@@ -57,6 +58,67 @@ def maintenance_locks(project_dir: Path, canvas_id: str):
                 if slot == 1:
                     raise
         yield
+
+
+def observed_task_status(task) -> str:
+    status = str(task.status or "")
+    if (
+        status in {"submitting", "queued", "running"}
+        and task.progress >= 1.0
+        and str(task.current_task or "").strip().lower() in {"完成", "completed", "done"}
+    ):
+        return "completed"
+    return status
+
+
+def recovery_history(ctx, *, canvas_id: str, manager):
+    """Keep one latest receipt per linked task, or two distinct keys to prove ambiguity."""
+    from novelvideo.freezone.history import iter_canvas_history_records
+
+    linked, missing = store.workflow_history_links(
+        project_dir=Path(ctx.state_dir), canvas_id=canvas_id
+    )
+    node_ids = {node for _, node in linked} | {node for _, _, node in missing}
+    keys = {key for key, _ in linked}
+    latest = {}
+    confirmed = {}
+
+    @lru_cache(maxsize=64)
+    def completed(key):
+        task = manager.get_tasks_for_project(ctx, {key}, include_logs=False).get(key)
+        return task is not None and observed_task_status(task) == "completed"
+
+    def keep_newest(bucket, key, row):
+        previous = bucket.get(key)
+        if previous is None or str(row.get("recorded_at") or "") > str(
+            previous.get("recorded_at") or ""
+        ):
+            bucket[key] = row
+
+    for row in iter_canvas_history_records(Path(ctx.output_dir), canvas_id, node_ids=node_ids):
+        key = row.get("task_key")
+        node = row.get("node_id")
+        if not isinstance(key, str) or not key or not isinstance(node, str):
+            continue
+        if (key, node) in linked:
+            keep_newest(latest, (key, node), row)
+        target = tuple(
+            str(row.get(field) or "")
+            for field in ("product_operation_id", "generation_attempt_id", "node_id")
+        )
+        if row.get("status") != "completed" or row.get("task_type") not in missing.get(target, ()):
+            continue
+        candidates = confirmed.setdefault(target, {})
+        if (key in candidates or len(candidates) < 2) and completed(key):
+            keys.add(key)
+            keep_newest(candidates, key, row)
+    late = {}
+    for target, candidates in confirmed.items():
+        if len(candidates) == 1:
+            key, row = next(iter(candidates.items()))
+            late[target] = row
+            keep_newest(latest, (key, target[2]), row)
+    return keys, latest, late
 
 
 def _due_runs(project_dir: Path, *, now: float) -> list[dict]:

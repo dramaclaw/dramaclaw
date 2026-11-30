@@ -304,7 +304,6 @@ from novelvideo.freezone.workflow_runs import (
     recipe_attempt_ended_message,
     update_workflow_run,
     workflow_media_failure_awaits_retry,
-    workflow_task_keys,
 )
 from novelvideo.freezone.image_node import (
     DEFAULT_IMAGE_REVERSE_PROMPT_INSTRUCTION,
@@ -18052,32 +18051,21 @@ async def _maintain_canvas_workflow_runs(
         # must not make the canvas itself unavailable.
         pass
     tasks_by_key: dict[str, dict[str, Any]] = {}
-    generation_history: list[dict[str, Any]] = []
+    history_by_task_node: dict[tuple[str, str], dict] = {}
+    late_by_attempt: dict[tuple[str, str, str], dict] = {}
     try:
-        generation_history = await io.run(
-            "history_read", read_canvas_generation_history,
-            project_dir=project_dir, canvas_id=canvas_id, limit=1000,
-        )
-        task_keys = await io.run(
-            "task_references", workflow_task_keys,
-            project_dir=canvas_project_dir, canvas_id=canvas_id,
-            generation_history=generation_history,
+        from novelvideo.freezone.workflow_recovery import observed_task_status, recovery_history
+
+        task_keys, history_by_task_node, late_by_attempt = await io.run(
+            "history_read", recovery_history, ctx, canvas_id=canvas_id, manager=get_task_manager(),
         )
         tasks = await io.run(
             "task_batch", get_task_manager().get_tasks_for_project,
             ctx, task_keys, include_logs=False,
         )
         for task_key, task in tasks.items():
-            task_status = str(task.status or "")
-            if (
-                task_status in {"submitting", "queued", "running"}
-                and task.progress >= 1.0
-                and str(task.current_task or "").strip().lower()
-                in {"完成", "completed", "done"}
-            ):
-                task_status = "completed"
             tasks_by_key[task_key] = {
-                "status": task_status,
+                "status": observed_task_status(task),
                 "result": task.result,
                 "error": task.error,
             }
@@ -18087,7 +18075,7 @@ async def _maintain_canvas_workflow_runs(
             project_dir=canvas_project_dir,
             canvas_id=canvas_id,
             tasks_by_key=tasks_by_key,
-            generation_history=generation_history,
+            generation_history=list(history_by_task_node.values()),
         )
     except WorkflowReadBusy:
         raise
@@ -18118,21 +18106,6 @@ async def _maintain_canvas_workflow_runs(
         canvas_id=canvas_id,
         limit=0,
     )
-    history_by_task_node: dict[tuple[str, str], dict[str, Any]] = {}
-    history_by_operation_attempt: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    for record in generation_history:
-        if not isinstance(record, dict):
-            continue
-        task_key = str(record.get("task_key") or "").strip()
-        node_id = str(record.get("node_id") or "").strip()
-        if task_key and node_id:
-            history_by_task_node.setdefault((task_key, node_id), record)
-            operation_id = str(record.get("product_operation_id") or "").strip()
-            attempt_id = str(record.get("generation_attempt_id") or "").strip()
-            if operation_id and attempt_id:
-                history_by_operation_attempt.setdefault(
-                    (operation_id, attempt_id, node_id), []
-                ).append(record)
     # Operations whose refund was attempted in this pass; see the retry below.
     settled_operation_ids: set[str] = set()
     for run in runs:
@@ -18144,30 +18117,12 @@ async def _maintain_canvas_workflow_runs(
                 # The media endpoint validated this Recipe attempt before enqueue;
                 # the worker persisted that link with its completed result.
                 # Completion may follow cancellation, so no run-end bound applies.
-                expected_task_types = {
-                    "generate_image": {"freezone_gen"},
-                    "generate_video": {"freezone_video_gen"},
-                    "generate_text_video": {"freezone_video_gen"},
-                    "generate_audio": {"freezone_audio_speech", "freezone_audio_eleven_music"},
-                }.get(str(action.get("action") or ""), set())
-                attempt_id = str(action.get("generation_attempt_id") or "").strip()
-                node_id = str(action.get("node_id") or "").strip()
-                candidates = [
-                    record
-                    for record in history_by_operation_attempt.get(
-                        (operation_id, attempt_id, node_id), []
-                    )
-                    if record.get("task_type") in expected_task_types
-                    and record.get("status") == "completed"
-                    and str(
-                        tasks_by_key.get(
-                            str(record.get("task_key") or ""), {}
-                        ).get("status") or ""
-                    ) == "completed"
-                ]
-                if len({str(record.get("task_key") or "") for record in candidates}) == 1:
-                    recovered_history = candidates[0]
-                    task_key = str(recovered_history["task_key"])
+                target = (operation_id, str(action.get("generation_attempt_id") or ""),
+                          str(action.get("node_id") or ""))
+                candidate = late_by_attempt.get(target)
+                if candidate and tasks_by_key.get(candidate["task_key"], {}).get("status") == "completed":
+                    recovered_history = candidate
+                    task_key = candidate["task_key"]
             task = tasks_by_key.get(task_key)
             if not operation_id:
                 continue
