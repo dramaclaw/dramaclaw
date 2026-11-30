@@ -140,7 +140,14 @@ CREATE TABLE IF NOT EXISTS workflow_recovery_queue (
     run_id TEXT PRIMARY KEY REFERENCES workflow_runs(run_id) ON DELETE CASCADE,
     revision INTEGER NOT NULL DEFAULT 1,
     next_check REAL NOT NULL DEFAULT 0,
-    ready_since REAL
+    ready_since REAL,
+    claim TEXT,
+    checked_revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS workflow_recovery_ready (
+    run_id TEXT NOT NULL REFERENCES workflow_runs(run_id) ON DELETE CASCADE,
+    obligation TEXT NOT NULL, ready_since REAL NOT NULL,
+    PRIMARY KEY(run_id, obligation)
 );
 CREATE INDEX IF NOT EXISTS idx_workflow_recovery_due ON workflow_recovery_queue(next_check);
 CREATE TABLE IF NOT EXISTS workflow_recovery_migration (
@@ -453,6 +460,11 @@ def _connect(project_dir: Path):
             if db_path not in _SCHEMA_READY_PATHS:
                 configure_sqlite_connection(conn)
                 conn.executescript(WORKFLOW_RUN_SCHEMA_SQL)
+                queue_columns = {row[1] for row in conn.execute("PRAGMA table_info(workflow_recovery_queue)")}
+                if "claim" not in queue_columns:
+                    conn.execute("ALTER TABLE workflow_recovery_queue ADD COLUMN claim TEXT")
+                if "checked_revision" not in queue_columns:
+                    conn.execute("ALTER TABLE workflow_recovery_queue ADD COLUMN checked_revision INTEGER NOT NULL DEFAULT 0")
                 columns = {
                     str(row[1])
                     for row in conn.execute("PRAGMA table_info(workflow_run_actions)")
@@ -1652,6 +1664,15 @@ WORKFLOW_RECOVERY_MEDIA_TYPES = {
     "generate_text_video": {"freezone_video_gen"},
     "generate_audio": {"freezone_audio_speech", "freezone_audio_eleven_music"},
 }
+
+
+def queue_workflow_recovery(*, project_dir: Path, canvas_id: str, run_id: str) -> None:
+    """Transfer responsibility durably before dropping the server drive index entry."""
+    with _connect(project_dir) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO workflow_recovery_queue(run_id) "
+            "SELECT run_id FROM workflow_runs WHERE run_id=? AND canvas_id=?", (run_id, canvas_id),
+        )
 
 
 def workflow_history_links(*, project_dir: Path, canvas_id: str):

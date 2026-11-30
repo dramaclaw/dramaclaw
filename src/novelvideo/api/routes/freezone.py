@@ -271,7 +271,10 @@ from novelvideo.freezone.agent_product_operations import (
     finish_agent_product_operation,
     is_direct_voice_recipe_action,
     list_agent_product_operations_for_session,
-    list_undelivered_agent_product_operations,
+    matched_product_task,
+    product_settlement_complete,
+    product_reservation,
+    workflow_operation_matches,
     is_recipe_compile_receipt,
     read_agent_generation_session,
     read_agent_product_operation,
@@ -17215,21 +17218,19 @@ async def _settle_delivered_agent_product_task(
     task = await io.run(
         "settlement_task_read", manager.get_task_for_project, ctx, task_type, 0, scope=operation_id
     )
-    if task is None or task.task_id != expected_task_id:
+    if not matched_product_task(ctx, operation, task) or product_settlement_complete(operation, task):
+        return
+    ref = operation.get("result_ref") or {}
+    if not ref.get("id") or not ref.get("kind"):
         return
     metadata = task.metadata if isinstance(task.metadata, dict) else {}
-    if task.status == "completed" and metadata.get("settlement_status") == "reconciled":
-        # The task store durably records successful reconciliation. Replaying
-        # its receipt must not contact billing again, even after a restart.
+    reservation_id = await product_reservation(ctx, operation, task, manager)
+    if reservation_id is None:
         return
-    reservation_id = str(
-        metadata.get("feature_credit_reservation_id")
-        or metadata.get("feature_credit_charge_id")
-        or ""
-    ).strip()
     if (
         reservation_id
-        and metadata.get("feature_credit_confirmed_reservation_id") != reservation_id
+        and (metadata.get("feature_credit_confirmed_reservation_id") != reservation_id
+             or metadata.get("feature_credit_confirm_state") != "completed")
     ):
         settlement = await get_usage_meter().settle_feature_credit_reservation(
             reservation_id,
@@ -17244,6 +17245,7 @@ async def _settle_delivered_agent_product_task(
             not isinstance(settlement, dict)
             or settlement.get("status") not in {"pending", "completed"}
             or settlement.get("action") not in {None, "confirm"}
+            or settlement.get("reservation_id", reservation_id) != reservation_id
         ):
             logger.error(
                 "Agent product late delivery credit confirmation unavailable: "
@@ -17266,10 +17268,17 @@ async def _settle_delivered_agent_product_task(
             0,
             scope=operation_id,
             expected_task_id=expected_task_id,
-            metadata={"feature_credit_confirmed_reservation_id": reservation_id},
+            metadata={"feature_credit_confirmed_reservation_id": reservation_id,
+                      "feature_credit_confirm_state": settlement["status"]},
         )
         if not saved:
             raise RuntimeError("delivered agent product credit confirmation marker not saved")
+    if task.status == "completed" and not reservation_id:
+        await io.run(
+            "settlement_task_metadata", manager.update_task_metadata_for_project, ctx, task_type, 0,
+            scope=operation_id, expected_task_id=expected_task_id, metadata={"settlement_status": "not_applicable", "feature_credit_applicability": "not_applicable"},
+        )
+        return
     if (
         task.status in {"failed", "running"}
         and metadata.get("error_code") == "AGENT_PRODUCT_SETTLEMENT_PENDING"
@@ -17289,7 +17298,8 @@ async def _settle_delivered_agent_product_task(
                 "result_ref": operation.get("result_ref") or {},
             },
             current_task="完成（晚到结果已对账）",
-            metadata={"settlement_status": "reconciled", "error_code": None},
+            metadata={"settlement_status": "reconciled", "error_code": None,
+                      **({} if reservation_id else {"feature_credit_applicability": "not_applicable"})},
             expected_task_id=expected_task_id,
         )
         if not completed:
@@ -17983,10 +17993,7 @@ async def maintain_server_workflow_canvas(ctx: ProjectContext, canvas_id: str) -
 
     async def maintain():
         lock = maintenance_locks(canvas_project_dir, canvas_id)
-        try:
-            await asyncio.to_thread(lock.__enter__)
-        except CanvasLockBusy:
-            return
+        await asyncio.to_thread(lock.__enter__)
         try:
             await _maintain_canvas_workflow_runs(
                 ctx=ctx, project_dir=project_dir,
@@ -18083,6 +18090,7 @@ async def _maintain_canvas_workflow_runs(
         # Task reconciliation is best-effort and must not block canvas loading.
         from novelvideo.freezone.workflow_diagnostics import log_workflow_error
         log_workflow_error("task_reconciliation", exc)
+        raise
     try:
         retention_days = max(int(os.getenv("ST_WORKFLOW_RUN_RETENTION_DAYS", "30")), 1)
         max_terminal_records = max(
@@ -18106,8 +18114,6 @@ async def _maintain_canvas_workflow_runs(
         canvas_id=canvas_id,
         limit=0,
     )
-    # Operations whose refund was attempted in this pass; see the retry below.
-    settled_operation_ids: set[str] = set()
     for run in runs:
         for action in run.get("actions") or []:
             operation_id = str(action.get("product_operation_id") or "")
@@ -18126,6 +18132,27 @@ async def _maintain_canvas_workflow_runs(
             task = tasks_by_key.get(task_key)
             if not operation_id:
                 continue
+            operation = await io.run(
+                "operation_read",
+                read_agent_product_operation,
+                project_dir=canvas_project_dir,
+                operation_id=operation_id,
+            )
+            if not workflow_operation_matches(ctx, run, action, operation):
+                continue
+            if operation.get("status") in {"failed", "cancelled"}:
+                with workflow_read_stage("settlement"):
+                    await terminalize_undelivered_agent_product_task(
+                        ctx=ctx, operation=operation,
+                    )
+                continue
+            if operation.get("status") == "delivered":
+                # Delivery is durable before settlement starts. Retry from that
+                # receipt when an earlier read/complete was rejected by the pool,
+                # including after a process restart. Confirmation is idempotent.
+                with workflow_read_stage("settlement"):
+                    await _settle_delivered_agent_product_task(ctx=ctx, operation=operation)
+                continue
             if task is None:
                 # An action that ended without submitting media can deliver
                 # nothing later: one that failed closes its operation as failed,
@@ -18137,27 +18164,15 @@ async def _maintain_canvas_workflow_runs(
                     and not action.get("job_id")
                     and not action.get("media_claimed_at")
                 ):
-                    operation = await io.run(
-                        "operation_read", read_agent_product_operation,
-                        project_dir=canvas_project_dir, operation_id=operation_id,
-                    )
-                    if operation is not None:
-                        if operation.get("status") == "reserved":
-                            operation = await io.run(
-                                "operation_finish", finish_agent_product_operation,
-                                project_dir=canvas_project_dir,
-                                operation_id=operation_id,
-                                outcome=(
-                                    "failed" if action.get("status") == "failed"
-                                    else "cancelled"
-                                ),
-                                expected_task_id=str(operation.get("task_id") or ""),
-                            )
-                        settled_operation_ids.add(operation_id)
+                    if operation["status"] == "reserved":
+                        operation = await io.run(
+                            "operation_finish", finish_agent_product_operation,
+                            project_dir=canvas_project_dir, operation_id=operation_id,
+                            outcome="failed" if action["status"] == "failed" else "cancelled",
+                            expected_task_id=str(operation.get("task_id") or ""),
+                        )
                         with workflow_read_stage("settlement"):
-                            await terminalize_undelivered_agent_product_task(
-                                ctx=ctx, operation=operation,
-                            )
+                            await terminalize_undelivered_agent_product_task(ctx=ctx, operation=operation)
                 continue
             task_status = str(task.get("status") or "")
             artifact_status = str(action.get("artifact_status") or "")
@@ -18175,28 +18190,6 @@ async def _maintain_canvas_workflow_runs(
                     ),
                     project_dir=canvas_project_dir,
                 )
-            operation = await io.run(
-                "operation_read",
-                read_agent_product_operation,
-                project_dir=canvas_project_dir,
-                operation_id=operation_id,
-            )
-            if operation is None:
-                continue
-            if operation.get("status") in {"failed", "cancelled"}:
-                settled_operation_ids.add(operation_id)
-                with workflow_read_stage("settlement"):
-                    await terminalize_undelivered_agent_product_task(
-                        ctx=ctx, operation=operation,
-                    )
-                continue
-            if operation.get("status") == "delivered":
-                # Delivery is durable before settlement starts. Retry from that
-                # receipt when an earlier read/complete was rejected by the pool,
-                # including after a process restart. Confirmation is idempotent.
-                with workflow_read_stage("settlement"):
-                    await _settle_delivered_agent_product_task(ctx=ctx, operation=operation)
-                continue
             evidence = operation.get("model_evidence") or {}
             operation_metadata = operation.get("metadata") or {}
             direct_voice = (
@@ -18255,7 +18248,6 @@ async def _maintain_canvas_workflow_runs(
                 result_ref=result_ref,
                 server_recipe_direct_audio=direct_voice and outcome == "delivered",
             )
-            settled_operation_ids.add(operation_id)
             with workflow_read_stage("settlement"):
                 if operation.get("status") == "delivered":
                     await _settle_delivered_agent_product_task(ctx=ctx, operation=operation)
@@ -18263,44 +18255,6 @@ async def _maintain_canvas_workflow_runs(
                     await terminalize_undelivered_agent_product_task(
                         ctx=ctx, operation=operation,
                     )
-    # An undelivered operation keeps its fee task open until the refund is
-    # accepted. The loop above reaches it only through a readable media task,
-    # so retry the rest here: an outstanding refund must not depend on that.
-    try:
-        undelivered = await io.run(
-            "operation_batch", list_undelivered_agent_product_operations,
-            project_dir=canvas_project_dir,
-            operation_ids=[
-                operation_id
-                for run in runs
-                for action in run.get("actions") or []
-                if (operation_id := str(action.get("product_operation_id") or ""))
-                and operation_id not in settled_operation_ids
-            ],
-        )
-        fee_task_keys = {
-            project_task_state_key(
-                str(operation["task_type"]), ctx.project_id, 0,
-                scope=str(operation["operation_id"]),
-            ): operation
-            for operation in undelivered
-        }
-        fee_tasks = await io.run(
-            "task_batch", get_task_manager().get_tasks_for_project,
-            ctx, set(fee_task_keys), include_logs=False,
-        ) if fee_task_keys else {}
-    except WorkflowReadBusy:
-        raise
-    except Exception as exc:
-        logger.warning("workflow refund retry skipped: %s", type(exc).__name__)
-        fee_tasks = {}
-    for fee_task_key, fee_task in fee_tasks.items():
-        if fee_task.status in {"completed", "failed", "cancelled"}:
-            continue
-        with workflow_read_stage("settlement"):
-            await terminalize_undelivered_agent_product_task(
-                ctx=ctx, operation=fee_task_keys[fee_task_key],
-            )
 
 
 @router.get(
@@ -18370,6 +18324,10 @@ async def get_canvas_workflow_run(
             return {"ok": True, "data": run}
         token = summary["observation_token"]
         await asyncio.sleep(min(2, remaining))
+        ctx, _username, _project_name, project_dir, _output_dir = await _resolve_freezone_project(
+            project, user, required_role="viewer",
+        )
+
 
 
 @router.patch(

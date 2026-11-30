@@ -5823,7 +5823,7 @@ def test_failed_workflow_read_closes_recipe_tasks_and_refunds_once(
         error="HTTP 400: invalid image request",
     )
 
-    class Manager:
+    class Manager(_TaskMetadataWriter):
         def get_tasks_for_project(self, ctx, keys, **kwargs):
             return _task_batch(ctx, keys, [media])
 
@@ -5836,6 +5836,7 @@ def test_failed_workflow_read_closes_recipe_tasks_and_refunds_once(
 
         def fail_task_for_project(self, *args, scope, **kwargs):
             product_tasks[scope].status = "failed"
+            product_tasks[scope].metadata.update(kwargs["metadata"])
 
     manager = Manager()
     monkeypatch.setattr(freezone, "get_task_manager", lambda: manager)
@@ -5844,7 +5845,7 @@ def test_failed_workflow_read_closes_recipe_tasks_and_refunds_once(
 
     async def refund(reservation_id, **kwargs):
         refunds.append(reservation_id)
-        return SimpleNamespace(accepted=True, retryable=False)
+        return SimpleNamespace(accepted=True, retryable=False, completed=True)
 
     monkeypatch.setattr(products, "refund_undelivered_feature_credit_reservation", refund)
     monkeypatch.setattr(freezone.canvas_store, "read_canvas", lambda *_: {
@@ -6471,18 +6472,22 @@ class _TemplateFeeRun:
                 owner.fee_task.metadata.update(metadata)
 
         class Meter:
+            async def settle_feature_credit_reservation(self, reservation_id, *, action, metadata):
+                return {"status":"completed", "action":action,"reservation_id":reservation_id}
+
             async def settle_cancelled_feature_credit_reservation(
                 self, reservation_id, *, metadata=None
             ):
                 owner.refund_calls.append(reservation_id)
                 if len(owner.refund_calls) <= refund_errors:
                     raise ConnectionError("usage meter unavailable")
-                return {}
+                return {"status":"completed","decision":"refund","reservation_id":reservation_id}
 
         manager = Manager()
         monkeypatch.setattr(freezone, "get_task_manager", lambda: manager)
         monkeypatch.setattr(products, "get_task_manager", lambda: manager)
         monkeypatch.setattr(run_core, "get_usage_meter", lambda: Meter())
+        monkeypatch.setattr(freezone, "get_usage_meter", lambda: Meter())
         monkeypatch.setattr(freezone.canvas_store, "read_canvas", lambda *_: {
             "nodes": [{"id": "image"}], "edges": [],
         })
@@ -6845,3 +6850,20 @@ def test_late_task_wakes_retired_run_without_losing_concurrent_wakeup(tmp_path):
     recovery._retire(tmp_path, due)
     again, = recovery._due_runs(tmp_path, now=2001)
     assert again["revision"] > due["revision"]
+
+
+def test_wait_rechecks_access_without_running_maintenance(workflow_run_client, monkeypatch):
+    from novelvideo.api.routes import freezone
+    client = workflow_run_client
+    base = "/api/v1/projects/proj_demo/freezone/canvases/default/workflow-runs"
+    run = client.post(base,json={"actions":[{"node_id":"n","action":"generate_image"}]}).json()["data"]
+    resolve = freezone._resolve_freezone_project
+    calls = []
+    async def revoke_on_second(*args, **kwargs):
+        calls.append(kwargs["required_role"])
+        if len(calls)>1:
+            raise HTTPException(403, "viewer role revoked")
+        return await resolve(*args, **kwargs)
+    monkeypatch.setattr(freezone,"_resolve_freezone_project",revoke_on_second)
+    response = client.get(base+"/"+run["run_id"],params={"view":"summary","wait_seconds":1})
+    assert response.status_code == 403 and calls == ["viewer","viewer"]

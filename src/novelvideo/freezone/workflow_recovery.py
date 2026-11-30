@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from dataclasses import dataclass, field
 import logging
 from functools import lru_cache
 import sqlite3
@@ -24,7 +26,7 @@ from novelvideo.freezone.agent_product_operations import (
 )
 from novelvideo.ports import get_project_registry
 from novelvideo.project_context import is_record_home_node, resolve_project_context
-from novelvideo.task_state import get_task_manager
+from novelvideo.task_state import get_task_manager, parse_task_timestamp
 
 logger = logging.getLogger(__name__)
 BATCH_SIZE = 64
@@ -118,6 +120,27 @@ def recovery_history(ctx, *, canvas_id: str, manager):
             key, row = next(iter(candidates.items()))
             late[target] = row
             keep_newest(latest, (key, target[2]), row)
+    if late:
+        with store._connect(Path(ctx.state_dir)) as conn:
+            for (op_id, attempt, node), receipt in late.items():
+                conn.execute(
+                    """INSERT INTO workflow_recovery_ready(run_id,obligation,ready_since)
+                       SELECT a.run_id, ?, ? FROM workflow_run_actions a
+                       JOIN workflow_recovery_queue q ON q.run_id=a.run_id
+                       JOIN freezone_agent_product_operations op ON op.operation_id=a.product_operation_id
+                       WHERE a.product_operation_id=? AND a.generation_attempt_id=? AND a.node_id=?
+                         AND op.project_id=? AND op.canvas_id=? AND op.status NOT IN ('delivered','failed','cancelled')
+                       ON CONFLICT(run_id,obligation) DO UPDATE SET ready_since=min(ready_since,excluded.ready_since)""",
+                    (
+                        "operation:" + op_id,
+                        _timestamp(receipt.get("recorded_at"), time.time()),
+                        op_id,
+                        attempt,
+                        node,
+                        ctx.project_id,
+                        canvas_id,
+                    ),
+                )
     return keys, latest, late
 
 
@@ -145,7 +168,7 @@ def _due_runs(project_dir: Path, *, now: float) -> list[dict]:
                 (old[-1]["rowid"],),
             )
         rows = conn.execute(
-            """SELECT q.run_id, q.revision, q.next_check, q.ready_since, r.lease_expires_at, r.status,
+            """SELECT q.run_id, q.revision, q.checked_revision, q.next_check, q.ready_since, r.lease_expires_at, r.status,
                       CASE WHEN json_valid(r.metadata_json) THEN
                           json_extract(r.metadata_json, '$.recovery_request_id') END AS request_id, r.canvas_id, r.actor_id, r.project_id
                FROM workflow_recovery_queue q JOIN workflow_runs r ON r.run_id=q.run_id
@@ -153,11 +176,12 @@ def _due_runs(project_dir: Path, *, now: float) -> list[dict]:
             (now, BATCH_SIZE),
         ).fetchall()
         # A dead worker releases its batch automatically on the next interval.
+        claim = uuid.uuid4().hex
         conn.executemany(
-            "UPDATE workflow_recovery_queue SET next_check=? WHERE run_id=?",
-            [(now + CHECK_INTERVAL, row["run_id"]) for row in rows],
+            "UPDATE workflow_recovery_queue SET next_check=?, claim=? WHERE run_id=?",
+            [(now + CHECK_INTERVAL, claim, row["run_id"]) for row in rows],
         )
-        return [dict(row) for row in rows]
+        return [dict(row, claim=claim) for row in rows]
 
 
 def wake_for_task(project_dir: Path, *, canvas_id: str, task_key: str, operation_id: str) -> None:
@@ -185,54 +209,219 @@ def wake_for_task(project_dir: Path, *, canvas_id: str, task_key: str, operation
 def _retire(project_dir: Path, row: dict) -> None:
     with store._connect(project_dir) as conn:
         conn.execute(
-            "DELETE FROM workflow_recovery_queue WHERE run_id=? AND revision=?",
-            (row["run_id"], row["revision"]),
+            "DELETE FROM workflow_recovery_queue WHERE run_id=? AND revision=? AND claim=?",
+            (row["run_id"], row["revision"], row["claim"]),
         )
 
 
-def _needs_recovery(ctx, run: dict, *, first_check: bool) -> bool:
-    if run["status"] == "running":
-        return True
-    if run["status"] in {"failed", "interrupted"}:
-        if first_check:
-            return True
-        keys = {
-            action["task_key"]
-            for action in run["actions"]
-            if action.get("task_key") and action.get("artifact_status") != "valid"
-        }
-        if keys and get_task_manager().get_tasks_for_project(ctx, keys, include_logs=False):
-            return True
+def _timestamp(value, default=None):
+    if isinstance(value, (int, float)) and value > 0:
+        return float(value)
+    stamp = parse_task_timestamp(value)
+    return stamp.timestamp() if stamp else default
+
+
+@dataclass
+class RecoveryWork:
+    pending: bool = False
+    ready: dict[str, float] = field(default_factory=dict)
+
+    def mark(self, key, since):
+        self.pending = True
+        self.ready[key] = min(self.ready.get(key, since), since)
+
+
+def _assess(ctx, run, *, first_check, now, recorded):
+    from novelvideo.freezone.agent_product_operations import (
+        matched_product_task,
+        product_settlement_complete,
+        workflow_operation_matches,
+    )
+
+    if not run:
+        return RecoveryWork()
+    running = run["status"] == "running"
+    work = RecoveryWork(running or (first_check and run["status"] in {"failed", "interrupted"}))
+    if running:
+        expiry = _timestamp(run.get("lease_expires_at"))
+        if expiry is None and run["owner_kind"] != "server":
+            try:
+                stale = max(60, int(os.getenv("ST_WORKFLOW_RUN_STALE_SECONDS", "300")))
+            except ValueError:
+                stale = 300
+            expiry = _timestamp(run.get("updated_at"), now) + stale
+        if expiry is not None and expiry <= now:
+            work.mark("lease", expiry)
+
+    manager = get_task_manager()
+    keys = {a["task_key"] for a in run["actions"] if a.get("task_key")}
+    media = manager.get_tasks_for_project(ctx, keys, include_logs=False) if keys else {}
     for action in run["actions"]:
-        operation_id = action.get("product_operation_id")
-        if not operation_id:
+        key = action.get("task_key")
+        task = media.get(key)
+        terminal = task and observed_task_status(task) in store.TERMINAL_TASK_STATUSES
+        media_ready = None
+        if terminal:
+            media_ready = _timestamp(getattr(task, "completed_at", None)) or _timestamp(
+                getattr(task, "updated_at", None), now
+            )
+        op_id = action.get("product_operation_id")
+        if not op_id:
+            if run["status"] == "cancelled" or task is None:
+                continue
+            if not terminal:
+                work.pending = True
+            elif action["status"] not in {"completed", "failed", "skipped"} or (
+                observed_task_status(task) == "completed"
+                and action.get("artifact_status")
+                not in {"valid", "unverified", "missing", "not_required"}
+            ):
+                work.mark("task:" + key, media_ready)
             continue
-        op = read_agent_product_operation(
-            project_dir=Path(ctx.state_dir), operation_id=operation_id
-        )
-        if not op:
+
+        identity = "operation:" + op_id
+        op = read_agent_product_operation(project_dir=Path(ctx.state_dir), operation_id=op_id)
+        if not workflow_operation_matches(ctx, run, action, op):
+            work.mark(identity, recorded.get(identity, now))
+            logger.warning(
+                "workflow_recovery stage=operation_identity_unverified %s", workflow_log_context()
+            )
             continue
         if op["status"] in PENDING_STATUSES:
-            return True
-        if op["task_id"]:
-            task = get_task_manager().get_task_for_project(
-                ctx,
-                op["task_type"],
-                0,
-                scope=operation_id,
+            work.pending = True
+            if media_ready is not None:
+                work.mark(identity, media_ready)
+            elif identity in recorded:
+                work.mark(identity, recorded[identity])
+            elif (
+                run["status"] in {"failed", "cancelled"}
+                and action["status"] in {"failed", "blocked"}
+                and not action.get("job_id")
+            ):
+                work.mark(identity, _timestamp(action.get("updated_at"), now))
+            continue
+
+        fee = (
+            manager.get_task_for_project(ctx, op["task_type"], 0, scope=op_id)
+            if op["task_id"]
+            else None
+        )
+        if not matched_product_task(ctx, op, fee) or not product_settlement_complete(op, fee):
+            since = _timestamp(op.get("completed_at")) or _timestamp(op.get("updated_at"), now)
+            work.mark(identity, min(media_ready or since, since))
+            if not matched_product_task(ctx, op, fee):
+                logger.warning(
+                    "workflow_recovery stage=settlement_identity_unverified %s",
+                    workflow_log_context(),
+                )
+    return work
+
+
+def _recorded(project_dir, run_id):
+    with store._connect(project_dir) as conn:
+        return dict(
+            conn.execute(
+                "SELECT obligation, ready_since FROM workflow_recovery_ready WHERE run_id=?",
+                (run_id,),
             )
-            if task is None:
-                return True  # Absence of the receipt cannot prove settlement.
-            if task.task_id == op["task_id"]:
-                if op["status"] == "delivered":
-                    if (
-                        task.status != "completed"
-                        or (task.metadata or {}).get("settlement_status") != "reconciled"
-                    ):
-                        return True
-                elif task.status not in {"failed", "cancelled", "completed"}:
-                    return True
-    return False
+        )
+
+
+def _checkpoint(project_dir, row, work, now, *, checked):
+    """Fence retirement against both concurrent mutations and a newer worker claim."""
+    with store._connect(project_dir) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        match = conn.execute(
+            "SELECT revision FROM workflow_recovery_queue WHERE run_id=? AND claim=?",
+            (row["run_id"], row["claim"]),
+        ).fetchone()
+        if not match or match[0] != row["revision"]:
+            return False
+        old = dict(
+            conn.execute(
+                "SELECT obligation,ready_since FROM workflow_recovery_ready WHERE run_id=?",
+                (row["run_id"],),
+            )
+        )
+        current = {key: min(old.get(key, since), since) for key, since in work.ready.items()}
+        conn.executemany(
+            "INSERT OR REPLACE INTO workflow_recovery_ready VALUES(?,?,?)",
+            [(row["run_id"], key, since) for key, since in current.items()],
+        )
+        cleared = old.keys() - current.keys()
+        conn.executemany(
+            "DELETE FROM workflow_recovery_ready WHERE run_id=? AND obligation=?",
+            [(row["run_id"], key) for key in cleared],
+        )
+        if not work.pending:
+            conn.execute("DELETE FROM workflow_recovery_queue WHERE run_id=?", (row["run_id"],))
+        else:
+            conn.execute(
+                "UPDATE workflow_recovery_queue SET ready_since=?, "
+                "checked_revision=CASE WHEN ? THEN revision ELSE checked_revision END WHERE run_id=?",
+                (min(current.values(), default=None), checked, row["run_id"]),
+            )
+    for key in cleared:
+        logger.info(
+            "workflow_recovery stage=recovered duration_seconds=%.3f %s",
+            max(0, now - old[key]),
+            workflow_log_context(),
+        )
+    if current and now - min(current.values()) > 600:
+        logger.warning(
+            "workflow_recovery stage=overdue age_seconds=%.1f %s",
+            now - min(current.values()),
+            workflow_log_context(),
+        )
+    return True
+
+
+async def _recover_run(ctx, row, run, now, maintained, maintain):
+    started = time.monotonic()
+    project_dir = Path(ctx.state_dir)
+    recorded = await asyncio.to_thread(_recorded, project_dir, row["run_id"])
+    work = await asyncio.to_thread(
+        _assess,
+        ctx,
+        run,
+        first_check=row["checked_revision"] != row["revision"],
+        now=now,
+        recorded=recorded,
+    )
+    if (
+        not await asyncio.to_thread(_checkpoint, project_dir, row, work, now, checked=False)
+        or not work.pending
+    ):
+        return
+    if row["canvas_id"] not in maintained:
+        await maintain(ctx, row["canvas_id"])
+        maintained.add(row["canvas_id"])
+
+    # Recheck durable facts after delivery/settlement. A new task event or
+    # another worker claiming this row must invalidate this retirement.
+    def latest():
+        with store._connect(project_dir) as conn:
+            current = conn.execute(
+                "SELECT revision,checked_revision,next_check FROM workflow_recovery_queue WHERE run_id=? AND claim=?",
+                (row["run_id"], row["claim"]),
+            ).fetchone()
+            return dict(current) if current is not None else None
+
+    update = await asyncio.to_thread(latest)
+    if update is None or update["next_check"] == 0:
+        return
+    current_run = await asyncio.to_thread(
+        store.read_workflow_run,
+        project_dir=project_dir,
+        canvas_id=row["canvas_id"],
+        run_id=row["run_id"],
+    )
+    end = now + (time.monotonic() - started)
+    recorded = await asyncio.to_thread(_recorded, project_dir, row["run_id"])
+    current = await asyncio.to_thread(
+        _assess, ctx, current_run, first_check=False, now=end, recorded=recorded
+    )
+    await asyncio.to_thread(_checkpoint, project_dir, {**row, **update}, current, end, checked=True)
 
 
 async def recover_project(record, *, now: float) -> None:
@@ -252,19 +441,6 @@ async def recover_project(record, *, now: float) -> None:
             try:
                 if row["project_id"] != record.id:
                     continue
-                ready_since = row["ready_since"]
-                if row["lease_expires_at"] and row["status"] == "running":
-                    expires = datetime.fromisoformat(
-                        row["lease_expires_at"].replace("Z", "+00:00")
-                    ).timestamp()
-                    if expires <= now:
-                        ready_since = min(ready_since or expires, expires)
-                if ready_since is not None and now - ready_since > 600:
-                    logger.warning(
-                        "workflow_recovery stage=overdue age_seconds=%.1f %s",
-                        now - ready_since,
-                        workflow_log_context(),
-                    )
                 actor = row["actor_id"]
                 if not actor and record.owner_type == "user":
                     actor = record.owner_id
@@ -300,14 +476,7 @@ async def recover_project(record, *, now: float) -> None:
                             "username": ctx.requester_username,
                         },
                     )
-                if run and await asyncio.to_thread(
-                    _needs_recovery, ctx, run, first_check=row["next_check"] == 0
-                ):
-                    if row["canvas_id"] not in maintained:
-                        await maintain_server_workflow_canvas(ctx, row["canvas_id"])
-                        maintained.add(row["canvas_id"])
-                else:
-                    await asyncio.to_thread(_retire, project_dir, row)
+                await _recover_run(ctx, row, run, now, maintained, maintain_server_workflow_canvas)
             except Exception as exc:
                 log_workflow_error("recover_project", exc)
 

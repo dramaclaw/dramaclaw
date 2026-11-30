@@ -234,6 +234,8 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                     if pending:
                         logger.warning("Server workflow delivery grace expired run_id=%s pending=%s",
                                        run_id, pending)
+                    if any(action.get("product_operation_id") for action in (run or {}).get("actions", [])):
+                        await asyncio.to_thread(store.queue_workflow_recovery, **scope)
                     await asyncio.to_thread(unregister_server_workflow_run, run_id)
                     results.append(dict(run_id=run_id, action="unregistered"))
                 else:
