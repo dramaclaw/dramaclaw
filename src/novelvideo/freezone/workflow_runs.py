@@ -10,8 +10,10 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -362,23 +364,18 @@ def workflow_error_diagnostics(
     }
 
 
-def _artifact_values(value: Any, *, key: str = "") -> list[tuple[str, str]]:
-    values: list[tuple[str, str]] = []
+def _artifact_values(value: Any, *, key: str = "") -> Iterator[tuple[str, str]]:
     if isinstance(value, dict):
         for child_key, child in value.items():
-            values.extend(_artifact_values(child, key=str(child_key)))
+            yield from _artifact_values(child, key=str(child_key))
     elif isinstance(value, list):
         for child in value:
-            values.extend(_artifact_values(child, key=key))
+            yield from _artifact_values(child, key=key)
     elif isinstance(value, str):
-        lowered = key.lower()
-        if lowered in {"url", "path", "content", "text"} or lowered.endswith(
-            ("_url", "_path")
-        ):
-            values.append((lowered, value.strip()))
-    return [
-        (candidate_key, candidate) for candidate_key, candidate in values if candidate
-    ]
+        key = key.lower()
+        if key in {"url", "path", "content", "text"} or key.endswith(("_url", "_path")):
+            if candidate := value.strip():
+                yield key, candidate
 
 
 def _is_output_artifact_key(key: str) -> bool:
@@ -392,6 +389,38 @@ def _is_output_artifact_key(key: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class HistoryArtifactProof:
+    text_present: bool
+    media_status: str
+    media_error: str | None
+
+
+def history_artifact_proof(result: Any, project_dir: Path) -> HistoryArtifactProof:
+    """Summarize the actual artifact markers without retaining the original result."""
+    text_present = False
+    media_valid = False
+    first_missing = None
+    for key, value in _artifact_values(result if isinstance(result, dict) else {}):
+        if key in {"content", "text"}:
+            text_present = True
+        if media_valid or not _is_output_artifact_key(key):
+            continue
+        if value[:8].lower().startswith(("http://", "https://", "blob:", "data:", "/static/", "/api/")):
+            media_valid = True
+            continue
+        path = project_dir / value
+        if path.is_file() and path.stat().st_size > 0:
+            media_valid = True
+        elif first_missing is None:
+            first_missing = value[:500]
+    if media_valid:
+        return HistoryArtifactProof(text_present, "valid", None)
+    if first_missing is not None:
+        return HistoryArtifactProof(text_present, "missing", f"任务完成但产物文件不存在：{first_missing}")
+    return HistoryArtifactProof(text_present, "unverified", "任务已结束但没有可核验的持久化产物。")
+
+
 def _validate_action_artifact(
     *,
     action: str,
@@ -401,42 +430,18 @@ def _validate_action_artifact(
 ) -> tuple[str, str | None]:
     if action not in GENERATION_ACTIONS:
         return "not_required", None
-    sources = [
-        task_result if isinstance(task_result, dict) else {},
-        (
-            history_record.get("result")
-            if isinstance(history_record, dict)
-            and isinstance(history_record.get("result"), dict)
-            else {}
-        ),
-    ]
-    candidates = [
-        candidate for source in sources for candidate in _artifact_values(source)
-    ]
-    if action in {"generate_text", "generate_story_script"}:
-        text_values = [value for key, value in candidates if key in {"content", "text"}]
-        if text_values:
-            return "valid", None
-    media_candidates = [
-        value for key, value in candidates if _is_output_artifact_key(key)
-    ]
-    if not media_candidates:
-        return "unverified", "任务已结束但没有可核验的持久化产物。"
-    missing_local_paths: list[str] = []
-    for value in media_candidates:
-        lowered = value.lower()
-        if lowered.startswith(
-            ("http://", "https://", "blob:", "data:", "/static/", "/api/")
+    task = history_artifact_proof(task_result, project_dir)
+    record = history_record if isinstance(history_record, dict) else {}
+    history = record.get("artifact_proof")
+    if not isinstance(history, HistoryArtifactProof):
+        history = history_artifact_proof(record.get("result"), project_dir)
+    for proof in (task, history):
+        if proof.media_status == "valid" or (
+            proof.text_present and action in {"generate_text", "generate_story_script"}
         ):
             return "valid", None
-        path = Path(value)
-        candidate_path = path if path.is_absolute() else project_dir / path
-        if candidate_path.is_file() and candidate_path.stat().st_size > 0:
-            return "valid", None
-        missing_local_paths.append(value)
-    if missing_local_paths:
-        return "missing", f"任务完成但产物文件不存在：{missing_local_paths[0]}"
-    return "unverified", None
+    failure = task if task.media_status == "missing" else history
+    return failure.media_status, failure.media_error
 
 
 def workflow_runs_db_path(project_dir: Path) -> Path:
@@ -736,6 +741,7 @@ def _list_runs_in_transaction(
     conn: sqlite3.Connection,
     *,
     canvas_id: str | None = None,
+    run_id: str | None = None,
     statuses: set[str] | None = None,
     limit: int = 0,
 ) -> list[dict[str, Any]]:
@@ -744,6 +750,9 @@ def _list_runs_in_transaction(
     if canvas_id is not None:
         where += " AND canvas_id = ?"
         parameters.append(canvas_id)
+    if run_id is not None:
+        where += " AND run_id = ?"
+        parameters.append(run_id)
     if statuses:
         placeholders = ",".join("?" for _ in statuses)
         where += f" AND status IN ({placeholders})"
@@ -1450,6 +1459,7 @@ def reconcile_workflow_runs_with_canvas_nodes(
     *,
     project_dir: Path,
     canvas_id: str,
+    run_id: str | None = None,
     existing_node_ids: set[str],
     run_statuses: set[str] | None = None,
 ) -> list[str]:
@@ -1463,6 +1473,7 @@ def reconcile_workflow_runs_with_canvas_nodes(
         for payload in _list_runs_in_transaction(
             conn,
             canvas_id=canvas_id,
+            run_id=run_id,
             statuses=eligible_statuses,
         ):
             if payload["owner_kind"] == "server":
@@ -1513,6 +1524,7 @@ def reconcile_workflow_runs_with_canvas_results(
     *,
     project_dir: Path,
     canvas_id: str,
+    run_id: str | None = None,
     canvas_nodes: list[dict[str, Any]],
 ) -> list[str]:
     """Reconcile taskless text actions from results durably saved on the canvas.
@@ -1535,6 +1547,7 @@ def reconcile_workflow_runs_with_canvas_results(
         for payload in _list_runs_in_transaction(
             conn,
             canvas_id=canvas_id,
+            run_id=run_id,
             statuses={"running", "failed", "interrupted"},
         ):
             if payload["owner_kind"] == "server":
@@ -1598,6 +1611,7 @@ def interrupt_stale_workflow_runs(
     *,
     project_dir: Path,
     canvas_id: str,
+    run_id: str | None = None,
     stale_after_seconds: int,
     now: datetime | None = None,
 ) -> list[str]:
@@ -1611,6 +1625,7 @@ def interrupt_stale_workflow_runs(
         for payload in _list_runs_in_transaction(
             conn,
             canvas_id=canvas_id,
+            run_id=run_id,
             statuses={"running"},
         ):
             if payload["owner_kind"] == "server":
@@ -1649,13 +1664,13 @@ def read_workflow_run(
 
 
 def list_workflow_runs(
-    *, project_dir: Path, canvas_id: str, limit: int = 20
+    *, project_dir: Path, canvas_id: str, limit: int = 20, run_id: str | None = None
 ) -> list[dict[str, Any]]:
     _validate_scope(canvas_id)
     with _read_connection(project_dir) as conn:
         if conn is None:
             return []
-        return _list_runs_in_transaction(conn, canvas_id=canvas_id, limit=limit)
+        return _list_runs_in_transaction(conn, canvas_id=canvas_id, limit=limit, run_id=run_id)
 
 
 WORKFLOW_RECOVERY_MEDIA_TYPES = {
@@ -1675,15 +1690,16 @@ def queue_workflow_recovery(*, project_dir: Path, canvas_id: str, run_id: str) -
         )
 
 
-def workflow_history_links(*, project_dir: Path, canvas_id: str):
+def workflow_history_links(*, project_dir: Path, canvas_id: str, run_id: str | None = None):
     """Read trusted links before opening the history for matching nodes."""
     _validate_scope(canvas_id)
     with _connect(project_dir) as conn:
         actions = conn.execute(
             "SELECT a.task_key, a.product_operation_id, a.generation_attempt_id, "
             "a.node_id, a.action FROM workflow_run_actions a "
-            "JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.canvas_id = ?",
-            (canvas_id,),
+            "JOIN workflow_runs r ON r.run_id = a.run_id WHERE r.canvas_id = ?"
+            + (" AND a.run_id = ?" if run_id is not None else ""),
+            (canvas_id, run_id) if run_id is not None else (canvas_id,),
         ).fetchall()
     linked = {(row["task_key"], row["node_id"]) for row in actions if row["task_key"]}
     missing = {
@@ -1701,47 +1717,38 @@ def prune_workflow_runs(
     canvas_id: str,
     retention_days: int = 30,
     max_terminal_records: int = 200,
+    delete_limit: int = -1,
     now: datetime | None = None,
 ) -> list[str]:
     """Delete old non-resumable workflow records while preserving recovery state."""
     _validate_scope(canvas_id)
     current = now or datetime.now(timezone.utc)
     cutoff = current - timedelta(days=max(retention_days, 1))
-    removable: list[tuple[dict[str, Any], datetime]] = []
+    # Rank compact headers in SQLite without loading historical actions or metadata.
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        for payload in _list_runs_in_transaction(
-            conn,
-            canvas_id=canvas_id,
-            statuses={"completed", "cancelled"},
-        ):
-            timestamp = (
-                _parse_timestamp(payload.get("completed_at"))
-                or _parse_timestamp(payload.get("updated_at"))
-                or datetime.min.replace(tzinfo=timezone.utc)
-            )
-            removable.append((payload, timestamp))
-        removable.sort(key=lambda item: item[1], reverse=True)
-        deleted: list[str] = []
-        for index, (payload, timestamp) in enumerate(removable):
-            exceeds_limit = index >= max(max_terminal_records, 1)
-            if timestamp > cutoff and not exceeds_limit:
-                continue
-            run_id = str(payload.get("run_id") or "")
-            # Retain product evidence while old rows await discovery or their
-            # fee task still needs reconciliation. Unmetered rows keep the
-            # existing retention policy.
-            if any(action.get("product_operation_id") for action in payload.get("actions", [])):
-                protected = conn.execute(
-                    """SELECT 1 FROM workflow_runs r WHERE run_id = ? AND
-                       (EXISTS (SELECT 1 FROM workflow_recovery_queue q WHERE q.run_id=r.run_id)
-                        OR r.rowid > COALESCE((SELECT after_rowid FROM workflow_recovery_migration), 0))""",
-                    (run_id,),
-                ).fetchone()
-                if protected:
-                    continue
-            conn.execute("DELETE FROM workflow_runs WHERE run_id = ?", (run_id,))
-            deleted.append(run_id)
+        rows = conn.execute(
+            """WITH ranked AS (
+                   SELECT run_id, rowid AS run_rowid,
+                          coalesce(julianday(completed_at), julianday(updated_at), 0) AS ended,
+                          row_number() OVER (
+                              ORDER BY coalesce(julianday(completed_at), julianday(updated_at), 0) DESC,
+                                       created_at DESC
+                          ) AS rank
+                     FROM workflow_runs WHERE canvas_id=? AND status IN ('completed','cancelled')
+               )
+               SELECT run_id FROM ranked
+                WHERE (ended <= julianday(?) OR rank > ?)
+                  AND NOT (EXISTS (SELECT 1 FROM workflow_run_actions a
+                                    WHERE a.run_id=ranked.run_id AND a.product_operation_id!='')
+                           AND (run_rowid > coalesce((SELECT after_rowid FROM workflow_recovery_migration),0)
+                                OR EXISTS (SELECT 1 FROM workflow_recovery_queue q
+                                            WHERE q.run_id=ranked.run_id)))
+                ORDER BY rank LIMIT ?""",
+            (canvas_id, cutoff.isoformat(), max(max_terminal_records, 1), delete_limit),
+        )
+        deleted = [row[0] for row in rows]
+        conn.executemany("DELETE FROM workflow_runs WHERE run_id=?", ((key,) for key in deleted))
     return deleted
 
 
@@ -1989,6 +1996,7 @@ def reconcile_workflow_runs_with_tasks(
     *,
     project_dir: Path,
     canvas_id: str,
+    run_id: str | None = None,
     tasks_by_key: dict[str, dict[str, Any]],
     generation_history: list[dict[str, Any]] | None = None,
 ) -> list[str]:
@@ -2007,7 +2015,7 @@ def reconcile_workflow_runs_with_tasks(
     timestamp = _now()
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        for payload in _list_runs_in_transaction(conn, canvas_id=canvas_id):
+        for payload in _list_runs_in_transaction(conn, canvas_id=canvas_id, run_id=run_id):
             if payload["owner_kind"] == "server" or payload.get("status") == "cancelled":
                 continue
             actions = payload.get("actions")
