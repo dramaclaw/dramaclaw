@@ -146,6 +146,11 @@ CREATE TABLE IF NOT EXISTS workflow_recovery_queue (
     claim TEXT,
     checked_revision INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS workflow_recovery_manual_review (
+    run_id TEXT PRIMARY KEY REFERENCES workflow_runs(run_id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL, canvas_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+    reason TEXT NOT NULL, created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS workflow_recovery_ready (
     run_id TEXT NOT NULL REFERENCES workflow_runs(run_id) ON DELETE CASCADE,
     obligation TEXT NOT NULL, ready_since REAL NOT NULL,
@@ -1739,6 +1744,7 @@ def prune_workflow_runs(
                )
                SELECT run_id FROM ranked
                 WHERE (ended <= julianday(?) OR rank > ?)
+                  AND NOT EXISTS (SELECT 1 FROM workflow_recovery_manual_review h WHERE h.run_id=ranked.run_id)
                   AND NOT (EXISTS (SELECT 1 FROM workflow_run_actions a
                                     WHERE a.run_id=ranked.run_id AND a.product_operation_id!='')
                            AND (run_rowid > coalesce((SELECT after_rowid FROM workflow_recovery_migration),0)

@@ -13,6 +13,8 @@ import time
 import uuid
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from novelvideo.freezone import workflow_runs as store
 from novelvideo.freezone.workflow_diagnostics import (
     log_workflow_error,
@@ -72,12 +74,12 @@ def observed_task_status(task) -> str:
     return status
 
 
-def recovery_history(ctx, *, canvas_id: str, manager):
+def recovery_history(ctx, *, canvas_id: str, manager, run_id: str | None = None):
     """Keep one latest receipt per linked task, or two distinct keys to prove ambiguity."""
     from novelvideo.freezone.history import iter_canvas_history_records
 
     linked, missing = store.workflow_history_links(
-        project_dir=Path(ctx.state_dir), canvas_id=canvas_id
+        project_dir=Path(ctx.state_dir), canvas_id=canvas_id, run_id=run_id
     )
     node_ids = {node for _, node in linked} | {node for _, _, node in missing}
     keys = {key for key, _ in linked}
@@ -94,7 +96,15 @@ def recovery_history(ctx, *, canvas_id: str, manager):
         if previous is None or str(row.get("recorded_at") or "") > str(
             previous.get("recorded_at") or ""
         ):
-            bucket[key] = row
+            bucket[key] = {
+                field: row.get(field) for field in ("task_key", "node_id", "job_id", "recorded_at")
+            }
+            # The same compact receipt may be reused for task and attempt lookup.
+            bucket[key]["artifact_proof"] = row.get("artifact_proof")
+            if not isinstance(bucket[key]["artifact_proof"], store.HistoryArtifactProof):
+                bucket[key]["artifact_proof"] = store.history_artifact_proof(
+                    row.get("result"), Path(ctx.state_dir)
+                )
 
     for row in iter_canvas_history_records(Path(ctx.output_dir), canvas_id, node_ids=node_ids):
         key = row.get("task_key")
@@ -127,13 +137,13 @@ def recovery_history(ctx, *, canvas_id: str, manager):
                        SELECT a.run_id, ?, ? FROM workflow_run_actions a
                        JOIN workflow_recovery_queue q ON q.run_id=a.run_id
                        JOIN freezone_agent_product_operations op ON op.operation_id=a.product_operation_id
-                       WHERE a.product_operation_id=? AND a.generation_attempt_id=? AND a.node_id=?
+                       WHERE (? IS NULL OR a.run_id=?) AND a.product_operation_id=? AND a.generation_attempt_id=? AND a.node_id=?
                          AND op.project_id=? AND op.canvas_id=? AND op.status NOT IN ('delivered','failed','cancelled')
                        ON CONFLICT(run_id,obligation) DO UPDATE SET ready_since=min(ready_since,excluded.ready_since)""",
                     (
                         "operation:" + op_id,
                         _timestamp(receipt.get("recorded_at"), time.time()),
-                        op_id,
+                        run_id, run_id, op_id,
                         attempt,
                         node,
                         ctx.project_id,
@@ -171,7 +181,9 @@ def _due_runs(project_dir: Path, *, now: float) -> list[dict]:
                       CASE WHEN json_valid(r.metadata_json) THEN
                           json_extract(r.metadata_json, '$.recovery_request_id') END AS request_id, r.canvas_id, r.actor_id, r.project_id
                FROM workflow_recovery_queue q JOIN workflow_runs r ON r.run_id=q.run_id
-               WHERE next_check <= ? ORDER BY next_check, q.run_id LIMIT ?""",
+               WHERE next_check <= ? AND NOT EXISTS (
+                   SELECT 1 FROM workflow_recovery_manual_review h WHERE h.run_id=q.run_id
+               ) ORDER BY next_check, q.run_id LIMIT ?""",
             (now, BATCH_SIZE),
         ).fetchall()
         # A dead worker releases its batch automatically on the next interval.
@@ -375,8 +387,7 @@ def _checkpoint(project_dir, row, work, now, *, checked):
     return True
 
 
-async def _recover_run(ctx, row, run, now, maintained, maintain):
-    started = time.monotonic()
+async def _recover_run(ctx, row, run, clock, maintain):
     project_dir = Path(ctx.state_dir)
     recorded = await asyncio.to_thread(_recorded, project_dir, row["run_id"])
     work = await asyncio.to_thread(
@@ -384,17 +395,15 @@ async def _recover_run(ctx, row, run, now, maintained, maintain):
         ctx,
         run,
         first_check=row["checked_revision"] != row["revision"],
-        now=now,
+        now=clock(),
         recorded=recorded,
     )
     if (
-        not await asyncio.to_thread(_checkpoint, project_dir, row, work, now, checked=False)
+        not await asyncio.to_thread(_checkpoint, project_dir, row, work, clock(), checked=False)
         or not work.pending
     ):
         return
-    if row["canvas_id"] not in maintained:
-        await maintain(ctx, row["canvas_id"])
-        maintained.add(row["canvas_id"])
+    await maintain(ctx, row["canvas_id"], run_id=row["run_id"])
 
     # Recheck durable facts after delivery/settlement. A new task event or
     # another worker claiming this row must invalidate this retirement.
@@ -415,12 +424,32 @@ async def _recover_run(ctx, row, run, now, maintained, maintain):
         canvas_id=row["canvas_id"],
         run_id=row["run_id"],
     )
-    end = now + (time.monotonic() - started)
     recorded = await asyncio.to_thread(_recorded, project_dir, row["run_id"])
     current = await asyncio.to_thread(
-        _assess, ctx, current_run, first_check=False, now=end, recorded=recorded
+        _assess, ctx, current_run, first_check=False, now=clock(), recorded=recorded
     )
-    await asyncio.to_thread(_checkpoint, project_dir, {**row, **update}, current, end, checked=True)
+    await asyncio.to_thread(_checkpoint, project_dir, {**row, **update}, current, clock(), checked=True)
+
+
+async def _authorized_recovery_context(record, row):
+    actor = row["actor_id"] or ""
+    reason = "missing_actor"
+    if actor:
+        try:
+            return await resolve_project_context(
+                project_id=record.id, required_role="editor", user={"id": actor}
+            )
+        except HTTPException as exc:
+            if exc.status_code not in {403, 404}:
+                raise
+            reason = "actor_forbidden" if exc.status_code == 403 else "project_not_found"
+    from novelvideo.freezone.recovery_review import hold_for_manual_review
+
+    await asyncio.to_thread(
+        hold_for_manual_review, Path(record.state_dir), project_id=record.id,
+        canvas_id=row["canvas_id"], run_id=row["run_id"], actor_id=actor, reason=reason,
+    )
+    return None
 
 
 async def recover_project(record, *, now: float) -> None:
@@ -429,8 +458,12 @@ async def recover_project(record, *, now: float) -> None:
     if not is_record_home_node(record) or record.status != "active" or record.purged_at:
         return
     project_dir = Path(record.state_dir)
+    started = time.monotonic()
+
+    def clock():
+        return now + (time.monotonic() - started)
+
     rows = await asyncio.to_thread(_due_runs, project_dir, now=now)
-    maintained = set()
     for row in rows:
         with workflow_execution(
             request_id=row["request_id"] or uuid.uuid5(uuid.NAMESPACE_OID, row["run_id"]),
@@ -440,17 +473,9 @@ async def recover_project(record, *, now: float) -> None:
             try:
                 if row["project_id"] != record.id:
                     continue
-                actor = row["actor_id"]
-                if not actor and record.owner_type == "user":
-                    actor = record.owner_id
-                if not actor:
-                    raise ValueError("missing workflow recovery principal")
-                ctx = await resolve_project_context(
-                    project_id=record.id,
-                    required_role="editor",
-                    user={"id": actor},
-                )
-                if not ctx.is_home_node or Path(ctx.state_dir) != project_dir:
+                ctx = await _authorized_recovery_context(record, row)
+                if (ctx is None or ctx.project_id != record.id or not ctx.is_home_node
+                        or Path(ctx.state_dir) != project_dir):
                     continue
                 run = await asyncio.to_thread(
                     store.read_workflow_run,
@@ -475,7 +500,7 @@ async def recover_project(record, *, now: float) -> None:
                             "username": ctx.requester_username,
                         },
                     )
-                await _recover_run(ctx, row, run, now, maintained, maintain_server_workflow_canvas)
+                await _recover_run(ctx, row, run, clock, maintain_server_workflow_canvas)
             except Exception as exc:
                 log_workflow_error("recover_project", exc)
 
@@ -483,12 +508,9 @@ async def recover_project(record, *, now: float) -> None:
 async def sweep_workflow_recovery() -> None:
 
     registry = get_project_registry()
-    list_page = getattr(registry, "list_workflow_recovery_projects", None)
-    if list_page is None:
-        return
     after = ""
     while True:
-        records = await list_page(after=after, limit=BATCH_SIZE)
+        records = await registry.list_workflow_recovery_projects(after=after, limit=BATCH_SIZE)
         for record in records:
             try:
                 await recover_project(record, now=time.time())
