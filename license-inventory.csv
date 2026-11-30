@@ -3846,6 +3846,7 @@ src/novelvideo/freezone/workflow_schema.py,Elastic-2.0,2026 SuperTale contributo
 src/novelvideo/freezone/workflow_semantics.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 src/novelvideo/freezone/workflow_story_targets.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 src/novelvideo/freezone/workflow_transactions.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+src/novelvideo/freezone/workflow_video_receipts.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 src/novelvideo/generators/__init__.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 src/novelvideo/generators/episode_optimizer.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 src/novelvideo/generators/grid_splitter.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
