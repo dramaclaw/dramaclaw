@@ -3,6 +3,7 @@ import { type HtmlArtifactReference, parseHtmlArtifactReference, appendHtmlArtif
 import { HtmlArtifactResultCard } from '@/features/html-artifacts/HtmlArtifactResultCard';
 import { WorkflowDraftContinuation, insertWorkflowDraftCancellationMessages, workflowDraftIds, type CancelledWorkflowDraft } from './WorkflowDraftContinuation';
 import { useBackgroundWorkflowNotifications } from './use-background-workflow-notifications';
+import { clipboardPlainText, insertPlainTextAtSelection } from './plainTextPaste';
 import { activeHtmlArtifactContext, HTML_ARTIFACT_REFERENCE_EVENT } from '@/features/html-artifacts/api';
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
@@ -54,6 +55,7 @@ import {
 import type {
   CSSProperties,
   DragEvent as ReactDragEvent,
+  ClipboardEvent as ReactClipboardEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   ReactElement,
@@ -10686,7 +10688,7 @@ export function shouldShowComposerWaitingStatus(
   return showWaitingIndicator;
 }
 
-function serializeFreezoneSkillEditor(root: HTMLElement): string {
+export function serializeFreezoneSkillEditor(root: HTMLElement): string {
   const readNode = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
     if (!(node instanceof HTMLElement)) return "";
@@ -10701,7 +10703,11 @@ function serializeFreezoneSkillEditor(root: HTMLElement): string {
     if (node.tagName === "DIV" || node.tagName === "P") return `${childText}\n`;
     return childText;
   };
-  return Array.from(root.childNodes).map(readNode).join("").replace(/\n$/u, "");
+  const children = Array.from(root.childNodes);
+  const serialized = children.map(readNode).join("");
+  // 只去掉末尾块元素（div/p）或 <br> 换行带出的那一个换行；文本节点自带的结尾换行
+  // （如粘贴的 "A\n"）是用户内容，要保留。
+  return children[children.length - 1] instanceof HTMLElement ? serialized.replace(/\n$/u, "") : serialized;
 }
 
 const FREEZONE_CHIP_CLASS =
@@ -10936,6 +10942,16 @@ function FreezoneSkillInlineEditor({
     onChange(nextValue);
   }, [onChange]);
 
+  // 粘贴只取纯文本（#1016）。剪贴板里没有文本（如只有图片文件）时不拦，保持默认行为。
+  const handlePaste = useCallback((event: ReactClipboardEvent<HTMLDivElement>) => {
+    const editor = editorRef.current;
+    const text = clipboardPlainText(event.clipboardData);
+    if (!editor || !text) return;
+    event.preventDefault();
+    insertPlainTextAtSelection(editor, text);
+    handleInput();
+  }, [handleInput]);
+
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key === "Backspace" || event.key === "Delete") {
       const editor = editorRef.current;
@@ -11002,6 +11018,7 @@ function FreezoneSkillInlineEditor({
         aria-multiline="true"
         suppressContentEditableWarning
         onInput={handleInput}
+        onPaste={handlePaste}
         onFocus={onFocus}
         onBlur={onBlur}
         onKeyDown={handleKeyDown}
