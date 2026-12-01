@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
@@ -17,6 +18,27 @@ from novelvideo.utils.state_index_files import (
     read_video_receipt_bytes,
     write_json_atomic,
 )
+
+
+def single_video_job_id(run_task_id: str, episode: int, beat_num: int) -> str:
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", run_task_id)
+        or episode < 0
+        or beat_num < 0
+    ):
+        raise ValueError("invalid single-video task coordinates")
+    return f"single.{episode}.{beat_num}.{run_task_id}"
+
+
+def video_task_coordinates(job_id: str, run_task_id: str):
+    # Freezone orders keep their existing raw scope. A single-shot order also
+    # carries the unique admission id, so a later regeneration gets a fresh order.
+    match = re.fullmatch(
+        r"single\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.([a-zA-Z0-9_-]{1,100})", job_id
+    )
+    if match and match[3] == run_task_id:
+        return "single_video", int(match[1]), {"beat_num": int(match[2])}
+    return "freezone_video_gen", 0, {"scope": job_id}
 
 
 def video_route_fingerprints(base_url: str, model: str, api_key: str) -> dict[str, str]:
@@ -113,7 +135,7 @@ def serialize_video_job(generate):
             try:
                 return await generate(self, *args, **kwargs)
             except VideoSubmissionUnknown as exc:
-                if exc.reason not in {
+                if kwargs.get("task_type") != "single_video" and exc.reason not in {
                     "legacy_job_without_receipt",
                     "unreadable_receipt",
                     "invalid_receipt",

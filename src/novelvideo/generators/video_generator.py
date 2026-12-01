@@ -3573,7 +3573,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                                 "freezone_video_operation_id": receipt_path.stem,
                             }
                         }
-                        if receipt_path is not None
+                        if receipt_path is not None and tracking_task_type != "single_video"
                         else {}
                     ),
                 )
@@ -4085,7 +4085,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 raise VideoSubmissionUnknown(
                     receipt_path, "accepted_poll_incomplete", reservation_id, task_id
                 )
-            if consecutive_poll_errors:
+            if consecutive_poll_errors or (
+                task_id and not provider_completed and not organization_request
+            ):
                 if organization_request:
                     await self._mark_operation_unknown(
                         operation_port, operation_claim, expected_version=operation_version

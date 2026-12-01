@@ -140,8 +140,9 @@ async def test_accepted_poll_failure_retains_original_provider_identity(
 
 @pytest.mark.parametrize("backend", ["inline", "celery"])
 @pytest.mark.parametrize("stage", ["before_intent", "after_intent", "parked"])
+@pytest.mark.parametrize("task_type", ["freezone_video_gen", "single_video"])
 def test_dead_worker_preserves_only_dispatched_video_orders(
-    tmp_path, monkeypatch, backend, stage
+    tmp_path, monkeypatch, backend, stage, task_type
 ):
     from tests.test_task_state_celery_zombie_ttl import _ctx
     from novelvideo.task_state import TaskStateManager
@@ -158,14 +159,21 @@ def test_dead_worker_preserves_only_dispatched_video_orders(
             error_code="VIDEO_SUBMISSION_UNKNOWN",
             settlement_status="awaiting_reconciliation",
         )
+    episode = 3 if task_type == "single_video" else 0
+    coordinates = (
+        {"beat_num": 2} if task_type == "single_video" else {"scope": "original"}
+    )
     task = manager.create_task_for_project(
-        ctx, "freezone_video_gen", 0, scope="original", metadata=meta
+        ctx, task_type, episode, **coordinates, metadata=meta
     )
     manager.update_progress_for_project(
-        ctx, "freezone_video_gen", 0, scope="original", status="running"
+        ctx, task_type, episode, **coordinates, status="running"
     )
     if stage == "after_intent":
-        path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "original.json"
+        job_id = (
+            f"single.3.2.{task.task_id}" if task_type == "single_video" else "original"
+        )
+        path = ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
         path.parent.mkdir(parents=True)
         path.write_text('{"state": "submitting"}')
     with manager._connect_context(ctx, skip_auto_sweep=True) as conn:
@@ -175,7 +183,7 @@ def test_dead_worker_preserves_only_dispatched_video_orders(
         )
     monkeypatch.setattr("novelvideo.task_state.owner_alive", lambda owner: False)
     manager.sweep_stale_tasks_for_project(ctx)
-    row = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="original")
+    row = manager.get_task_for_project(ctx, task_type, episode, **coordinates)
     if stage == "before_intent":
         assert row.status == "failed"
     else:
@@ -1165,8 +1173,11 @@ async def test_platform_recovery_requests_one_poll_and_parks_without_credentials
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("eventual_success", [False, True])
+@pytest.mark.parametrize(
+    "last_read", [TimeoutError(), {"data": {"id": "accepted", "status": "running"}}]
+)
 async def test_receiptless_poll_errors_preserve_original_paid_order(
-    tmp_path, monkeypatch, eventual_success
+    tmp_path, monkeypatch, eventual_success, last_read
 ):
     from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
@@ -1186,7 +1197,7 @@ async def test_receiptless_poll_errors_preserve_original_paid_order(
         video, "_reserve_video_model_call", AsyncMock(return_value="reserved")
     )
     monkeypatch.setattr(video, "_confirm_video_model_call", AsyncMock())
-    outcomes = [ValueError("response over budget"), TimeoutError()]
+    outcomes = [TimeoutError(), last_read]
     if eventual_success:
         outcomes.append(
             {
@@ -1219,3 +1230,258 @@ async def test_receiptless_poll_errors_preserve_original_paid_order(
     assert review.await_count == (0 if eventual_success else 1)
     submit.assert_awaited_once()
     refund.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart_with", ["local_ticket", "original_delivery"])
+async def test_single_video_api_retry_and_restart_poll_the_same_order(
+    tmp_path, monkeypatch, restart_with
+):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.api.routes import generation
+    from novelvideo.api.schemas import SingleVideoRequest
+    from novelvideo.ports import registry
+    from novelvideo.ports.local import video_history
+    from novelvideo.ports.local.tasks import (
+        InlineTaskBackend,
+        InMemoryCancellationStore,
+    )
+    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+
+    ctx = _ctx(tmp_path)
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance"))
+    monkeypatch.setattr(
+        generation,
+        "_resolve_generation_project",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                ctx=ctx,
+                username="bob",
+                project_name="demo",
+                output_dir=str(ctx.output_dir),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        generation, "_api_audio_duration_seconds", AsyncMock(return_value=0.0)
+    )
+    store = AsyncMock()
+    store.get_beats_as_dicts.return_value = [
+        {"beat_number": 2, "video_mode": "first_frame", "video_prompt": "cup"}
+    ]
+    monkeypatch.setattr(
+        generation, "make_sqlite_store_for_context", AsyncMock(return_value=store)
+    )
+    frame = ctx.output_dir / "frames/ep003/beat_02.png"
+    frame.parent.mkdir(parents=True)
+    frame.write_bytes(b"frame")
+    keyring = {"test": bytes(range(32))}
+    authz = LocalAuthz()
+
+    def clock():
+        return datetime.now(timezone.utc)
+
+    producer = TaskEnvelopeProducer(
+        authz=authz,
+        active_key_id="test",
+        keyring=keyring,
+        clock=clock,
+        envelope_id_factory=lambda: uuid4().hex,
+    )
+    consumer = TaskEnvelopeConsumer(authz=authz, keyring=keyring, clock=clock)
+    deliveries = []
+    consume = consumer.consume
+
+    async def capture(*args, **kwargs):
+        delivery = await consume(*args, **kwargs)
+        deliveries.append(delivery)
+        return delivery
+
+    monkeypatch.setattr(consumer, "consume", capture)
+    monkeypatch.setattr(ports, "get_task_envelope_consumer", lambda: consumer)
+    monkeypatch.setitem(
+        registry._PORTS, "cancellation_store", InMemoryCancellationStore()
+    )
+
+    def restart():
+        backend = InlineTaskBackend(producer=producer, consumer=consumer)
+        monkeypatch.setitem(registry._PORTS, "task_backend", backend)
+        monkeypatch.setattr(generation, "get_task_backend", lambda: backend)
+        return backend
+
+    backend = restart()
+    monkeypatch.setattr(
+        video_history, "resolve_project_context", AsyncMock(return_value=ctx)
+    )
+    model = generator()
+    monkeypatch.setattr(
+        model,
+        "_relay_frame_input",
+        AsyncMock(return_value="https://example.invalid/frame"),
+    )
+    monkeypatch.setattr(video, "create_video_generator", lambda **_: model)
+    monkeypatch.setattr(video, "get_video_result_delivery", _ArchiveDelivery)
+    post = AsyncMock(side_effect=[{"id": "original"}, {"id": "regeneration"}])
+    monkeypatch.setattr(model, "_post_json", post)
+    state = {"available": False}
+
+    async def poll(url):
+        if not state["available"]:
+            raise TimeoutError("not yet readable")
+        return {
+            "data": {
+                "id": url.rsplit("/", 1)[-1],
+                "status": "success",
+                "archive": _archive_payload("success", retryable=False),
+            }
+        }
+
+    get = AsyncMock(side_effect=poll)
+    monkeypatch.setattr(model, "_get_json", get)
+    reserve = AsyncMock(return_value="model-order")
+    refund = AsyncMock()
+    confirm = AsyncMock()
+    monkeypatch.setattr(video, "_reserve_video_model_call", reserve)
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
+    monkeypatch.setattr(video, "_confirm_video_model_call", confirm)
+    model_review = AsyncMock()
+    meter = ports.get_usage_meter()
+    monkeypatch.setitem(registry._PORTS, "usage_meter", meter)
+    monkeypatch.setattr(
+        meter,
+        "mark_model_call_credit_settlement_for_review",
+        model_review,
+    )
+    original_generate = model.generate
+
+    async def short_poll(**kwargs):
+        return await original_generate(**{**kwargs, "max_polls": 1, "poll_interval": 0})
+
+    monkeypatch.setattr(model, "generate", short_poll)
+
+    async def enqueue():
+        return await generation.generate_single_video(
+            "demo",
+            3,
+            2,
+            SingleVideoRequest(video_backend="newapi_custom-video"),
+            {"username": "bob"},
+        )
+
+    first = await enqueue()
+    await asyncio.gather(*backend._background_tasks, return_exceptions=True)
+    manager = get_task_manager()
+
+    def task():
+        return manager.get_task_for_project(ctx, "single_video", 3, beat_num=2)
+
+    # Retry through the API after the first worker has fully exited.
+    retry = await enqueue()
+    await asyncio.gather(*backend._background_tasks, return_exceptions=True)
+    assert post.await_count == 1, (post.await_count, task())
+    assert retry["task_id"] == first["task_id"]
+    assert (
+        task().status == "running" and task().metadata["provider_task_id"] == "original"
+    )
+    assert manager.count_active_tasks_for_project_lane(ctx, "video") == 0
+    assert (
+        model_review.await_args.kwargs["metadata"]["source"]
+        == "single_video_submission_unknown"
+    )
+    assert model_review.await_args.kwargs["metadata"]["provider_task_id"] == "original"
+    assert "submission_metadata" not in reserve.await_args.kwargs
+    job_id = task().metadata["operation_id"]
+    receipt_path = ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
+    accepted = json.loads(receipt_path.read_bytes())
+    submitting = {**accepted, "state": "submitting"}
+    submitting.pop("task_id")
+    receipt_path.write_text(json.dumps(submitting))
+    assert (
+        await reconcile_freezone_video_job(
+            ctx=ctx,
+            run_task_id=first["task_id"],
+            job_id=job_id,
+            provider_task_id="original",
+            route_fingerprint=accepted["route"],
+            producer=producer,
+        )
+    )["status"] == "pending"
+    assert "task_id" not in json.loads(receipt_path.read_bytes())
+    receipt_path.write_text(json.dumps(accepted))
+    refund.assert_not_awaited()
+    confirm.assert_not_awaited()
+    state["available"] = True
+    backend = restart()
+    if restart_with == "original_delivery":
+        await asyncio.to_thread(
+            run_project_task_core_sync,
+            deliveries[0],
+            ctx,
+            manager,
+            run_task_id=first["task_id"],
+        )
+    else:
+        await backend.recover_video_history_tickets()
+        await backend.drain_video_history_tickets()
+    confirm.assert_awaited_once()
+    refund.assert_not_awaited()
+    assert (
+        task().status == "completed" and task().result["provider_task_id"] == "original"
+    )
+    assert Path(task().result["video_path"]).read_bytes() == b"archived-video"
+    assert post.await_count == 1 and all(
+        call.args[0].endswith("/original") for call in get.await_args_list
+    )
+    regenerated = await enqueue()
+    await asyncio.gather(*backend._background_tasks, return_exceptions=True)
+    assert regenerated["task_id"] != first["task_id"]
+    assert post.await_count == 2 and task().result["provider_task_id"] == "regeneration"
+
+
+@pytest.mark.asyncio
+async def test_batch_video_beats_do_not_share_a_single_shot_order(
+    tmp_path, monkeypatch
+):
+    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from novelvideo.task_backend.runners import video as runner
+    from novelvideo.utils.path_resolver import PathResolver
+
+    ctx = _ctx(tmp_path)
+    paths = PathResolver(str(ctx.output_dir), 3)
+    for index in (1, 2):
+        frame = paths.first_frame_for_video(index, use_director_render=False)
+        frame.parent.mkdir(parents=True, exist_ok=True)
+        frame.write_bytes(b"frame")
+
+    model = Mock()
+
+    async def generate(**settings):
+        assert "accepted_job_receipt" not in settings
+        Path(settings["output_path"]).write_bytes(b"video")
+        return video.VideoGenResult(
+            status=video.VideoGenStatus.DONE,
+            provider_task_id=f"id-{settings['beat_num']}",
+        )
+
+    model.generate = AsyncMock(side_effect=generate)
+    monkeypatch.setattr(video, "create_video_generator", lambda **_: model)
+    monkeypatch.setattr(runner, "get_task_manager", Mock())
+    result = await runner._run_video_generation_async(
+        {
+            "episode": 3,
+            "__run_task_id": "batch",
+            "payload": {
+                "video_backend": "newapi_custom-video",
+                "beats": [{"beat_number": i, "video_prompt": "cup"} for i in (1, 2)],
+            },
+        },
+        ctx,
+    )
+    assert result["generated"] == 2
+    assert [entry["provider_task_id"] for entry in result["items"]] == [
+        "id-1",
+        "id-2",
+    ]
+    assert model.generate.await_count == 2

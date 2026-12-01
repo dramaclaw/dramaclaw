@@ -408,12 +408,13 @@ class InlineTaskBackend:
         try:
             await asyncio.get_running_loop().run_in_executor(lane.executor, run_in_lane_thread)
         finally:
-            if job.envelope["task_type"] == "freezone_video_gen":
+            if job.envelope["task_type"] in {"freezone_video_gen", "single_video"}:
                 from novelvideo.ports.local.video_history import forget_ticket
 
                 try:
                     state = await asyncio.to_thread(
-                        job.manager.get_task_for_project, job.ctx, "freezone_video_gen", 0,
+                        job.manager.get_task_for_project, job.ctx, job.envelope["task_type"],
+                        int(job.envelope.get("episode") or 0), beat_num=job.envelope.get("beat_num"),
                         scope=job.envelope.get("scope"),
                     )
                     if (

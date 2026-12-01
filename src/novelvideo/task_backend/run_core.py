@@ -844,7 +844,7 @@ def run_project_task_core_sync(
     )
     run_metadata = _without_settlement_handles(dict(metadata or {}))
     recovery = None
-    if task_type == "freezone_video_gen":
+    if task_type in {"freezone_video_gen", "single_video"}:
         from novelvideo.freezone.video_reconciliation import (
             video_resume_digest,
             video_resume_spec,
@@ -852,7 +852,7 @@ def run_project_task_core_sync(
 
         recovery = video_resume_spec(delivery)
         if recovery is not None:
-            require_project_home_node(ctx, operation="run state-backed Freezone video")
+            require_project_home_node(ctx, operation="run state-backed video")
             envelope["__video_resume"] = recovery
             if poll_video_once:
                 envelope["__poll_video_once"] = True
@@ -1146,6 +1146,8 @@ def run_project_task_core_sync(
                     return {"pending": True, "operation_status": "worker_active"}
                 if isinstance(exc, VideoSubmissionUnknown):
                     review = exc.review_metadata()
+                    if task_type == "single_video":
+                        review["source"] = "single_video_submission_unknown"
                     pending = {
                         "error_code": exc.code,
                         "operation_id": exc.operation_id,

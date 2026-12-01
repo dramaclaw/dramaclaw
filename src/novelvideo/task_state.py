@@ -930,7 +930,7 @@ class TaskStateManager:
             # A parked provider order remains visible and deduplicated, while
             # the finite project/user lane can serve another submission.
             predicates.append(
-                "(CASE WHEN task_type = 'freezone_video_gen' AND status = 'running' "
+                "(CASE WHEN task_type IN ('freezone_video_gen','single_video') AND status = 'running' "
                 "AND json_valid(result_json) THEN COALESCE("
                 "json_extract(result_json, '$.task_metadata.error_code'), '') "
                 "ELSE '' END != 'VIDEO_SUBMISSION_UNKNOWN')"
@@ -1424,7 +1424,7 @@ class TaskStateManager:
 
     @staticmethod
     def _preserve_stale_video_submission(conn, row, now: str) -> bool:
-        if row["task_type"] != "freezone_video_gen" or row["status"] != "running":
+        if row["task_type"] not in {"freezone_video_gen", "single_video"} or row["status"] != "running":
             return False
         result = json.loads(row["result_json"])
         metadata = result.get("task_metadata") if isinstance(result, dict) else None
@@ -1441,6 +1441,10 @@ class TaskStateManager:
             episode=row["episode"],
             beat_num=row["beat_num"],
         )
+        if row["task_type"] == "single_video" and row["beat_num"] is not None:
+            from novelvideo.freezone.video_submission import single_video_job_id
+
+            job_id = single_video_job_id(row["task_id"], row["episode"], row["beat_num"])
         if not job_id or Path(job_id).name != job_id:
             return False
         db_file = conn.execute("PRAGMA database_list").fetchone()["file"]

@@ -18,6 +18,7 @@ from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_jo
 from novelvideo.freezone.video_submission import (
     VideoSubmissionInProgress,
     exclusive_video_job,
+    video_task_coordinates,
 )
 from novelvideo.project_context import resolve_project_context
 from novelvideo.sqlite_schema import ensure_sqlite_schema
@@ -121,12 +122,9 @@ async def _recover(ticket, producer, stop):
         ctx = await resolve_project_context(
             user={"user_id": user_id}, project_id=project_id, required_role="editor"
         )
+        task_type, episode, coordinates = video_task_coordinates(job_id, run_id)
         task = await asyncio.to_thread(
-            get_task_manager().get_task_for_project,
-            ctx,
-            "freezone_video_gen",
-            0,
-            scope=job_id,
+            get_task_manager().get_task_for_project, ctx, task_type, episode, **coordinates
         )
         if not task or task.task_id != run_id or task.status in TERMINAL_TASK_STATUSES:
             await asyncio.to_thread(forget_ticket, run_id)

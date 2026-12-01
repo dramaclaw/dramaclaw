@@ -13,6 +13,7 @@ from novelvideo.freezone.video_submission import (
     VideoSubmissionInProgress,
     exclusive_video_job,
     persist_video_submission,
+    video_task_coordinates,
 )
 from novelvideo.project_context import require_project_home_node, require_project_role
 from novelvideo.utils.state_index_files import read_video_receipt_bytes
@@ -41,42 +42,62 @@ def _authority(admission):
 
 def video_resume_spec(delivery):
     """Derive only the fields needed to poll, deliver and settle the original order."""
-    if (
-        delivery.task_type != _TASK
-        or delivery.admission.billing_principal.kind not in {"platform", "local"}
-    ):
+    if delivery.admission.billing_principal.kind not in {"platform", "local"}:
         return None
     from novelvideo.generators.video_generator import parse_newapi_video_backend
 
     payload = delivery.payload
-    if not parse_newapi_video_backend(payload.get("backend")):
+    if delivery.task_type == "single_video":
+        config = payload.get("config") or {}
+        if not parse_newapi_video_backend(config.get("video_backend")):
+            return None
+        if delivery.scope or delivery.beat_num is None:
+            return None
+        values = {
+            "config": {
+                k: config[k]
+                for k in (
+                    "video_backend",
+                    "prompt",
+                    "video_duration",
+                    "video_mode",
+                    "resolution",
+                    "ratio",
+                )
+                if k in config
+            },
+        }
+    elif delivery.task_type == _TASK:
+        if not parse_newapi_video_backend(payload.get("backend")):
+            return None
+        job_id = payload.get("job_id")
+        if (
+            not isinstance(job_id, str)
+            or not _SAFE_ID.fullmatch(job_id)
+            or job_id != delivery.scope
+        ):
+            raise ValueError("video job does not match its admitted scope")
+        values = {
+            k: payload[k]
+            for k in (
+                "job_id",
+                "backend",
+                "model_id",
+                "catalog_id",
+                "canvas_id",
+                "node_id",
+                "resolution",
+                "duration_seconds",
+                "generation_attempt_id",
+                "product_operation_id",
+                "requested_gen_mode",
+                "image_animate_gif",
+                "prompt",
+            )
+            if k in payload
+        }
+    else:
         return None
-    job_id = payload.get("job_id")
-    if (
-        not isinstance(job_id, str)
-        or not _SAFE_ID.fullmatch(job_id)
-        or job_id != delivery.scope
-    ):
-        raise ValueError("video job does not match its admitted scope")
-    values = {
-        k: payload[k]
-        for k in (
-            "job_id",
-            "backend",
-            "model_id",
-            "catalog_id",
-            "canvas_id",
-            "node_id",
-            "resolution",
-            "duration_seconds",
-            "generation_attempt_id",
-            "product_operation_id",
-            "requested_gen_mode",
-            "image_animate_gif",
-            "prompt",
-        )
-        if k in payload
-    }
     billing = payload.get("billing") or {}
     if billing.get("feature_key"):
         values["billing"] = {"feature_key": billing["feature_key"]}
@@ -89,7 +110,7 @@ def video_resume_spec(delivery):
         "flat": {
             "episode": delivery.episode,
             "beat_num": delivery.beat_num,
-            "scope": job_id,
+            "scope": delivery.scope,
             "queue_kind": delivery.queue_kind,
             "payload": values,
         },
@@ -120,8 +141,9 @@ async def reconcile_freezone_video_job(
     receipt_path = (
         Path(ctx.state_dir) / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
     )
+    task_type, episode, coordinates = video_task_coordinates(job_id, run_task_id)
     task = await asyncio.to_thread(
-        manager.get_task_for_project, ctx, _TASK, 0, scope=job_id
+        manager.get_task_for_project, ctx, task_type, episode, **coordinates
     )
     if (
         task is None
@@ -148,12 +170,14 @@ async def reconcile_freezone_video_job(
                 != (task.metadata or {}).get("video_recovery_digest")
                 or spec.get("root_task_id") != run_task_id
                 or spec.get("project_id") != ctx.project_id
-                or spec["flat"]["scope"] != job_id
-                or spec["flat"]["payload"]["job_id"] != job_id
+                or spec["flat"]["episode"] != episode
+                or spec["flat"]["beat_num"] != coordinates.get("beat_num")
+                or spec["flat"]["scope"] != coordinates.get("scope")
+                or (task_type == _TASK and spec["flat"]["payload"]["job_id"] != job_id)
             ):
                 raise ValueError("video submission lacks a verified recovery binding")
-            if local_recovery_stop is not None:
-                # A local recovery ticket cannot supply new provider evidence.
+            if local_recovery_stop is not None or task_type == "single_video":
+                # Automated recovery can only act on existing provider evidence.
                 # Only the previously accepted job on the current bound route
                 # can be polled, even if the receipt changed after discovery.
                 known = (task.metadata or {}).get("provider_task_id")
@@ -180,14 +204,14 @@ async def reconcile_freezone_video_job(
     signed = await producer.sign_top_level(
         user_id=ctx.requester_user_id,
         root_task_id=run_task_id,
-        task_type=_TASK,
+        task_type=task_type,
         project_id=ctx.project_id,
         payload=flat,
     )
     raw = dict(
         project_id=ctx.project_id,
         requester_user_id=ctx.requester_user_id,
-        task_type=_TASK,
+        task_type=task_type,
         task_envelope_v2=signed.to_dict(),
         **flat,
     )
@@ -199,7 +223,11 @@ async def reconcile_freezone_video_job(
     try:
         with exclusive_video_job(receipt_path):
             if original != read_video_receipt_bytes(receipt_path):
-                return {"status": "pending", "task_id": run_task_id, "attempt_started": False}
+                return {
+                    "status": "pending",
+                    "task_id": run_task_id,
+                    "attempt_started": False,
+                }
             if not receipt.get("task_id"):
                 if receipt.get("state") != "submitting" or not receipt.get("route"):
                     raise ValueError("video job lacks a submitted route")
@@ -236,7 +264,7 @@ async def reconcile_freezone_video_job(
     # Read task state because a duplicate runner or a cancellation can win the
     # race after the receipt has been bound.
     current = await asyncio.to_thread(
-        manager.get_task_for_project, ctx, _TASK, 0, scope=job_id
+        manager.get_task_for_project, ctx, task_type, episode, **coordinates
     )
     if current is None or current.task_id != run_task_id:
         raise ValueError("video reconciliation task identity changed")
