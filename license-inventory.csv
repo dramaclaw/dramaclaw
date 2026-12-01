@@ -324,6 +324,8 @@ frontend/docker/README.md,Elastic-2.0,2026 SuperTale contributors,REUSE.toml agg
 frontend/docker/nginx.conf.template,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/model-picker.e2e.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/model-picker.html,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+frontend/e2e/plain-text-paste.e2e.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+frontend/e2e/plain-text-paste.html,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/playwright.config.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/previz-record.e2e.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/previz.html,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
@@ -2968,6 +2970,7 @@ frontend/src/features/superchat/freezoneChatScopeCache.ts,Elastic-2.0,2026 Super
 frontend/src/features/superchat/live-items.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/src/features/superchat/message-presentation.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/src/features/superchat/message.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+frontend/src/features/superchat/plainTextPaste.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/src/features/superchat/spec-extract.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/src/features/superchat/superchat-panel.tsx,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/src/features/superchat/task-notification-batch.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
