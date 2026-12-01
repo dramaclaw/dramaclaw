@@ -12,3 +12,5 @@ fecafd5eca1704651450f32941430cc6ec48d157:tests/test_workflow_failure_reasons.py:
 
 # Static settlement-review source label passed to defer_model_settlement.
 a4e6358f10d042fc343ceef464b135f8aebdada5:src/novelvideo/generators/video_generator.py:generic-api-key:4146
+# Same label after #1021 was squash-merged into main (new commit, line moved to 4148).
+2145bf0a14ac6208006c51863bc9d32838bd957a:src/novelvideo/generators/video_generator.py:generic-api-key:4148
