@@ -129,7 +129,6 @@ function AspectSizeChip({
   const aspectLabel = nearestAspect.value === 'auto'
     ? t('node.imageGen.aspect.auto')
     : nearestAspect.label;
-  const qualityLabel = t(`node.imageGen.quality.${quality}`, { defaultValue: quality });
 
   return (
     <div className="relative">
@@ -146,7 +145,7 @@ function AspectSizeChip({
         {showQuality && (
           <>
             <span className="text-text-muted/80">·</span>
-            <span>{qualityLabel}</span>
+            <span className="max-w-32 truncate" title={quality}>{quality}</span>
           </>
         )}
         <span className="text-text-muted/80">·</span>
@@ -163,22 +162,23 @@ function AspectSizeChip({
           {showQuality && (
             <>
               <div className={IMAGE_PARAM_LABEL_CLASS}>{t('node.imageGen.param.quality')}</div>
-              <div className={IMAGE_PARAM_ROW_CLASS}>
+              <div className={`${IMAGE_PARAM_ROW_CLASS} flex-wrap`}>
                 {qualityOptions.map((value) => {
-                  const label = t(`node.imageGen.quality.${value}`, { defaultValue: value });
                   const isActive = quality === value;
                   return (
                     <button
                       key={value}
                       type="button"
+                      title={value}
+                      aria-pressed={isActive}
                       onClick={() => onChange({ quality: value })}
-                      className={`${IMAGE_PARAM_BUTTON_BASE_CLASS} flex-1 ${
+                      className={`${IMAGE_PARAM_BUTTON_BASE_CLASS} max-w-full flex-none whitespace-nowrap px-2 ${
                         isActive
                           ? IMAGE_PARAM_ACTIVE_BUTTON_CLASS
                           : IMAGE_PARAM_IDLE_BUTTON_CLASS
                       }`}
                     >
-                      {label}
+                      <span className="truncate">{value}</span>
                     </button>
                   );
                 })}
