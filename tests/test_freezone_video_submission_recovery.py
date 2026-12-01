@@ -391,9 +391,33 @@ def _remember_ticket_in_worker(state_dir, runtime_dir, project, user, run_id, pi
     pipe.recv()  # The parent terminates this worker before it can park.
 
 
+async def _run_one_maintenance_tick(backend, monkeypatch):
+    from novelvideo.freezone import server_workflow_index, workflow_recovery
+
+    recover = backend.recover_video_history_tickets
+
+    async def stop_after_recovery():
+        await recover()
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server_workflow_index, "sweep_server_workflow_runs", AsyncMock())
+        patch.setattr(workflow_recovery, "sweep_workflow_recovery", AsyncMock())
+        patch.setattr(backend, "recover_video_history_tickets", stop_after_recovery)
+        with pytest.raises(asyncio.CancelledError):
+            await server_workflow_index.run_server_workflow_sweeper()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "restart_at", ["after_parking", "before_parking", "registration_locked"]
+    "restart_at",
+    [
+        "after_parking",
+        "before_parking",
+        "registration_locked",
+        "accepted_poll",
+        "accepted_no_node",
+    ],
 )
 async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
     monkeypatch, tmp_path, restart_at
@@ -466,6 +490,8 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             video_submission_version=1,
         ),
     )
+    if restart_at == "accepted_no_node":
+        flat["payload"].pop("node_id")
     signed = await producer.sign_top_level(
         user_id="u",
         root_task_id=task.task_id,
@@ -510,6 +536,8 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
                     "SELECT job_id FROM tickets WHERE run_task_id=?", (task.task_id,)
                 ).fetchone()
             )
+        if restart_at in {"accepted_poll", "accepted_no_node"}:
+            return {"id": "upstream-1"}
         raise TimeoutError("lost reply")
 
     submit.side_effect = submit_without_response
@@ -536,6 +564,12 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             == "failed"
         )
         return
+    if restart_at in {"accepted_poll", "accepted_no_node"}:
+        poll.side_effect = [
+            TimeoutError("provider read timed out"),
+            {"data": {"status": "running", "id": "upstream-1"}},
+            poll.return_value,
+        ]
     outcome = await asyncio.to_thread(
         run_project_task_core_sync, delivery, ctx, manager, run_task_id=task.task_id
     )
@@ -548,6 +582,68 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     assert manager.count_active_tasks_for_project_user_lane(ctx, " Video ") == 0
     path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "job.json"
     receipt = json.loads(path.read_text())
+    if restart_at in {"accepted_poll", "accepted_no_node"}:
+        assert row.metadata["reason"] == "accepted_poll_incomplete"
+        assert receipt["task_id"] == "upstream-1"
+        backend = ports.get_task_backend()
+        if restart_at == "accepted_poll":
+            for suspect in (
+                {**receipt, "task_id": "different-order"},
+                {**receipt, "state": "submitting"},
+                {k: v for k, v in receipt.items() if k != "task_id"},
+                {**receipt, "resume": {**receipt["resume"], "project_id": "other"}},
+            ):
+                path.write_text(json.dumps(suspect))
+                await _run_one_maintenance_tick(backend, monkeypatch)
+                assert poll.await_count == 1 and submit.await_count == 1
+                assert (
+                    manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+                    == "running"
+                )
+                with video_history._connect() as conn:
+                    conn.execute(
+                        "UPDATE tickets SET due=0 WHERE run_task_id=?", (task.task_id,)
+                    )
+            path.write_text(json.dumps(receipt))
+        if restart_at == "accepted_no_node":
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    video,
+                    "create_video_generator",
+                    Mock(side_effect=ValueError("no gateway key")),
+                )
+                await _run_one_maintenance_tick(backend, monkeypatch)
+            assert (
+                manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+                == "running"
+            )
+            assert poll.await_count == 1 and submit.await_count == 1
+            with video_history._connect() as conn:
+                conn.execute(
+                    "UPDATE tickets SET due=0 WHERE run_task_id=?", (task.task_id,)
+                )
+        # First sweep sees a running upstream job and returns the worker slot.
+        await _run_one_maintenance_tick(backend, monkeypatch)
+        assert poll.await_count == 2 and submit.await_count == 1
+        assert (
+            manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+            == "running"
+        )
+        with video_history._connect() as conn:
+            conn.execute(
+                "UPDATE tickets SET due=0 WHERE run_task_id=?", (task.task_id,)
+            )
+        await _run_one_maintenance_tick(backend, monkeypatch)
+        recovered = manager.get_task_for_project(ctx, task_type, 0, scope="job")
+        assert recovered.status == "completed"
+        assert Path(recovered.result["output_path"]).read_bytes() == b"archived-video"
+        assert poll.await_count == 3 and submit.await_count == 1
+        assert all(
+            call.args[0].endswith("/video/generations/upstream-1")
+            for call in poll.await_args_list
+        )
+        assert video_history._claim_due() == []
+        return
     args = dict(
         ctx=ctx,
         run_task_id=task.task_id,
@@ -696,19 +792,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         patch.setattr(history, "_history_write_lock", release_after_contention)
         restarted = InlineTaskBackend(producer=producer)
         monkeypatch.setitem(registry._PORTS, "task_backend", restarted)
-        from novelvideo.freezone import server_workflow_index
-
-        # Exercise the production maintenance entry point once after restart.
-        # Cancellation leaves the ordinary event loop and worker sleeps intact.
-        async def stop_after_recovery(*args, **kwargs):
-            await recover()
-            raise asyncio.CancelledError
-
-        patch.setattr(server_workflow_index, "sweep_server_workflow_runs", AsyncMock())
-        recover = restarted.recover_video_history_tickets
-        patch.setattr(restarted, "recover_video_history_tickets", stop_after_recovery)
-        with pytest.raises(asyncio.CancelledError):
-            await server_workflow_index.run_server_workflow_sweeper()
+        await _run_one_maintenance_tick(restarted, patch)
     assert (
         manager.get_task_for_project(ctx, task_type, 0, scope="job").status
         == "completed"

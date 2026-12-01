@@ -798,6 +798,7 @@ def run_project_task_core_sync(
     *,
     run_task_id: str,
     metadata: dict[str, Any] | None = None,
+    local_video_poll_once: bool = False,
 ) -> dict[str, Any]:
     if type(delivery) is not VerifiedTaskDelivery:
         raise InvalidTaskEnvelope() from None
@@ -852,6 +853,8 @@ def run_project_task_core_sync(
         if recovery is not None:
             require_project_home_node(ctx, operation="run state-backed Freezone video")
             envelope["__video_resume"] = recovery
+            if local_video_poll_once:
+                envelope["__local_video_poll_once"] = True
             run_metadata["video_recovery_digest"] = video_resume_digest(recovery)
     try:
         feature_settlement_resolution = asyncio.run(

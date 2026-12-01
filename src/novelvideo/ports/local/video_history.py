@@ -1,4 +1,4 @@
-"""Local tickets for delivered videos waiting for their canvas history projection."""
+"""Local recovery tickets for ordinary accepted video jobs and their delivery."""
 
 from __future__ import annotations
 
@@ -105,7 +105,13 @@ async def _recover(ticket, producer):
             receipt = json.loads(await asyncio.to_thread(receipt_path.read_bytes))
         except FileNotFoundError:
             return  # An early ticket does not prove the provider has accepted anything.
-        if receipt.get("delivery_state") != "completed":
+        if (
+            not isinstance(receipt, dict)
+            or receipt.get("state") == "submitting"
+            or not isinstance(receipt.get("task_id"), str)
+            or not receipt["task_id"]
+            or not isinstance(receipt.get("route"), str)
+        ):
             return
         result = await reconcile_freezone_video_job(
             ctx=ctx,
@@ -114,6 +120,7 @@ async def _recover(ticket, producer):
             provider_task_id=receipt["task_id"],
             route_fingerprint=receipt["route"],
             producer=producer,
+            local_poll_only=True,
         )
         if result["status"] in TERMINAL_TASK_STATUSES:
             await asyncio.to_thread(forget_ticket, run_id)

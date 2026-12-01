@@ -969,6 +969,8 @@ async def _run_freezone_video_gen_async(
             "__video_resume"
         ):
             trusted_kwargs.update(submission_kwargs)
+            if envelope.get("__local_video_poll_once"):
+                trusted_kwargs["poll_once"] = True
 
     try:
         out_path = await video_leaf(

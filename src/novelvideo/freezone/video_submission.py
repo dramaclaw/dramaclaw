@@ -81,8 +81,7 @@ def exclusive_video_job(path: Path):
 async def _register_local_history_ticket(path, context, kwargs):
     if context is None or context.billing_principal.kind != "local":
         return
-    spec = kwargs.get("video_resume") or {}
-    if not spec.get("flat", {}).get("payload", {}).get("node_id"):
+    if not kwargs.get("video_resume"):
         return
     from novelvideo.ports import get_task_backend
 

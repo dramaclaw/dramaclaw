@@ -789,6 +789,7 @@ async def run_trusted_freezone_video_gen(
     accepted_job_receipt: Path | None = None,
     allow_new_video_submission: bool = True,
     video_resume: dict | None = None,
+    poll_once: bool = False,
 ) -> Path:
     """Run the Freezone video leaf without losing its verified egress context."""
 
@@ -810,14 +811,21 @@ async def run_trusted_freezone_video_gen(
         for item in (reference_items or [])
         if str(item.get("path") or "").strip()
     ]
-    generator = create_video_generator(
-        backend=backend,
-        resolution=resolution,
-        generate_audio=generate_audio,
-        model_params=model_params,
-        request_schema=request_schema,
-        egress_context=egress_context,
-    )
+    try:
+        generator = create_video_generator(
+            backend=backend,
+            resolution=resolution,
+            generate_audio=generate_audio,
+            model_params=model_params,
+            request_schema=request_schema,
+            egress_context=egress_context,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        if not poll_once or accepted_job_receipt is None:
+            raise
+        from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+        raise VideoSubmissionUnknown(accepted_job_receipt, "poll_configuration_unavailable") from exc
     first_image = next((ref for ref in references if ref.type == "image"), None)
     generate_kwargs: dict[str, Any] = {
         "image_path": first_image.path if first_image is not None else None,
@@ -852,6 +860,8 @@ async def run_trusted_freezone_video_gen(
             allow_new_video_submission=allow_new_video_submission,
             video_resume=video_resume,
         )
+        if poll_once:
+            generate_kwargs.update(max_polls=1, poll_interval=0)
     if audio_setting:
         generate_kwargs["audio_setting"] = audio_setting
     result = await generator.generate(**generate_kwargs)

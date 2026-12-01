@@ -104,6 +104,7 @@ async def reconcile_freezone_video_job(
     route_fingerprint: str,
     provider_request_id: str = "",
     producer,
+    local_poll_only: bool = False,
 ) -> dict:
     """Called by the privileged home consumer after it verifies the order and provider evidence."""
     from novelvideo.ports import get_task_envelope_consumer
@@ -150,6 +151,17 @@ async def reconcile_freezone_video_job(
                 or spec["flat"]["payload"]["job_id"] != job_id
             ):
                 raise ValueError("video submission lacks a verified recovery binding")
+            if local_poll_only:
+                # A local recovery ticket cannot supply new provider evidence.
+                # Only the previously accepted job on the current bound route
+                # can be polled, even if the receipt changed after discovery.
+                known = (task.metadata or {}).get("provider_task_id")
+                if (
+                    receipt.get("state") == "submitting"
+                    or receipt.get("task_id") != provider_task_id
+                    or (known and known != provider_task_id)
+                ):
+                    return {"status": "pending", "task_id": run_task_id}
             if receipt.get("task_id") and receipt["task_id"] != provider_task_id:
                 raise ValueError("provider task conflicts with the recorded acceptance")
             if task.status in {"completed", "failed", "cancelled"}:
@@ -206,6 +218,7 @@ async def reconcile_freezone_video_job(
         ctx,
         manager,
         run_task_id=run_task_id,
+        local_video_poll_once=local_poll_only,
     )
     # Read task state because a duplicate runner or a cancellation can win the
     # race after the receipt has been bound.
