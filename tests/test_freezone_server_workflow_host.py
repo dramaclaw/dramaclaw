@@ -1059,15 +1059,18 @@ async def test_host_projects_ordinary_video_receipt_wait_only(host, monkeypatch,
 
 
 @pytest.mark.parametrize("evidence,expected", [
-    ("delivered", "completed"), ("legacy_history", "completed"), ("provider_failed", "failed"),
+    ("delivered", "completed"), ("legacy_history", "completed"), ("deleted_history", None),
+    ("provider_failed", "failed"),
     ("expired_refund", "failed"), ("missing_media", None), ("wrong_node", None), ("bare_file", None),
     ("truncated", None), ("wrong_root", None), ("corrupt", None),
 ])
-async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, evidence, expected):
+async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, caplog, evidence, expected):
     from task_context_helper import task_context
     from novelvideo.api import freezone_server_workflow_host as host_module
     from novelvideo.freezone import server_workflow_index as index
-    from novelvideo.freezone.history import append_generation_history, build_node_history_record
+    from novelvideo.freezone.history import (
+        append_generation_history, build_node_history_record, delete_generation_history_record,
+    )
     from novelvideo.freezone.paths import outputs_dir
     from novelvideo.task_identity import project_task_state_key
     from novelvideo.task_state import TaskStateManager
@@ -1104,13 +1107,22 @@ async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, evid
             }},
         }))
     output = outputs_dir(ctx.output_dir, task_type) / f"{job_id}.mp4"
-    if evidence in {"delivered", "wrong_node", "bare_file", "legacy_history", "truncated", "wrong_root", "corrupt"}:
+    if evidence in {"delivered", "wrong_node", "bare_file", "legacy_history", "deleted_history",
+                    "truncated", "wrong_root", "corrupt"}:
         output.parent.mkdir(parents=True)
         output.write_bytes(b"tampered media" if evidence == "corrupt" else b"archived media")
-    if evidence == "legacy_history":
-        append_generation_history(project_dir=ctx.output_dir, canvas_id="default", node_id="node",
-            record=build_node_history_record(task_type=task_type, task_key=key, job_id=job_id,
-                media_type="video", status="completed", result={"job_id": job_id}))
+    if evidence in {"legacy_history", "deleted_history"}:
+        history_scope = dict(project_dir=ctx.output_dir, canvas_id="default", node_id="node")
+        record = build_node_history_record(
+            task_type=task_type, task_key=key, job_id=job_id,
+            media_type="video", status="completed", result={"job_id": job_id},
+        )
+        append_generation_history(**history_scope, record=record)
+        append_generation_history(**history_scope, record={**record, "id": "later", "job_id": "other"})
+        caplog.set_level("INFO", logger="novelvideo.freezone.history")
+        if evidence == "deleted_history":
+            assert delete_generation_history_record(**history_scope, record_id=record["id"])
+            assert output.is_file()
     run = {"canvas_id": "default", "actions": [item], "metadata": {}}
     assert index._waiting_for_video_receipt(ctx, run, manager) is (expected is None)
     projected = await host.task_status({**item, "awaiting_reconciliation": True})
@@ -1121,6 +1133,10 @@ async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, evid
         legacy = {k: item[k] for k in ("task_key", "task_type", "job_id", "node_id")}
         assert await host.task_status(legacy) == projected
         assert "video-job.mp4" in projected["result"]["output_url"]
+    if evidence == "legacy_history":
+        scans = [r.getMessage() for r in caplog.records if r.name == "novelvideo.freezone.history"
+                 and "stage=history_scan" in r.getMessage()]
+        assert scans and all("scan_records=1 " in message for message in scans)
     if evidence == "bare_file":
         # A queue binding alone must still allow pre-submission recovery.
         assert await host.task_status(item) is None

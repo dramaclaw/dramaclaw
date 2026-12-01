@@ -2,9 +2,10 @@
 
 import json
 import re
+from contextlib import closing
 from pathlib import Path
 
-from novelvideo.freezone.history import read_generation_history
+from novelvideo.freezone.history import iter_canvas_history_records
 from novelvideo.freezone.paths import outputs_dir
 from novelvideo.task_identity import project_task_state_key
 from novelvideo.utils.ref_image_hash import file_sha256
@@ -12,16 +13,15 @@ from novelvideo.utils.ref_image_hash import file_sha256
 
 def _history_confirms_job(project_dir, canvas_id, action):
     # Earlier workers recorded successful deliveries in per-node history.
-    records = read_generation_history(
-        project_dir=project_dir, canvas_id=canvas_id, node_id=action["node_id"], limit=0,
-    )
-    return any(
-        record.get("status") == "completed" and record.get("media_type") == "video"
-        and record.get("canvas_id") == canvas_id
-        and all(record.get(k) == action[k] for k in ("node_id", "task_key", "task_type", "job_id"))
-        and (record.get("result") or {}).get("job_id") == action["job_id"]
-        for record in records
-    )
+    records = iter_canvas_history_records(project_dir, canvas_id, node_ids=[action["node_id"]])
+    with closing(records):
+        return any(
+            record.get("status") == "completed" and record.get("media_type") == "video"
+            and record.get("canvas_id") == canvas_id
+            and all(record.get(k) == action[k] for k in ("node_id", "task_key", "task_type", "job_id"))
+            and (record.get("result") or {}).get("job_id") == action["job_id"]
+            for record in records
+        )
 
 
 def _bound_receipt(ctx, canvas_id, action):
