@@ -7077,6 +7077,7 @@
         "modelUnsupported": "当前模型不支持全能参考，请切换模型或改用其它生成模式。"
       },
       "generation": {
+        "awaitingReceipt": "正在核对视频提交结果，请等待原任务回执，无需再次提交。",
         "noResult": "视频生成未返回结果",
         "failed": "视频生成失败",
         "missingKeyframe": "缺少可用的首帧或尾帧图片，请检查视频节点的图片连线",

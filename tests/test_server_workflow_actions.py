@@ -89,7 +89,7 @@ class FakeHost:
         return response
 
     async def task_status(self, task):
-        assert task == self.task
+        assert all(task[k] == v for k, v in self.task.items())
         return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
     async def job_result(self, task):
@@ -1661,3 +1661,36 @@ async def test_image_outcome_reports_unapplied_auto_commit(setup_runner):
     assert result['status'] == 'completed'
     assert result['output']['auto_commit_not_applied'] is True
     assert all('commit' not in request['path'] for request in host.requests)
+
+
+@pytest.mark.parametrize("upscale", [False, True])
+async def test_video_reconciliation_keeps_canvas_busy_and_observes_original_receipt(setup_runner, upscale):
+    host, _, run, _, accepted = setup_runner
+    video_host(host, upscale=upscale)
+    host.statuses = [{"status": "running", "awaiting_reconciliation": True}]
+    assert await run("generate_video") == {"status": "awaiting_reconciliation"}
+    assert accepted == [host.task]
+    assert host.data["isGenerating"] and host.data["generationOwner"] == "server"
+    assert host.data["generationTaskKey"] == host.task["task_key"]
+    assert not host.data.get("generationError")
+
+    # A worker may exit before persisting the workflow's wait phase. A later
+    # canvas edit must not hide the already accepted task or force a fresh POST.
+    host.data["count"] = 2
+    read_status = host.task_status
+
+    async def original_job_status(task):
+        # A collected snapshot is visible only through the per-node receipt.
+        return await read_status(task) if task.get("node_id") == "n" else None
+
+    host.task_status = original_job_status
+    assert await run("generate_video", existing_task=host.task) == {"status": "awaiting_reconciliation"}
+    parked = {**host.task, "awaiting_reconciliation": True}
+    host.statuses = [None]
+    host.data["prompt"] = ""
+    assert await run("generate_video", existing_task=parked) == {"status": "awaiting_reconciliation"}
+    host.statuses = [{"status": "completed", "result": {"output_url": VIDEO_URL}}]
+    outcome = await run("generate_video", existing_task=parked)
+    assert outcome["artifact"] == {"output_url": VIDEO_URL}
+    assert len(host.requests) == 1
+    assert_cleared(host)

@@ -95,15 +95,9 @@ def _start_server_workflow_sweeper(application: FastAPI) -> None:
     from novelvideo.freezone.server_workflow_index import run_server_workflow_sweeper
     from novelvideo.ports import get_project_registry
 
-    from novelvideo.ports.project import ProjectRegistry
+    from novelvideo.ports.project import workflow_recovery_project_pager
 
-    list_page = getattr(get_project_registry(), "list_workflow_recovery_projects", None)
-    if not callable(list_page) or getattr(list_page, "__func__", None) is ProjectRegistry.list_workflow_recovery_projects:
-        raise RuntimeError(
-            "ProjectRegistry must implement list_workflow_recovery_projects(after=..., limit=...) "
-            "before workflow recovery can start"
-        )
-
+    workflow_recovery_project_pager(get_project_registry())
     application.state.server_workflow_sweeper = asyncio.create_task(
         run_server_workflow_sweeper(), name="server-workflow-sweeper",
     )

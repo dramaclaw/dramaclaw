@@ -173,7 +173,8 @@ def test_index_corrupt_file_and_idempotent_registration(indexed):
 
 
 @pytest.mark.asyncio
-async def test_app_sweeper_lifecycle(monkeypatch):
+@pytest.mark.parametrize("legacy_registry", [False, True])
+async def test_app_sweeper_lifecycle(monkeypatch, legacy_registry):
     from novelvideo.api import app
     from novelvideo.freezone import server_workflow_index as index
 
@@ -190,7 +191,10 @@ async def test_app_sweeper_lifecycle(monkeypatch):
     application = FastAPI()
     from novelvideo import ports
     from novelvideo.ports.local.project import SQLiteProjectRegistry
-    monkeypatch.setattr(ports, "get_project_registry", SQLiteProjectRegistry)
+    from unittest.mock import AsyncMock
+    registry = (SimpleNamespace(list_local_recovery_projects=AsyncMock(return_value=[]))
+                if legacy_registry else SQLiteProjectRegistry())
+    monkeypatch.setattr(ports, "get_project_registry", lambda: registry)
     app._start_server_workflow_sweeper(application)
     await asyncio.wait_for(entered.wait(), 2)
     await app._stop_server_workflow_sweeper(application)

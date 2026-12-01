@@ -27,6 +27,7 @@ from novelvideo.freezone.agent_product_operations import (
     read_agent_product_operation,
 )
 from novelvideo.ports import get_project_registry
+from novelvideo.ports.project import workflow_recovery_project_pager
 from novelvideo.project_context import is_record_home_node, resolve_project_context
 from novelvideo.task_state import get_task_manager, parse_task_timestamp
 
@@ -513,10 +514,10 @@ async def recover_project(record, *, now: float) -> None:
 
 async def sweep_workflow_recovery() -> None:
 
-    registry = get_project_registry()
+    page = workflow_recovery_project_pager(get_project_registry())
     after = ""
     while True:
-        records = await registry.list_workflow_recovery_projects(after=after, limit=BATCH_SIZE)
+        records = await page(after=after, limit=BATCH_SIZE)
         for record in records:
             try:
                 await recover_project(record, now=time.time())

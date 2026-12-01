@@ -799,6 +799,22 @@ async def _enqueue_claimed_workflow_media(
         if run is None or run.get("status") != "running":
             raise HTTPException(409, "workflow run is no longer active")
         if not claim["created"]:
+            if task_type == "freezone_video_gen":
+                from novelvideo.freezone.workflow_video_receipts import archived_video_status
+
+                action = next((row for row in run["actions"] if row["node_id"] == node_id
+                               and row["job_id"] == job_id and row["task_key"] == task_key), None)
+                if action is None:
+                    raise HTTPException(409, "workflow media task claim changed")
+                archived = await asyncio.to_thread(
+                    archived_video_status, ctx, canvas_id, action, get_task_manager(),
+                    include_pending=True,
+                )
+                if archived:
+                    return _project_job_response(
+                        ctx=ctx, task_type=task_type, job_id=job_id, backend="archive", queue=None,
+                        task_id=action.get("receipt_task_id") or archived.get("receipt_task_id"),
+                    )
             age = time.time() - float(claim["claimed_at"] or 0)
             if age < 10:
                 raise HTTPException(503, "workflow media submission is still starting")
@@ -834,6 +850,7 @@ async def _enqueue_claimed_workflow_media(
             job_id=job_id,
             task_type=task_type,
             task_key=task_key,
+            receipt_task_id=(queued.task_state.task_id if task_type == "freezone_video_gen" else None),
         )
         await _cancel_claimed_media_if_run_cancelled(
             ctx=ctx,

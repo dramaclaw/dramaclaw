@@ -6054,6 +6054,61 @@ async def _submit_server_media(
     )
 
 
+async def test_video_enqueue_binds_original_task_before_driver_observes_it(server_media, monkeypatch):
+    from novelvideo.api.routes import freezone as routes
+    from novelvideo.freezone import workflow_runs as store
+
+    s = server_media
+    run = store.create_workflow_run(
+        project_dir=s.scope["project_dir"], project_id="project", canvas_id="video",
+        owner_kind="server", actions=[{"node_id": "n", "action": "generate_video",
+                                      "generation_attempt_id": "attempt-1"}],
+    )
+    with store.server_workflow_media_link({**s.link, "run_id": run["run_id"]}):
+        accepted = await _submit_server_media(s, task_type="freezone_video_gen", canvas_id="video")
+    scope = dict(project_dir=s.scope["project_dir"], run_id=run["run_id"], canvas_id="video")
+    action = store.read_workflow_run(**scope)["actions"][0]
+    assert action["job_id"] == accepted["data"]["job_id"]
+    assert action["receipt_task_id"] == accepted["data"]["task_id"]
+    # An enqueue that never reached the provider may still be recovered using
+    # the existing claim timeout. Bind only the newly reserved task generation.
+    s.tasks.clear()
+    monkeypatch.setattr(store.time, "time", lambda: action["media_claimed_at"] + 20)
+    s.ctx.output_dir = s.scope["project_dir"] / "output"
+    receipt = s.ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{action['job_id']}.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({
+        "route": "r", "state": "submitting", "resume": {
+            "root_task_id": action["receipt_task_id"], "project_id": s.ctx.project_id,
+            "flat": {"scope": action["job_id"], "payload": {
+                "job_id": action["job_id"], "canvas_id": "video", "node_id": "n",
+            }},
+        },
+    }))
+    with store.server_workflow_media_link({**s.link, "run_id": run["run_id"]}):
+        replay = await _submit_server_media(s, task_type="freezone_video_gen", canvas_id="video")
+    assert replay["data"]["job_id"] == action["job_id"]
+    assert len(s.enqueued) == 1
+
+    # Without the external submission intent the original queue claim can be retried.
+    receipt.unlink()
+    backend = routes.get_task_backend()
+
+    async def reserve_new_task(*args, **kwargs):
+        result = await backend.enqueue_project_task(*args, **kwargs)
+        result.task_state.task_id = "new-task"
+        return result
+
+    monkeypatch.setattr(routes, "get_task_backend", lambda: SimpleNamespace(
+        enqueue_project_task=reserve_new_task,
+    ))
+    with store.server_workflow_media_link({**s.link, "run_id": run["run_id"]}):
+        recovered = await _submit_server_media(s, task_type="freezone_video_gen", canvas_id="video")
+    action = store.read_workflow_run(**scope)["actions"][0]
+    assert action["job_id"] == recovered["data"]["job_id"] == accepted["data"]["job_id"]
+    assert action["receipt_task_id"] == "new-task"
+
+
 async def test_server_media_enqueue_replay_and_stale_recovery(server_media, monkeypatch):
     from novelvideo.freezone import workflow_runs as store
 

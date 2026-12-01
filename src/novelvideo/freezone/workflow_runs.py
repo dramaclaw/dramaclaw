@@ -73,6 +73,7 @@ NODE_PHASES = {
     "generating",
     "syncing_result",
     "retrying",
+    "awaiting_reconciliation",
 }
 RESUMABLE_RUN_STATUSES = {"running", "failed", "interrupted"}
 RESUMABLE_ACTION_STATUSES = {"pending", "running", "failed", "blocked"}
@@ -128,6 +129,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     updated_at           TEXT NOT NULL,
     completed_at         TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_active_project
+ON workflow_runs(project_id) WHERE status = 'running';
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_canvas_created
 ON workflow_runs(canvas_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_canvas_status
@@ -180,6 +183,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_actions (
     task_key             TEXT,
     task_type            TEXT,
     job_id               TEXT,
+    receipt_task_id      TEXT,
     retry_count          INTEGER NOT NULL DEFAULT 0,
     artifact_status      TEXT,
     recipe_id            TEXT,
@@ -504,6 +508,7 @@ def _connect(project_dir: Path):
                     "media_claimed_at",
                     "media_claim_retry_count",
                     "failure_signal",
+                    "receipt_task_id",
                 ):
                     if column not in columns:
                         column_type = {
@@ -585,9 +590,10 @@ def _action_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "error_fingerprint",
         "user_error",
         "artifact_status",
+        "receipt_task_id",
     ):
-        if row[field] is not None:
-            action[field] = row[field]
+        if optional.get(field) is not None:
+            action[field] = optional[field]
     if row["retryable"] is not None:
         action["retryable"] = bool(row["retryable"])
     if signal := _decode_metadata(optional.get("failure_signal")):
@@ -694,8 +700,8 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
                 error_fingerprint, user_error, task_key, task_type, job_id,
                 retry_count, artifact_status, recipe_id, recipe_version,
                 generation_attempt_id, product_operation_id,
-                media_request_fingerprint, media_claimed_at, failure_signal
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                media_request_fingerprint, media_claimed_at, failure_signal, receipt_task_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id, node_id, action) DO UPDATE SET
                 sequence_no = excluded.sequence_no,
                 status = excluded.status,
@@ -708,6 +714,7 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
                 error_fingerprint = excluded.error_fingerprint,
                 user_error = excluded.user_error,
                 failure_signal = excluded.failure_signal,
+                receipt_task_id = excluded.receipt_task_id,
                 task_key = excluded.task_key,
                 task_type = excluded.task_type,
                 job_id = excluded.job_id,
@@ -754,6 +761,7 @@ def _write_run(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
                     if item["status"] == "failed" and (signal := item.get("failure_signal"))
                     else None
                 ),
+                item.get("receipt_task_id"),
             ),
         )
 
@@ -1065,11 +1073,12 @@ def bind_workflow_media_task(
     job_id: str,
     task_type: str,
     task_key: str,
+    receipt_task_id: str | None = None,
 ) -> None:
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = conn.execute(
-            """SELECT task_key FROM workflow_run_actions
+            """SELECT task_key, receipt_task_id FROM workflow_run_actions
                WHERE run_id = ? AND node_id = ? AND COALESCE(product_operation_id, '') = ?
                  AND media_request_fingerprint IS NOT NULL AND job_id = ?
                  AND task_type = ?
@@ -1080,13 +1089,15 @@ def bind_workflow_media_task(
                  ))""",
             (run_id, node_id, operation_id, job_id, task_type, operation_id),
         ).fetchone()
-        if current is None or current["task_key"] not in (None, task_key):
+        if (current is None or current["task_key"] not in (None, task_key)
+                or (receipt_task_id and current["receipt_task_id"] not in (None, receipt_task_id))):
             raise ValueError("workflow media task claim changed")
         conn.execute(
-            """UPDATE workflow_run_actions SET task_key = ?
+            """UPDATE workflow_run_actions
+               SET task_key = ?, receipt_task_id = COALESCE(receipt_task_id, ?)
                WHERE run_id = ? AND node_id = ? AND COALESCE(product_operation_id, '') = ?
                  AND job_id = ? AND task_type = ?""",
-            (task_key, run_id, node_id, operation_id, job_id, task_type),
+            (task_key, receipt_task_id, run_id, node_id, operation_id, job_id, task_type),
         )
 
 
@@ -1103,7 +1114,7 @@ def renew_workflow_media_claim(
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
         updated = conn.execute(
-            """UPDATE workflow_run_actions SET media_claimed_at = ?
+            """UPDATE workflow_run_actions SET media_claimed_at = ?, receipt_task_id = NULL
                WHERE run_id = ? AND node_id = ? AND COALESCE(product_operation_id, '') = ?
                  AND job_id = ? AND media_claimed_at = ?
                  AND status IN ('pending', 'running')
@@ -1167,7 +1178,7 @@ def reclaim_failed_workflow_media_action(
         claimed_at = time.time()
         conn.execute(
             """UPDATE workflow_run_actions
-               SET job_id = ?, task_key = ?, media_claimed_at = ?,
+               SET job_id = ?, task_key = ?, media_claimed_at = ?, receipt_task_id = NULL,
                    media_claim_retry_count = retry_count
                WHERE run_id = ? AND node_id = ? AND action = ?""",
             (
@@ -1382,6 +1393,18 @@ def acquire_server_workflow_run(
         return {"run": payload, "acquired": True, "took_over": took_over}
 
 
+def server_workflow_drive_due(
+    run: dict, current: datetime, lease_seconds: int = WORKFLOW_RUN_LEASE_SECONDS,
+) -> bool:
+    if run["owner_kind"] != "server" or run["status"] != "running":
+        return False
+    expires = _parse_timestamp(run.get("lease_expires_at"))
+    if run.get("runner_id") and (expires is None or expires > current):
+        return False
+    marked = _parse_timestamp(run["metadata"].get("drive_enqueued_at"))
+    return marked is None or current >= marked + timedelta(seconds=lease_seconds)
+
+
 def mark_server_workflow_drive_enqueued(
     *,
     project_dir: Path,
@@ -1396,15 +1419,9 @@ def mark_server_workflow_drive_enqueued(
     with _connect(project_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
         run = _read_run(conn, canvas_id=canvas_id, run_id=run_id)
-        if run is None or run["owner_kind"] != "server" or run["status"] != "running":
-            return None
-        expires = _parse_timestamp(run.get("lease_expires_at"))
-        if run.get("runner_id") and (expires is None or expires > current):
+        if run is None or not server_workflow_drive_due(run, current, lease_seconds):
             return None
         metadata = run["metadata"]
-        marked = _parse_timestamp(metadata.get("drive_enqueued_at"))
-        if marked is not None and current < marked + timedelta(seconds=lease_seconds):
-            return None
         attempt = max(
             int(metadata.get("drive_attempt") or 0),
             int(metadata.get("drive_generation") or 0),
@@ -1454,6 +1471,51 @@ def record_server_workflow_drive_enqueue_failed(
         metadata["drive_enqueue_failures"] = int(metadata.get("drive_enqueue_failures") or 0) + 1
         metadata["drive_last_enqueue_error"] = error_kind
         _write_run(conn, run)
+
+
+def discover_server_run_page(
+    project_dir: Path, *, project_id: str, after_row: int, limit: int,
+) -> tuple[list[dict], int]:
+    """Bound the number of rows read even for projects with a long terminal history."""
+    with _read_connection(project_dir) as conn:
+        if conn is None:
+            return [], 0
+        # Older project databases get their review table on the first write.
+        exclude_held = ""
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_recovery_manual_review'"
+        ).fetchone():
+            exclude_held = """AND NOT EXISTS (
+                SELECT 1 FROM workflow_recovery_manual_review h WHERE h.run_id=workflow_runs.run_id
+            )"""
+        rows = conn.execute(
+            f"""SELECT rowid, run_id, canvas_id, metadata_json
+               FROM workflow_runs WHERE project_id=? AND status='running'
+               AND rowid > ? {exclude_held} ORDER BY rowid LIMIT ?""",
+            (project_id, after_row, limit),
+        ).fetchall()
+    entries = []
+    for _, run_id, canvas_id, raw in rows:
+        metadata = _decode_metadata(raw)
+        requester = metadata.get("requester")
+        if (metadata.get("owner_kind") == "server" and isinstance(requester, dict)
+                and requester.get("user_id") and "username" in requester):
+            entries.append(dict(project_id=project_id, state_dir=str(project_dir),
+                                canvas_id=canvas_id, run_id=run_id, requester=requester,
+                                **({"request_id": metadata["recovery_request_id"]}
+                                   if metadata.get("recovery_request_id") else {})))
+    return entries, rows[-1][0] if len(rows) == limit else 0
+
+
+def mark_server_workflow_prepared(*, project_dir: Path, canvas_id: str, run_id: str) -> bool:
+    with _connect(project_dir) as conn:
+        changed = conn.execute(
+            """UPDATE workflow_runs SET metadata_json=json_set(metadata_json,'$.prepared',1)
+               WHERE canvas_id=? AND run_id=? AND status='running'
+               AND json_extract(metadata_json,'$.owner_kind')='server'""",
+            (canvas_id, run_id),
+        )
+        return changed.rowcount == 1
 
 
 def list_server_workflow_runs_needing_driver(
@@ -1921,6 +1983,11 @@ def update_workflow_run(
                         "claimed workflow media task identity cannot change"
                     )
                 item[field] = value[:256] or None
+            if owner_kind == "server" and update.get("receipt_task_id"):
+                receipt_id = str(update["receipt_task_id"])
+                if item.get("receipt_task_id") not in {None, receipt_id}:
+                    raise WorkflowRunLeaseConflict("video receipt task identity changed")
+                item["receipt_task_id"] = receipt_id
             if "retry_count" in update:
                 try:
                     item["retry_count"] = max(0, min(int(update["retry_count"]), 10))

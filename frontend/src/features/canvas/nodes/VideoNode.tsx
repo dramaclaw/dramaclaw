@@ -819,7 +819,11 @@ export const VideoNode = memo(
       [cameraTemplatesQuery.templates],
     );
     const cameraTemplatesLoading = cameraTemplatesQuery.isLoading;
-    const { isGenerating } = useNodeGenerationTaskState(data);
+    const { isGenerating, task: generationTask } = useNodeGenerationTaskState(data);
+    const awaitingReceipt = (data.generationOwner === "server" && data.videoReceiptPendingJobId
+      && data.videoReceiptPendingJobId === data.generationTaskJobId) || (generationTask?.status === "running"
+      && generationTask.metadata?.error_code === "VIDEO_SUBMISSION_UNKNOWN"
+      && generationTask.metadata?.settlement_status === "awaiting_reconciliation");
     const generationError =
       typeof data.generationError === 'string' ? data.generationError.trim() : '';
     // Only treat as a failure-state once generation has stopped and produced no
@@ -3045,11 +3049,17 @@ export const VideoNode = memo(
                   draggable={false}
                 />
               ) : null}
-              <NodeGenerationOverlay
-                startedAt={data.generationStartedAt ?? null}
-                durationMs={data.generationDurationMs}
-                hasBackground={Boolean(data.previewImageUrl)}
-              />
+              {awaitingReceipt ? (
+                <span role="status" className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-white">
+                  {t("node.videoNode.generation.awaitingReceipt")}
+                </span>
+              ) : (
+                <NodeGenerationOverlay
+                  startedAt={data.generationStartedAt ?? null}
+                  durationMs={data.generationDurationMs}
+                  hasBackground={Boolean(data.previewImageUrl)}
+                />
+              )}
             </div>
           ) : hasGenerationError ? (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-red-300">

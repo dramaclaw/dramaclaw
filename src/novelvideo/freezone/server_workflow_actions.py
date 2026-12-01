@@ -674,6 +674,23 @@ class _ActionExecution:
             self.runner.run_id, self.node_id, mode,
         )
         try:
+            if existing_task:
+                task = {k: existing_task[k] for k in ("task_key", "task_type", "job_id")}
+                parked = existing_task.get("awaiting_reconciliation", False)
+                if existing_task.get("receipt_task_id"):
+                    task["receipt_task_id"] = existing_task["receipt_task_id"]
+                if parked:
+                    task["awaiting_reconciliation"] = True
+                status = None if parked else await self.host.task_status({**task, "node_id": self.node_id})
+                if parked or status is not None:
+                    if not parked:
+                        await self.phase("generating")
+                    result = await self.observe_video_task(
+                        task, data, upscale=task["task_type"] == "freezone_video_upscale",
+                        parked=parked, initial_status=status,
+                    )
+                    kind = result["status"]
+                    return result
             if server_action_refusal("generate_video", node, canvas.get("edges", [])):
                 result = {"status": "failed", "error": "工作流动作 generate_video 需要打开画布运行"}
             elif upscale:
@@ -789,9 +806,28 @@ class _ActionExecution:
                 "phase": "accepted", "task": task,
             }))
         await self.phase("generating")
+        return await self.observe_video_task(task, data, upscale=False)
+
+    async def observe_video_task(self, task, data, *, upscale, parked=False, initial_status=None):
         outcome = await self.wait_task(
-            task, timeout_message="视频生成超时", failed_message="视频生成失败",
+            task, timeout_message="视频生成超时", failed_message="视频增强失败" if upscale else "视频生成失败",
+            park_unknown_video=True, parked=parked, initial_status=initial_status,
         )
+        if outcome["kind"] == "awaiting_reconciliation":
+            await self.patch({"videoReceiptPendingJobId": task["job_id"]})
+            return {"status": "awaiting_reconciliation", **{
+                k: outcome[k] for k in ("receipt_task_id",) if outcome.get(k)
+            }}
+        if upscale:
+            if outcome["kind"] == "completed":
+                result = outcome.get("result") or {}
+                fallback = "" if result.get("output_url") else (await self.host.job_result_url(task) or "")
+                outcome = {"kind": "completed", "result": result or None, "fallbackUrl": fallback}
+            elif outcome.get("timed_out"):
+                outcome = {"kind": "poll_timeout"}
+            elif outcome["kind"] == "cancelled":
+                outcome = {"kind": "failed", "message": "任务已取消"}  # i18n-exempt
+            return await self.video_upscale_outcome(outcome, task)
         if outcome["kind"] == "completed":
             result = outcome.get("result") or {}
             fallback = None
@@ -869,19 +905,7 @@ class _ActionExecution:
         except ServerActionHttpError as exc:
             return await self.video_upscale_outcome({"kind": "failed", "message": str(exc)}, task)
         await self.phase("generating")
-        outcome = await self.wait_task(
-            task, timeout_message="视频生成超时", failed_message="视频增强失败",
-        )
-        if outcome["kind"] == "completed":
-            result = outcome.get("result") or {}
-            fallback = "" if result.get("output_url") else (await self.host.job_result_url(task) or "")
-            outcome = {"kind": "completed", "result": result or None, "fallbackUrl": fallback}
-        elif outcome.get("timed_out"):
-            outcome = {"kind": "poll_timeout"}
-        else:
-            outcome = {"kind": "failed", "message": "任务已取消" if outcome["kind"] == "cancelled"  # i18n-exempt
-                       else outcome["message"]}
-        return await self.video_upscale_outcome(outcome, task)
+        return await self.observe_video_task(task, {}, upscale=True)
 
     async def video_upscale_outcome(self, outcome, task):
         patch = await self.core("video_generation_patch", {
@@ -900,13 +924,22 @@ class _ActionExecution:
             "视频生成超时" if outcome["kind"] == "poll_timeout" else "视频增强失败"
         )}
 
-    async def wait_task(self, task, *, timeout_message, failed_message):
+    async def wait_task(
+        self, task, *, timeout_message, failed_message, park_unknown_video=False, parked=False,
+        initial_status=None,
+    ):
         started = self.runner.monotonic()
+        lookup = {**task, "node_id": self.node_id} if park_unknown_video else task
         while True:
             self.check()
-            if self.runner.monotonic() - started > self.runner.task_timeout_seconds:
-                return {"kind": "failed", "message": timeout_message, "timed_out": True}
-            status = await self.host.task_status(task)
+            try:
+                status = initial_status or await self.host.task_status(lookup)
+                initial_status = None
+            except Exception:
+                if not parked:
+                    raise
+                logger.exception("Parked video receipt lookup deferred job_id=%s", task["job_id"])
+                status = None
             self.check()
             if status:
                 if status["status"] == "completed":
@@ -916,6 +949,11 @@ class _ActionExecution:
                     kind = status["status"]
                     fallback = "任务已取消" if kind == "cancelled" else failed_message
                     return {"kind": kind, "message": status.get("error") or fallback}
+            if parked or (park_unknown_video and status and status.get("awaiting_reconciliation")):
+                return {"kind": "awaiting_reconciliation",
+                        "receipt_task_id": (status or {}).get("receipt_task_id")}
+            if self.runner.monotonic() - started > self.runner.task_timeout_seconds:
+                return {"kind": "failed", "message": timeout_message, "timed_out": True}
             self.check()
             await self.runner.sleep(self.runner.poll_seconds)
 

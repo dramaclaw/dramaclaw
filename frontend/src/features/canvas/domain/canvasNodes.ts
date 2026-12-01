@@ -190,6 +190,7 @@ export interface DepthCaptureState {
 }
 
 export interface VideoNodeData extends NodeDisplayData {
+  videoReceiptPendingJobId?: string | null;
   videoUrl: string | null;
   previewImageUrl?: string | null;
   /**

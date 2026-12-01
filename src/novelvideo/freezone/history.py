@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections import deque
 from collections.abc import Iterator
@@ -354,22 +355,67 @@ class _HistoryScan:
     bytes_read: int = 0
 
 
-def _read_history_file(path: Path, scan: _HistoryScan | None = None) -> Iterator[dict[str, Any]]:
+class HistoryScanLimit(Exception):
+    """A bounded reader could not establish the complete tombstone snapshot."""
+
+
+@dataclass(frozen=True)
+class HistoryScanLimits:
+    file_bytes: int
+    line_bytes: int
+    lines: int
+
+
+# Remember only rejected inode versions, never delivery decisions or history content.
+_rejected_snapshots = deque(maxlen=128)
+_rejected_lock = threading.Lock()
+
+
+def _defer_history_snapshot(version, reason):
+    from novelvideo.freezone.workflow_diagnostics import workflow_log_context
+
+    with _rejected_lock:
+        if version in _rejected_snapshots:
+            raise HistoryScanLimit("snapshot")
+        _rejected_snapshots.append(version)
+    logger.warning("workflow_history stage=history_scan_deferred reason=%s %s",
+                   reason, workflow_log_context())
+    raise HistoryScanLimit(reason)
+
+
+def _read_history_file(
+    path: Path, scan: _HistoryScan | None = None, limits: HistoryScanLimits | None = None,
+) -> Iterator[dict[str, Any]]:
     """Stream a single inode snapshot, applying tombstones anywhere in that snapshot."""
     with ExitStack() as stack:
         try:
             stream = stack.enter_context(path.open("rb"))
         except FileNotFoundError:
             return
-        end = os.fstat(stream.fileno()).st_size
+        info = os.fstat(stream.fileno())
+        end = info.st_size
         if scan is not None:
             scan.files += 1
+        if limits is not None:
+            version = (info.st_dev, info.st_ino, end, info.st_mtime_ns, info.st_ctime_ns, limits)
+            with _rejected_lock:
+                if version in _rejected_snapshots:
+                    raise HistoryScanLimit("snapshot")
+            if end > limits.file_bytes:
+                _defer_history_snapshot(version, "file_bytes")
 
         def rows(*, tombstones_only: bool = False):
             stream.seek(0)
             remaining = end
+            lines = 0
             while remaining:
-                line = stream.readline(remaining)
+                if limits is None:
+                    line = stream.readline(remaining)
+                else:
+                    lines += 1
+                    if lines > limits.lines:
+                        _defer_history_snapshot(version, "lines")
+                    line = stream.readline(min(remaining, limits.line_bytes + 1))
                 if not line:
                     break
                 remaining -= len(line)
@@ -377,6 +423,8 @@ def _read_history_file(path: Path, scan: _HistoryScan | None = None) -> Iterator
                     scan.bytes_read += len(line)
                     if not tombstones_only:
                         scan.records += 1
+                if limits is not None and len(line) > limits.line_bytes:
+                    _defer_history_snapshot(version, "line_bytes")
                 if tombstones_only and b'"_deleted_record_id"' not in line and b"\\u" not in line:
                     continue
                 try:
@@ -475,7 +523,9 @@ def read_canvas_generation_history(
     return heapq.nlargest(limit, records, key=timestamp)
 
 
-def iter_canvas_history_records(project_dir: Path, canvas_id: str, *, node_ids=None):
+def iter_canvas_history_records(
+    project_dir: Path, canvas_id: str, *, node_ids=None, limits: HistoryScanLimits | None = None,
+):
     """Stream retained records; recovery only needs files for admitted actions."""
     from novelvideo.freezone.workflow_diagnostics import workflow_log_context, worker_peak_rss_bytes
 
@@ -490,7 +540,7 @@ def iter_canvas_history_records(project_dir: Path, canvas_id: str, *, node_ids=N
     scan = _HistoryScan()
     try:
         for path in paths:
-            yield from _read_history_file(path, scan)
+            yield from _read_history_file(path, scan, limits)
     finally:
         logger.info(
             "workflow_history stage=history_scan %s scan_files=%d scan_records=%d "

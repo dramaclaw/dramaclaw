@@ -117,3 +117,16 @@ def write_json_atomic(index_path: Path, payload: dict[str, Any]) -> None:
         except FileNotFoundError:
             pass
         raise
+
+
+VIDEO_RECEIPT_MAX_BYTES = 2 * 1024 * 1024
+
+
+def read_video_receipt_bytes(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size > VIDEO_RECEIPT_MAX_BYTES:
+            raise ValueError("Video receipt exceeds size limit")
+        data = stream.read(VIDEO_RECEIPT_MAX_BYTES + 1)
+    if len(data) > VIDEO_RECEIPT_MAX_BYTES:
+        raise ValueError("Video receipt exceeds size limit")
+    return data

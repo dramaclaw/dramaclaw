@@ -9,6 +9,7 @@ import os
 import tempfile
 import time
 import uuid
+from dataclasses import dataclass, field
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -97,7 +98,7 @@ def _write(entries: list[dict]) -> None:
 
 def register_server_workflow_run(
     *, project_id: str, state_dir: str | Path, canvas_id: str, run_id: str, requester: dict,
-    only_if_missing: bool = False,
+    only_if_missing: bool = False, request_id: str | None = None,
 ) -> None:
 
     with _index_lock():
@@ -107,7 +108,8 @@ def register_server_workflow_run(
         entries = [entry for entry in entries if entry["run_id"] != run_id]
         entry = dict(project_id=project_id, state_dir=str(state_dir), canvas_id=canvas_id,
                      run_id=run_id, requester=requester)
-        if request_id := current_request_id():
+        request_id = request_id or current_request_id()
+        if request_id:
             entry["request_id"] = request_id
         entries.append(entry)
         _write(entries)
@@ -145,7 +147,73 @@ async def enqueue_server_workflow_drive(
     )
 
 
-async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=None) -> list[dict]:
+@dataclass
+class RecoveryDiscovery:
+    """A sweep visits at most eight registry projects and 128 workflow rows per project."""
+    after_project: str = ""
+    row_by_project: dict[str, int] = field(default_factory=dict)
+
+    async def find_missing_runs(self, indexed: dict[str, dict]) -> None:
+        from novelvideo.ports.project import workflow_recovery_project_pager
+
+        page = workflow_recovery_project_pager(get_project_registry())
+
+        projects = await asyncio.wait_for(
+            page(after=self.after_project, limit=8),
+            timeout=5,
+        )
+        if not projects:
+            self.after_project = ""
+            return
+        for project in projects:
+            self.after_project = project.id
+            if not is_record_home_node(project) or project.status != "active" or project.purged_at:
+                continue
+            try:
+                entries, cursor = await asyncio.to_thread(
+                    store.discover_server_run_page, Path(project.state_dir), project_id=project.id,
+                    after_row=self.row_by_project.pop(project.id, 0),
+                    limit=128,
+                )
+                for entry in entries:
+                    current = indexed.get(entry["run_id"], {})
+                    if any(current.get(key) != value for key, value in entry.items()):
+                        await asyncio.to_thread(register_server_workflow_run, **entry)
+                if cursor:
+                    self.row_by_project[project.id] = cursor
+            except Exception as exc:
+                log_workflow_error("discover_project", exc, include_message=False)
+
+
+def _waiting_for_video_receipt(ctx, run, task_manager) -> bool:
+    from novelvideo.freezone.server_workflow_driver import workflow_levels
+
+    for level in workflow_levels(run):
+        unfinished = [run["actions"][n] for n in level
+                      if run["actions"][n]["status"] in {"pending", "running"}]
+        if not unfinished:
+            continue
+        if any(item.get("phase") != "awaiting_reconciliation" for item in unfinished):
+            return False
+        tasks = task_manager.get_tasks_for_project(
+            ctx, [item["task_key"] for item in unfinished], include_logs=False,
+        )
+        from novelvideo.freezone.workflow_video_receipts import archived_video_status
+
+        for item in unfinished:
+            snapshot = tasks.get(item["task_key"])
+            if snapshot and (not item.get("receipt_task_id") or snapshot.task_id == item["receipt_task_id"]):
+                if snapshot.status in store.TERMINAL_TASK_STATUSES:
+                    return False
+            elif archived_video_status(ctx, run["canvas_id"], item, task_manager):
+                return False
+        return True
+    return False
+
+
+async def sweep_server_workflow_runs(
+    *, now: datetime | None = None, enqueue=None, discovery: RecoveryDiscovery | None = None,
+) -> list[dict]:
     from novelvideo.project_context import resolve_project_context
     from novelvideo.api.freezone_server_workflow_host import clear_server_generation_markers
     from novelvideo.task_state import get_task_manager
@@ -155,8 +223,15 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
         read_agent_product_operation,
     )
 
+    from novelvideo.api.freezone_server_workflow_start import prepare_server_workflow_run
+
     current = now or datetime.now(timezone.utc)
     results = []
+    try:
+        indexed = await asyncio.to_thread(list_server_workflow_runs)
+        await (discovery or RecoveryDiscovery()).find_missing_runs({e["run_id"]: e for e in indexed})
+    except Exception as exc:
+        log_workflow_error("discover_projects", exc, include_message=False)
     for entry in await asyncio.to_thread(list_server_workflow_runs):
 
         with workflow_execution(request_id=entry.get("request_id") or uuid.uuid5(uuid.NAMESPACE_OID, entry["run_id"]), canvas_id=entry["canvas_id"],
@@ -184,8 +259,8 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                     continue
                 run = await asyncio.to_thread(store.read_workflow_run, **scope)
                 if run is None:
-                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                    results.append(dict(run_id=run_id, action="unregistered"))
+                    removed = await asyncio.to_thread(unregister_server_workflow_run, run_id, expected_entry=entry)
+                    results.append(dict(run_id=run_id, action="unregistered" if removed else "skipped"))
                     continue
                 if run["project_id"] != entry["project_id"]:
                     raise ValueError("server recovery project identity mismatch")
@@ -195,6 +270,9 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                 expiry = run.get("lease_expires_at")
                 expires = datetime.fromisoformat(expiry.replace("Z", "+00:00")) if expiry else None
                 if run.get("runner_id") and expires and expires > current:
+                    results.append(dict(run_id=run_id, action="skipped"))
+                    continue
+                if not terminal and not store.server_workflow_drive_due(run, current):
                     results.append(dict(run_id=run_id, action="skipped"))
                     continue
                 held = await asyncio.to_thread(is_held_for_manual_review, project_dir, run_id=run_id)
@@ -228,6 +306,12 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                     results.append(dict(run_id=run_id, action="skipped"))
                     continue
                 if not terminal:
+                    if await asyncio.to_thread(_waiting_for_video_receipt, ctx, run, get_task_manager()):
+                        results.append(dict(run_id=run_id, action="skipped"))
+                        continue
+                    if not await prepare_server_workflow_run(ctx=ctx, state_dir=project_dir, run=run):
+                        results.append(dict(run_id=run_id, action="skipped"))
+                        continue
                     attempt = await asyncio.to_thread(
                         store.mark_server_workflow_drive_enqueued, **scope, now=current,
                     )
@@ -270,8 +354,8 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
                                        run_id, pending)
                     if any(action.get("product_operation_id") for action in (run or {}).get("actions", [])):
                         await asyncio.to_thread(store.queue_workflow_recovery, **scope)
-                    await asyncio.to_thread(unregister_server_workflow_run, run_id)
-                    results.append(dict(run_id=run_id, action="unregistered"))
+                    removed = await asyncio.to_thread(unregister_server_workflow_run, run_id, expected_entry=entry)
+                    results.append(dict(run_id=run_id, action="unregistered" if removed else "skipped"))
                 else:
                     try:
                         await enqueue_server_workflow_drive(
@@ -303,9 +387,10 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
 
 
 async def run_server_workflow_sweeper(interval_seconds: float = 30.0) -> None:
+    discovery = RecoveryDiscovery()
     while True:
         try:
-            await sweep_server_workflow_runs()
+            await sweep_server_workflow_runs(discovery=discovery)
         except Exception as exc:
             log_workflow_error("server_sweep", exc)
         try:

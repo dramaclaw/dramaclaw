@@ -7217,6 +7217,7 @@
         "modelUnsupported": "Este modelo não suporta referências universais. Mude de modelo ou escolha outro modo de geração."
       },
       "generation": {
+        "awaitingReceipt": "A verificar o pedido de vídeo. Aguarde o resultado original antes de voltar a enviar.",
         "noResult": "A geração de vídeo não devolveu resultados",
         "failed": "A geração de vídeo falhou",
         "faceBlockedMessage": "Os recursos contêm um rosto humano real e foram bloqueados pela política de segurança de conteúdos. Ative abaixo a opção «Revisão de recursos com pessoas reais» e tente novamente (a revisão pode demorar mais tempo e não há garantia de aprovação).",

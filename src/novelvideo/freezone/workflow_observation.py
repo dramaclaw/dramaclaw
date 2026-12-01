@@ -6,6 +6,7 @@ from collections import Counter
 from typing import Any
 
 from novelvideo.freezone.workflow_runs import classify_workflow_error, workflow_error_diagnostics
+from novelvideo.i18n_message import lmsg
 from novelvideo.shared.failure_signals import CONFIGURATION, SERVER_FAULT, sanitize_failure_signal
 from novelvideo.utils.error_redaction import redact_error_detail
 
@@ -161,6 +162,13 @@ def summarize_workflow_run(
         "progress": progress,
         "problems": problems,
         "observation_token": token,
+        **({"waiting_for": "video_submission_reconciliation",
+            "message_code": "node.videoNode.generation.awaitingReceipt",
+            "message": str(lmsg("node.videoNode.generation.awaitingReceipt",
+                                "正在核对视频提交结果，请等待原任务回执，无需再次提交。"))} if (
+                not terminal and any(item.get("phase") == "awaiting_reconciliation"
+                                     and item.get("status") == "running" for item in actions)
+            ) else {}),
         "next_action": (
             "inspect_results"
             if state == "completed"

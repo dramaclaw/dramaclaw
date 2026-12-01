@@ -26,6 +26,7 @@ import { getFreezoneVideoModelsSnapshot } from '@/features/canvas/hooks/useFreez
 import { prefetchFreezoneVideoCameraTemplates } from '@/features/canvas/hooks/useFreezoneVideoCameraTemplates';
 import { VideoNode } from '@/features/canvas/nodes/VideoNode';
 import { useCanvasStore } from '@/stores/canvasStore';
+import { useTaskCenterStore } from '@/task-center/store';
 
 const scope = vi.hoisted(() => ({
   project: '', canvas: 'canvas-7', catalog: [] as ModelOption[],
@@ -285,4 +286,29 @@ describe('VideoNode reports refusals and failed upscales to the subscriber', () 
       requestId: ctx.name, nodeId: 'vid-1', action: 'generate_video', status: 'error', error,
     });
   });
+});
+
+
+it.each([true, false])('shows the original receipt wait with task snapshot present=%s', async (hasSnapshot) => {
+  const node = videoNode({ generationTaskKey: 'video:job', generationOwner: 'server', isGenerating: true,
+    ...(hasSnapshot ? {} : { generationTaskJobId: 'job', videoReceiptPendingJobId: 'job' }),
+  });
+  useCanvasStore.getState().setCanvasData([node], []);
+  const previous = useTaskCenterStore.getState().tasks;
+  useTaskCenterStore.setState({ tasks: new Map(hasSnapshot ? [['video:job', {
+    task_key: 'video:job', task_id: 'task', task_type: 'freezone_video_gen', username: 'u',
+    project: 'p', episode: 0, beat_num: null, scope: 'job', status: 'running', progress: 0,
+    current_task: '', result: null, error: null, logs: [], created_at: '', updated_at: '', completed_at: '',
+    metadata: { error_code: 'VIDEO_SUBMISSION_UNKNOWN', settlement_status: 'awaiting_reconciliation' },
+  }]] : []) });
+  try {
+    const view = render(<QueryClientProvider client={new QueryClient()}>
+      <ReactFlowProvider><TargetNode /></ReactFlowProvider>
+    </QueryClientProvider>);
+    expect(await view.findByText(t('node.videoNode.generation.awaitingReceipt'))).toBeTruthy();
+    expect(view.queryByRole('progressbar')).toBeNull();
+    expect(apiCall).not.toHaveBeenCalled();
+  } finally {
+    useTaskCenterStore.setState({ tasks: previous });
+  }
 });
