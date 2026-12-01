@@ -1925,7 +1925,8 @@ class NewApiVideoError(RuntimeError):
         with_upstream_status(self, status_code)
 
 
-_LOCAL_RECOVERY_GET_TIMEOUT_SECONDS = 10.0
+_STATUS_GET_TIMEOUT_SECONDS = 10.0
+_STATUS_MAX_BYTES = 256 * 1024
 
 
 class NewApiVideoGenerator(VideoGeneratorBase):
@@ -2109,13 +2110,24 @@ class NewApiVideoGenerator(VideoGeneratorBase):
         *,
         headers: dict[str, str] | None = None,
     ) -> dict:
-        async with aiohttp.ClientSession(timeout=self._client_timeout()) as session:
-            async with session.get(url, headers=headers or self.headers) as resp:
-                text = await resp.text()
+        timeout = aiohttp.ClientTimeout(total=_STATUS_GET_TIMEOUT_SECONDS)
+        request_headers = {**(headers or self.headers), "Accept-Encoding": "identity"}
+        async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False) as session:
+            async with session.get(url, headers=request_headers) as resp:
+                if resp.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+                    raise ValueError("Unsupported video status response encoding")
+                if (resp.content_length or 0) > _STATUS_MAX_BYTES:
+                    raise ValueError("Video status response exceeds size limit")
+                body = bytearray()
+                async for chunk in resp.content.iter_chunked(16 * 1024):
+                    if len(body) + len(chunk) > _STATUS_MAX_BYTES:
+                        raise ValueError("Video status response exceeds size limit")
+                    body.extend(chunk)
+                text = body.decode("utf-8-sig")
                 if resp.status < 200 or resp.status >= 300:
                     request_id = self._extract_request_id(text, resp.headers)
                     raise NewApiVideoError(
-                        f"DramaClawAPI task query failed: HTTP {resp.status} - {text}",
+                        f"DramaClawAPI task query failed: HTTP {resp.status} - {text[:1024]}",
                         request_id=request_id,
                         status_code=resp.status,
                     )
@@ -2123,7 +2135,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     return json.loads(text)
                 except json.JSONDecodeError as exc:
                     raise RuntimeError(
-                        f"DramaClawAPI task query returned invalid JSON: {text}"
+                        "DramaClawAPI task query returned invalid JSON"
                     ) from exc
 
     async def _download_video(self, url: str, output_path: str) -> VideoDeliveryReceipt:
@@ -3672,11 +3684,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         headers=request_headers,
                     )
                 else:
-                    timeout = (
-                        _LOCAL_RECOVERY_GET_TIMEOUT_SECONDS if kwargs.get("local_recovery_poll")
-                        else None
-                    )
-                    async with asyncio.timeout(timeout):
+                    async with asyncio.timeout(_STATUS_GET_TIMEOUT_SECONDS):
                         polled = await self._get_json(
                             f"{request_base_url}/video/generations/{task_id}"
                         )

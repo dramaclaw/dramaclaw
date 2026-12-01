@@ -104,6 +104,7 @@ def _append_freezone_video_node_history(
 async def _append_delivered_video_history(receipt_path: Path | None, **fields):
     from novelvideo.freezone.canvas_lock import CanvasLockBusy
     from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+    from novelvideo.utils.state_index_files import read_video_receipt_bytes
 
     if receipt_path is None:
         return _append_freezone_video_node_history(**fields)
@@ -122,7 +123,7 @@ async def _append_delivered_video_history(receipt_path: Path | None, **fields):
     # of the task timeout; the home recovery ticket will retry this projection.
 
     try:
-        provider_task_id = json.loads(receipt_path.read_bytes())["task_id"]
+        provider_task_id = json.loads(read_video_receipt_bytes(receipt_path))["task_id"]
     except (OSError, ValueError, KeyError, TypeError):
         provider_task_id = ""
     raise VideoSubmissionUnknown(
@@ -949,6 +950,8 @@ async def _run_freezone_video_gen_async(
         / "accepted_video_jobs"
         / f"{job_id}.json",
     }
+    if envelope.get("__poll_video_once"):
+        submission_kwargs["poll_once"] = True
     trusted_kwargs = submission_kwargs
     if trusted_context is not None and trusted_context.billing_principal.kind in {
         "organization",
@@ -969,8 +972,6 @@ async def _run_freezone_video_gen_async(
             "__video_resume"
         ):
             trusted_kwargs.update(submission_kwargs)
-            if envelope.get("__local_recovery_stop") is not None:
-                trusted_kwargs["poll_once"] = True
 
     try:
         out_path = await video_leaf(

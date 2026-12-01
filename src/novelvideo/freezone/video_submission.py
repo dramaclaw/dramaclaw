@@ -12,7 +12,11 @@ from pathlib import Path
 
 import portalocker
 
-from novelvideo.utils.state_index_files import write_json_atomic
+from novelvideo.utils.state_index_files import (
+    VIDEO_RECEIPT_MAX_BYTES,
+    read_video_receipt_bytes,
+    write_json_atomic,
+)
 
 
 def video_route_fingerprints(base_url: str, model: str, api_key: str) -> dict[str, str]:
@@ -125,12 +129,12 @@ def serialize_video_job(generate):
 
 def read_video_submission(path: Path, route: str, *, allow_new: bool) -> dict | None:
     try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt = json.loads(read_video_receipt_bytes(path))
     except FileNotFoundError:
         if allow_new:
             return None
         raise VideoSubmissionUnknown(path, "legacy_job_without_receipt") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise VideoSubmissionUnknown(path, "unreadable_receipt") from exc
     if not isinstance(receipt, dict):
         raise VideoSubmissionUnknown(path, "invalid_receipt")
@@ -151,7 +155,13 @@ def read_video_submission(path: Path, route: str, *, allow_new: bool) -> dict | 
 
 
 def persist_video_submission(path: Path, receipt: dict) -> None:
-    write_json_atomic(path, receipt)
+    # Reserve space for provider identifiers and final delivery fields before submission.
+    limit = (
+        VIDEO_RECEIPT_MAX_BYTES // 2
+        if receipt.get("state") == "submitting"
+        else VIDEO_RECEIPT_MAX_BYTES
+    )
+    write_json_atomic(path, receipt, max_bytes=limit)
     # This record is a precondition for sending a paid POST. Sync the rename
     # as well as the file so a host restart cannot lose a committed intent.
     if os.name == "posix":

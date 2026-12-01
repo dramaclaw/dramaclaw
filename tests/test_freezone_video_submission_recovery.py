@@ -293,7 +293,7 @@ def test_worker_killed_before_first_ticket_cannot_create_paid_job(
             process.join(10)
             parent_pipe.close()
     assert process.exitcode != 0
-    assert video_history._claim_due() == []
+    assert video_history._claim_due(4, set(), "")[0] == []
     for name in ("job.json", "submitted", "job.mp4"):
         assert not (tmp_path / name).exists()
 
@@ -334,8 +334,9 @@ async def test_pending_or_missing_receipts_yield_to_the_next_due_ticket(
         )
     )
     recovery = video_history.VideoHistoryRecovery(None)
-    await recovery.schedule()
-    await recovery.drain()
+    for _ in range(4):
+        await recovery.schedule()
+        await recovery.drain()
     reconcile.assert_not_awaited()
     await recovery.schedule()
     await recovery.drain()
@@ -378,6 +379,7 @@ async def test_recovery_slots_refill_while_other_tickets_are_blocked(
 
     monkeypatch.setattr(video_history, "_recover", process)
     for index in range(5):
+        ctx.requester_user_id = f"user-{index}"
         video_history.remember_ticket(ctx, str(index), str(index))
     try:
         await asyncio.gather(recovery.schedule(), recovery.schedule())
@@ -430,7 +432,7 @@ async def test_inline_worker_retires_its_terminal_ticket(
             await backend._run_inline(backend._lanes["video"], job)
     else:
         await backend._run_inline(backend._lanes["video"], job)
-    assert video_history._claim_due() == []
+    assert video_history._claim_due(4, set(), "")[0] == []
 
 
 def _remember_ticket_in_worker(state_dir, runtime_dir, project, user, run_id, pipe):
@@ -698,7 +700,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             # the usual timeout for the overall task is disabled.
             with monkeypatch.context() as patch:
                 patch.setenv("ST_PROJECT_TASK_TIMEOUT_S", "0")
-                patch.setattr(video, "_LOCAL_RECOVERY_GET_TIMEOUT_SECONDS", 0.1)
+                patch.setattr(video, "_STATUS_GET_TIMEOUT_SECONDS", 0.1)
                 await asyncio.wait_for(_run_one_maintenance_tick(backend, patch), 3)
             assert entered.is_set() and exited.is_set()
             assert (
@@ -745,7 +747,9 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
 
                     application = FastAPI()
                     application.state.server_workflow_sweeper = loop
-                    await asyncio.wait_for(_stop_server_workflow_sweeper(application), 3)
+                    await asyncio.wait_for(
+                        _stop_server_workflow_sweeper(application), 3
+                    )
                     assert loop.cancelled()
             assert exited.is_set() and not backend._video_history.active
             parked = manager.get_task_for_project(ctx, task_type, 0, scope="job")
@@ -786,7 +790,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             call.args[0].endswith("/video/generations/upstream-1")
             for call in poll.await_args_list
         )
-        assert video_history._claim_due() == []
+        assert video_history._claim_due(4, set(), "")[0] == []
         return
     args = dict(
         ctx=ctx,
@@ -967,3 +971,182 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     assert terminal["resume"]["project_id"] == ctx.project_id
     submit.assert_awaited_once()
     poll.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "encoding,chunks,valid",
+    [
+        ("identity", [b'{"status":', b'"ok"}'], True),
+        ("identity", [b" " * 12, b" " * 12], False),
+        ("gzip", [], False),
+    ],
+)
+async def test_status_metadata_stream_budget(
+    monkeypatch, tmp_path, encoding, chunks, valid
+):
+    from contextlib import asynccontextmanager
+
+    monkeypatch.setattr(video, "_STATUS_MAX_BYTES", 16)
+    seen = []
+
+    class Response:
+        status = 200
+        headers = {"Content-Encoding": encoding}
+        content_length = None
+
+        @property
+        def content(self):
+            return self
+
+        async def iter_chunked(self, size):
+            assert encoding == "identity"
+            for chunk in chunks:
+                seen.append(chunk)
+                yield chunk
+
+    class Session:
+        @asynccontextmanager
+        async def get(self, url, *, headers):
+            assert headers["Accept-Encoding"] == "identity"
+            yield Response()
+
+    @asynccontextmanager
+    async def session(*, timeout, auto_decompress):
+        assert 0 < timeout.total <= 10 and not auto_decompress
+        yield Session()
+
+    monkeypatch.setattr(video.aiohttp, "ClientSession", session)
+    if valid:
+        assert await generator()._get_json("https://example.invalid") == {
+            "status": "ok"
+        }
+    else:
+        with pytest.raises(ValueError):
+            await generator()._get_json("https://example.invalid")
+    assert seen == chunks
+    if valid:
+        return
+
+    model = generator()
+    submit = AsyncMock(return_value={"id": "original"})
+    refund = AsyncMock()
+    monkeypatch.setattr(model, "_post_json", submit)
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
+    monkeypatch.setattr(
+        video, "_reserve_video_model_call", AsyncMock(return_value="reserved")
+    )
+    for _ in range(2):
+        with pytest.raises(VideoSubmissionUnknown, match="accepted_poll_incomplete"):
+            await model.generate(
+                image_path=None,
+                prompt="cup",
+                output_path=str(tmp_path / "r.mp4"),
+                accepted_job_receipt=tmp_path / "job.json",
+                max_polls=1,
+                poll_interval=0,
+            )
+        assert json.loads((tmp_path / "job.json").read_bytes())["task_id"] == "original"
+    submit.assert_awaited_once()
+    refund.assert_not_awaited()
+
+
+def test_video_receipt_read_is_bounded(monkeypatch, tmp_path):
+    from novelvideo.utils import state_index_files
+
+    monkeypatch.setattr(state_index_files, "VIDEO_RECEIPT_MAX_BYTES", 16)
+    path = tmp_path / "order.json"
+    path.write_bytes(b" " * 17)
+    with pytest.raises(ValueError, match="size"):
+        state_index_files.read_video_receipt_bytes(path)
+
+
+@pytest.mark.asyncio
+async def test_one_requester_leaves_recovery_capacity_for_a_later_requester(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.ports.local import video_history
+
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path))
+    recovery = video_history.VideoHistoryRecovery(None)
+    entered = asyncio.Event()
+
+    async def process(ticket, *_):
+        if ticket[2] == "second":
+            entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(video_history, "_recover", process)
+    first = SimpleNamespace(project_id="project", requester_user_id="first")
+    second = SimpleNamespace(project_id="other", requester_user_id="second")
+    for index in range(6):
+        video_history.remember_ticket(first, str(index), str(index))
+    try:
+        await recovery.schedule()
+        video_history.remember_ticket(second, "later", "later")
+        await recovery.schedule()
+        await asyncio.wait_for(entered.wait(), 1)
+        assert "later" in recovery.active
+    finally:
+        await recovery.drain(stop=True)
+
+
+def test_ticket_claim_seeks_past_requester_backlog(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from novelvideo import config
+    from novelvideo.ports.local import video_history
+
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path))
+    with video_history._connect() as conn:
+        conn.executemany(
+            "INSERT INTO tickets VALUES (?,?,?,?,0)",
+            ((str(i), "p", "first", str(i)) for i in range(5000)),
+        )
+        conn.execute("INSERT INTO tickets VALUES ('next','p','second','next',0)")
+
+    connect = video_history._connect
+    steps = []
+
+    @contextmanager
+    def counted():
+        with connect() as conn:
+            conn.set_progress_handler(lambda: steps.append(1) or 0, 100)
+            yield conn
+
+    monkeypatch.setattr(video_history, "_connect", counted)
+    claimed, _ = video_history._claim_due(4, {"first"}, "")
+    assert [t[0] for t in claimed] == ["next"]
+    assert len(steps) < 10  # Under 1000 SQLite VM instructions, independent of backlog.
+
+
+@pytest.mark.asyncio
+async def test_platform_recovery_requests_one_poll_and_parks_without_credentials(
+    tmp_path, monkeypatch
+):
+    from novelvideo.freezone.jobs import run_freezone_video_gen
+
+    args = dict(
+        project_dir=tmp_path,
+        job_id="order",
+        prompt="cup",
+        backend="newapi_model",
+        accepted_job_receipt=tmp_path / "order.json",
+        poll_once=True,
+    )
+    model = Mock()
+    model.generate = AsyncMock(
+        side_effect=VideoSubmissionUnknown(args["accepted_job_receipt"], "waiting")
+    )
+    monkeypatch.setattr(video, "create_video_generator", lambda **_: model)
+    with pytest.raises(VideoSubmissionUnknown, match="waiting"):
+        await run_freezone_video_gen(**args)
+    assert model.generate.await_args.kwargs["max_polls"] == 1
+    assert model.generate.await_args.kwargs["poll_interval"] == 0
+
+    monkeypatch.setattr(
+        video, "create_video_generator", Mock(side_effect=ValueError("missing key"))
+    )
+    with pytest.raises(VideoSubmissionUnknown, match="poll_configuration_unavailable"):
+        await run_freezone_video_gen(**args)

@@ -15,6 +15,7 @@ from novelvideo.freezone.video_submission import (
     persist_video_submission,
 )
 from novelvideo.project_context import require_project_home_node, require_project_role
+from novelvideo.utils.state_index_files import read_video_receipt_bytes
 
 _TASK = "freezone_video_gen"
 _SAFE_ID = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,199}\Z")
@@ -131,7 +132,7 @@ async def reconcile_freezone_video_job(
         raise ValueError("video reconciliation task identity changed")
     try:
         with exclusive_video_job(receipt_path):
-            original = receipt_path.read_bytes()
+            original = read_video_receipt_bytes(receipt_path)
             receipt = json.loads(original)
             if (
                 not re.fullmatch("[a-f0-9]{64}", route_fingerprint)
@@ -197,7 +198,7 @@ async def reconcile_freezone_video_job(
         raise ValueError("original video authority no longer matches")
     try:
         with exclusive_video_job(receipt_path):
-            if original != receipt_path.read_bytes():
+            if original != read_video_receipt_bytes(receipt_path):
                 return {"status": "pending", "task_id": run_task_id}
             if not receipt.get("task_id"):
                 if receipt.get("state") != "submitting" or not receipt.get("route"):
@@ -219,6 +220,7 @@ async def reconcile_freezone_video_job(
         manager,
         run_task_id=run_task_id,
         local_recovery_stop=local_recovery_stop,
+        poll_video_once=True,
     )
     if local_recovery_stop is None:
         await run

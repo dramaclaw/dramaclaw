@@ -799,6 +799,7 @@ def run_project_task_core_sync(
     run_task_id: str,
     metadata: dict[str, Any] | None = None,
     local_recovery_stop=None,
+    poll_video_once: bool = False,
 ) -> dict[str, Any]:
     if type(delivery) is not VerifiedTaskDelivery:
         raise InvalidTaskEnvelope() from None
@@ -853,6 +854,8 @@ def run_project_task_core_sync(
         if recovery is not None:
             require_project_home_node(ctx, operation="run state-backed Freezone video")
             envelope["__video_resume"] = recovery
+            if poll_video_once:
+                envelope["__poll_video_once"] = True
             if local_recovery_stop is not None:
                 envelope["__local_recovery_stop"] = local_recovery_stop
             run_metadata["video_recovery_digest"] = video_resume_digest(recovery)

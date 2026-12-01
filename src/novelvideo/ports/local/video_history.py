@@ -22,6 +22,7 @@ from novelvideo.freezone.video_submission import (
 from novelvideo.project_context import resolve_project_context
 from novelvideo.sqlite_schema import ensure_sqlite_schema
 from novelvideo.task_state import TERMINAL_TASK_STATUSES, get_task_manager
+from novelvideo.utils.state_index_files import read_video_receipt_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -36,14 +37,16 @@ def _initialize(conn: sqlite3.Connection) -> None:
         "project_id TEXT NOT NULL, requester_id TEXT NOT NULL, job_id TEXT NOT NULL, "
         "due REAL NOT NULL DEFAULT 0)"
     )
-    conn.execute("CREATE INDEX IF NOT EXISTS due_tickets ON tickets(due)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS requester_due ON tickets(requester_id, due)"
+    )
 
 
 @contextmanager
 def _connect():
     path = _path()
     ensure_sqlite_schema(
-        path, component="local_video_history_tickets", version=1, initialize=_initialize
+        path, component="local_video_history_tickets", version=2, initialize=_initialize
     )
     with closing(sqlite3.connect(path, timeout=5)) as conn, conn:
         yield conn
@@ -73,23 +76,43 @@ def forget_ticket(run_task_id: str) -> None:
 _MAX_RECOVERIES = 4
 
 
-def _claim_due(limit=_MAX_RECOVERIES, active_ids=()):
+def _claim_due(limit, active_requesters, cursor):
     if not _path().is_file():
-        return []
+        return [], ""
     now = time.time()
+    visited = set()
+    claimed = []
     with _connect() as conn:
-        # Advance the due time atomically so multiple API processes share the
-        # work. A process crash leaves a retryable ticket at the next interval.
-        exclude = ""
-        if active_ids:
-            placeholders = ",".join("?" for _ in active_ids)
-            exclude = f"AND run_task_id NOT IN ({placeholders}) "
-        return conn.execute(
-            "UPDATE tickets SET due = ? WHERE run_task_id IN "
-            f"(SELECT run_task_id FROM tickets WHERE due <= ? {exclude}ORDER BY due LIMIT ?) "
-            "RETURNING run_task_id, project_id, requester_id, job_id",
-            (now + 60, now, *active_ids, limit),
-        ).fetchall()
+        # Seek past a whole requester backlog, then lease its oldest due job.
+        # The cursor also advances through users whose tickets are not due yet.
+        for _ in range(4 * _MAX_RECOVERIES):
+            row = conn.execute(
+                "SELECT requester_id FROM tickets WHERE requester_id > ? "
+                "ORDER BY requester_id LIMIT 1",
+                (cursor,),
+            ).fetchone()
+            if row is None:
+                if not cursor:
+                    break
+                cursor = ""
+                continue
+            cursor = row[0]
+            if cursor in visited:
+                break
+            visited.add(cursor)
+            if cursor in active_requesters:
+                continue
+            ticket = conn.execute(
+                "UPDATE tickets SET due=? WHERE run_task_id = "
+                "(SELECT run_task_id FROM tickets WHERE requester_id=? AND due<=? "
+                "ORDER BY due LIMIT 1) RETURNING run_task_id, project_id, requester_id, job_id",
+                (now + 60, cursor, now),
+            ).fetchone()
+            if ticket is not None:
+                claimed.append(ticket)
+                if len(claimed) == limit:
+                    break
+    return claimed, cursor
 
 
 async def _recover(ticket, producer, stop):
@@ -114,7 +137,9 @@ async def _recover(ticket, producer, stop):
             ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
         )
         try:
-            receipt = json.loads(await asyncio.to_thread(receipt_path.read_bytes))
+            receipt = json.loads(
+                await asyncio.to_thread(read_video_receipt_bytes, receipt_path)
+            )
         except FileNotFoundError:
             return  # An early ticket does not prove the provider has accepted anything.
         if (
@@ -159,20 +184,24 @@ async def _recover(ticket, producer, stop):
 class VideoHistoryRecovery:
     def __init__(self, producer):
         self.producer = producer
-        self.active: dict[str, tuple[asyncio.Task, Future[None]]] = {}
+        self.active: dict[str, tuple[asyncio.Task, Future[None], str]] = {}
         self.lock = asyncio.Lock()
+        self.cursor = ""
 
     async def schedule(self):
         async with self.lock:
             capacity = _MAX_RECOVERIES - len(self.active)
             if capacity:
-                tickets = await asyncio.to_thread(
-                    _claim_due, capacity, tuple(self.active)
+                tickets, self.cursor = await asyncio.to_thread(
+                    _claim_due,
+                    capacity,
+                    {user for _, _, user in self.active.values()},
+                    self.cursor,
                 )
                 for ticket in tickets:
                     stop = Future()
                     task = asyncio.create_task(self._run(ticket, stop))
-                    self.active[ticket[0]] = (task, stop)
+                    self.active[ticket[0]] = (task, stop, ticket[2])
 
     async def _run(self, ticket, stop):
         try:
@@ -186,8 +215,8 @@ class VideoHistoryRecovery:
         async with self.lock:
             jobs = list(self.active.values())
             if stop:
-                for task, signal in jobs:
+                for task, signal, _ in jobs:
                     signal.set_result(None)
                     task.cancel()
-            await asyncio.gather(*(task for task, _ in jobs), return_exceptions=True)
+            await asyncio.gather(*(task for task, _, _ in jobs), return_exceptions=True)
             self.active.clear()

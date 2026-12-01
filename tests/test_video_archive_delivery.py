@@ -561,6 +561,9 @@ async def test_result_url_download_is_streamed_verified_and_atomic(
 ) -> None:
     from novelvideo.utils import media_download
 
+    from novelvideo.generators import video_generator
+
+    monkeypatch.setattr(video_generator, "_STATUS_MAX_BYTES", 8)
     chunks = [b"first-", b"second-", b"third"]
     payload = b"".join(chunks)
     monkeypatch.setattr(

@@ -763,6 +763,19 @@ def effective_video_human_review(
     )
 
 
+def create_freezone_video_generator(*, poll_once, accepted_job_receipt, **settings):
+    from novelvideo.generators.video_generator import create_video_generator
+
+    try:
+        return create_video_generator(**settings)
+    except (OSError, ValueError, RuntimeError) as exc:
+        if not poll_once or accepted_job_receipt is None:
+            raise
+        from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+        raise VideoSubmissionUnknown(accepted_job_receipt, "poll_configuration_unavailable") from exc
+
+
 async def run_trusted_freezone_video_gen(
     *,
     project_dir: Path,
@@ -797,7 +810,6 @@ async def run_trusted_freezone_video_gen(
     from novelvideo.generators.video_generator import (
         ShotReference,
         VideoGenStatus,
-        create_video_generator,
     )
 
     output_path = outputs_dir(project_dir, "freezone_video_gen") / f"{job_id}.mp4"
@@ -811,21 +823,16 @@ async def run_trusted_freezone_video_gen(
         for item in (reference_items or [])
         if str(item.get("path") or "").strip()
     ]
-    try:
-        generator = create_video_generator(
-            backend=backend,
-            resolution=resolution,
-            generate_audio=generate_audio,
-            model_params=model_params,
-            request_schema=request_schema,
-            egress_context=egress_context,
-        )
-    except (OSError, ValueError, RuntimeError) as exc:
-        if not poll_once or accepted_job_receipt is None:
-            raise
-        from novelvideo.freezone.video_submission import VideoSubmissionUnknown
-
-        raise VideoSubmissionUnknown(accepted_job_receipt, "poll_configuration_unavailable") from exc
+    generator = create_freezone_video_generator(
+        poll_once=poll_once,
+        accepted_job_receipt=accepted_job_receipt,
+        backend=backend,
+        resolution=resolution,
+        generate_audio=generate_audio,
+        model_params=model_params,
+        request_schema=request_schema,
+        egress_context=egress_context,
+    )
     first_image = next((ref for ref in references if ref.type == "image"), None)
     generate_kwargs: dict[str, Any] = {
         "image_path": first_image.path if first_image is not None else None,
@@ -861,7 +868,7 @@ async def run_trusted_freezone_video_gen(
             video_resume=video_resume,
         )
         if poll_once:
-            generate_kwargs.update(max_polls=1, poll_interval=0, local_recovery_poll=True)
+            generate_kwargs.update(max_polls=1, poll_interval=0)
     if audio_setting:
         generate_kwargs["audio_setting"] = audio_setting
     result = await generator.generate(**generate_kwargs)
