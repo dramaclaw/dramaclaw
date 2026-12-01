@@ -800,6 +800,14 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         route_fingerprint=receipt["route"],
         producer=producer,
     )
+    from novelvideo.freezone.video_submission import exclusive_video_job
+
+    with exclusive_video_job(path):
+        assert await reconcile_freezone_video_job(**args) == dict(
+            status="pending",
+            task_id=task.task_id,
+            attempt_started=False,
+        )
     if restart_at == "after_parking":
         # An order admitted before the local index existed has a provider receipt
         # but no ticket. Registration I/O must not terminally fail that paid order.
@@ -1013,7 +1021,10 @@ async def test_status_metadata_stream_budget(
 
     @asynccontextmanager
     async def session(*, timeout, auto_decompress):
-        assert 0 < timeout.total <= 10 and not auto_decompress
+        assert (
+            timeout.total == video.NEWAPI_VIDEO_HTTP_TIMEOUT_SECONDS
+            and not auto_decompress
+        )
         yield Session()
 
     monkeypatch.setattr(video.aiohttp, "ClientSession", session)
@@ -1150,3 +1161,61 @@ async def test_platform_recovery_requests_one_poll_and_parks_without_credentials
     )
     with pytest.raises(VideoSubmissionUnknown, match="poll_configuration_unavailable"):
         await run_freezone_video_gen(**args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("eventual_success", [False, True])
+async def test_receiptless_poll_errors_preserve_original_paid_order(
+    tmp_path, monkeypatch, eventual_success
+):
+    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+
+    model = generator()
+    submit = AsyncMock(return_value={"id": "accepted"})
+    refund = AsyncMock()
+    review = AsyncMock()
+    meter = Mock(
+        mark_model_call_credit_settlement_for_review=review,
+        mark_current_paid_execution_attempt=AsyncMock(),
+    )
+    monkeypatch.setattr(video, "get_usage_meter", lambda: meter)
+    monkeypatch.setattr(video, "get_video_result_delivery", _ArchiveDelivery)
+    monkeypatch.setattr(model, "_post_json", submit)
+    monkeypatch.setattr(video, "_refund_video_model_call", refund)
+    monkeypatch.setattr(
+        video, "_reserve_video_model_call", AsyncMock(return_value="reserved")
+    )
+    monkeypatch.setattr(video, "_confirm_video_model_call", AsyncMock())
+    outcomes = [ValueError("response over budget"), TimeoutError()]
+    if eventual_success:
+        outcomes.append(
+            {
+                "data": {
+                    "status": "success",
+                    "id": "accepted",
+                    "archive": _archive_payload("success", retryable=False),
+                }
+            }
+        )
+    poll = AsyncMock(side_effect=outcomes)
+    monkeypatch.setattr(model, "_get_json", poll)
+    result = await model.generate(
+        image_path=None,
+        prompt="cup",
+        output_path=str(tmp_path / "video.mp4"),
+        poll_interval=0,
+        max_polls=len(outcomes),
+    )
+    assert result.status is (
+        video.VideoGenStatus.DONE
+        if eventual_success
+        else video.VideoGenStatus.PROCESSING
+    )
+    assert result.task_id == "accepted"
+    assert poll.await_count == len(outcomes)
+    assert {call.args[0] for call in poll.await_args_list} == {
+        f"{model.base_url}/video/generations/accepted"
+    }
+    assert review.await_count == (0 if eventual_success else 1)
+    submit.assert_awaited_once()
+    refund.assert_not_awaited()

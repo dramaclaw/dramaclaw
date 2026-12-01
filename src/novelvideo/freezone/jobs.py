@@ -1923,7 +1923,7 @@ async def run_freezone_video_gen(
             )
         extra_kwargs: dict[str, object] = {}
         if poll_once:
-            extra_kwargs.update(max_polls=1, poll_interval=0)
+            extra_kwargs.update(max_polls=1, poll_interval=0, recovery_poll_once=True)
         if audio_setting:
             extra_kwargs["audio_setting"] = audio_setting
         result = await video_gen.generate(

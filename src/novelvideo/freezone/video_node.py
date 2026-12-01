@@ -868,7 +868,7 @@ async def run_trusted_freezone_video_gen(
             video_resume=video_resume,
         )
         if poll_once:
-            generate_kwargs.update(max_polls=1, poll_interval=0)
+            generate_kwargs.update(max_polls=1, poll_interval=0, recovery_poll_once=True)
     if audio_setting:
         generate_kwargs["audio_setting"] = audio_setting
     result = await generator.generate(**generate_kwargs)

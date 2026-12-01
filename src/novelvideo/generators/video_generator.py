@@ -2110,7 +2110,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
         *,
         headers: dict[str, str] | None = None,
     ) -> dict:
-        timeout = aiohttp.ClientTimeout(total=_STATUS_GET_TIMEOUT_SECONDS)
+        timeout = self._client_timeout()
         request_headers = {**(headers or self.headers), "Accept-Encoding": "identity"}
         async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False) as session:
             async with session.get(url, headers=request_headers) as resp:
@@ -2134,7 +2134,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 try:
                     return json.loads(text)
                 except json.JSONDecodeError as exc:
-                    raise RuntimeError(
+                    raise ValueError(
                         "DramaClawAPI task query returned invalid JSON"
                     ) from exc
 
@@ -3234,6 +3234,24 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 "Content-Type": "application/json",
             }
 
+        async def defer_model_settlement(source: str, **details):
+            if reservation_id and not provider_settled:
+                try:
+                    await get_usage_meter().mark_model_call_credit_settlement_for_review(
+                        reservation_id,
+                        metadata={
+                            "source": source,
+                            "provider_request_id": provider_request_id,
+                            "provider_task_id": task_id or "",
+                            **details,
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.error(
+                        "model_call_settlement_review_enqueue_failed",
+                        extra={"safe_error_type": type(exc).__name__, "error_id": uuid.uuid4().hex},
+                    )
+
         async def fail_before_submit(error: str) -> VideoGenResult:
             nonlocal operation_terminal
             if organization_request and not operation_terminal:
@@ -3652,6 +3670,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 log(f"任务已提交: {task_id}")
                 progress(0.2)
 
+            consecutive_poll_errors = 0
             for poll_count in range(max_polls):
                 if organization_request:
                     running_authority_error = None
@@ -3679,15 +3698,27 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         )
                     if running_authority_error is not None:
                         raise running_authority_error from None
-                    polled = await self._get_json(
-                        f"{request_base_url}/video/generations/{task_id}",
-                        headers=request_headers,
-                    )
-                else:
-                    async with asyncio.timeout(_STATUS_GET_TIMEOUT_SECONDS):
-                        polled = await self._get_json(
-                            f"{request_base_url}/video/generations/{task_id}"
-                        )
+                poll_url = f"{request_base_url}/video/generations/{task_id}"
+                try:
+                    if organization_request:
+                        polled = await self._get_json(poll_url, headers=request_headers)
+                    elif kwargs.get("recovery_poll_once"):
+                        async with asyncio.timeout(_STATUS_GET_TIMEOUT_SECONDS):
+                            polled = await self._get_json(poll_url)
+                    else:
+                        polled = await self._get_json(poll_url)
+                except (aiohttp.ClientError, OSError, ValueError, RecursionError, NewApiVideoError):
+                    if receipt_path is not None:
+                        raise VideoSubmissionUnknown(
+                            receipt_path, "accepted_poll_incomplete", reservation_id, task_id
+                        ) from None
+                    # Without a local receipt, retry the accepted ID within this call.
+                    consecutive_poll_errors += 1
+                    if consecutive_poll_errors >= 3 or poll_count + 1 == max_polls:
+                        break
+                    await asyncio.sleep(poll_interval)
+                    continue
+                consecutive_poll_errors = 0
                 task = self._task_response_data(polled)
                 reported_id = task.get("id") or task.get("task_id")
                 if (
@@ -4054,6 +4085,17 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 raise VideoSubmissionUnknown(
                     receipt_path, "accepted_poll_incomplete", reservation_id, task_id
                 )
+            if consecutive_poll_errors:
+                if organization_request:
+                    await self._mark_operation_unknown(
+                        operation_port, operation_claim, expected_version=operation_version
+                    )
+                    operation_terminal = True
+                await defer_model_settlement("video_accepted_poll_incomplete")
+                return VideoGenResult(
+                    status=VideoGenStatus.PROCESSING, task_id=task_id,
+                    provider_task_id=task_id, error="VIDEO_STATUS_UNAVAILABLE",
+                )
             timeout_error = (
                 last_delivery_error or "Timeout waiting for DramaClawAPI video task"
             )
@@ -4100,25 +4142,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
         except RunningTaskAuthorityIndeterminate as exc:
             # Provider acceptance is already durable.  This branch must not
             # resubmit the provider request or decide refund/confirm locally.
-            if reservation_id and not provider_settled:
-                try:
-                    await get_usage_meter().mark_model_call_credit_settlement_for_review(
-                        reservation_id,
-                        metadata={
-                            "source": "video_post_accept_authz_indeterminate",
-                            "failure_kind": exc.failure_kind,
-                            "provider_request_id": provider_request_id,
-                            "provider_task_id": task_id or "",
-                        },
-                    )
-                except Exception as review_exc:  # noqa: BLE001
-                    logger.error(
-                        "model_call_settlement_review_enqueue_failed",
-                        extra={
-                            "safe_error_type": type(review_exc).__name__,
-                            "error_id": uuid.uuid4().hex,
-                        },
-                    )
+            await defer_model_settlement(
+                "video_post_accept_authz_indeterminate", failure_kind=exc.failure_kind
+            )
             raise
         except VideoEgressError:
             raise

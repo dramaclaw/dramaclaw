@@ -170,7 +170,7 @@ async def reconcile_freezone_video_job(
             if task.status != "running":
                 raise ValueError("video task is not awaiting delivery")
     except VideoSubmissionInProgress:
-        return {"status": "pending", "task_id": run_task_id}
+        return {"status": "pending", "task_id": run_task_id, "attempt_started": False}
     except (FileNotFoundError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError("video submission lacks a verified recovery binding") from exc
 
@@ -199,7 +199,7 @@ async def reconcile_freezone_video_job(
     try:
         with exclusive_video_job(receipt_path):
             if original != read_video_receipt_bytes(receipt_path):
-                return {"status": "pending", "task_id": run_task_id}
+                return {"status": "pending", "task_id": run_task_id, "attempt_started": False}
             if not receipt.get("task_id"):
                 if receipt.get("state") != "submitting" or not receipt.get("route"):
                     raise ValueError("video job lacks a submitted route")
@@ -211,7 +211,7 @@ async def reconcile_freezone_video_job(
                 receipt.pop("state")
                 persist_video_submission(receipt_path, receipt)
     except VideoSubmissionInProgress:
-        return {"status": "pending", "task_id": run_task_id}
+        return {"status": "pending", "task_id": run_task_id, "attempt_started": False}
 
     run = asyncio.to_thread(
         run_project_task_core_sync,
@@ -223,13 +223,13 @@ async def reconcile_freezone_video_job(
         poll_video_once=True,
     )
     if local_recovery_stop is None:
-        await run
+        outcome = await run
     else:
         # Cancelling to_thread's waiter does not stop the worker. Keep the
         # recovery claim until the signalled runner has unwound on its own loop.
         worker = asyncio.create_task(run)
         try:
-            await asyncio.shield(worker)
+            outcome = await asyncio.shield(worker)
         except asyncio.CancelledError:
             await worker
             raise
@@ -240,6 +240,11 @@ async def reconcile_freezone_video_job(
     )
     if current is None or current.task_id != run_task_id:
         raise ValueError("video reconciliation task identity changed")
+    if (
+        current.status not in {"completed", "failed", "cancelled"}
+        and outcome.get("operation_status") == "worker_active"
+    ):
+        return {"status": "pending", "task_id": run_task_id, "attempt_started": False}
     return {
         "status": (
             current.status
