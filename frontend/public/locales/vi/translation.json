@@ -6225,6 +6225,7 @@
     "copied": "Đã sao chép",
     "download": "Tải về",
     "ungroup": "Bỏ nhóm",
+    "deleteGroup": "Xóa",
     "saveAs": "Lưu thành...",
     "noDownloadPresetPathsHint": "Chưa có thư mục lưu nhanh. Dùng thư mục tải về mặc định.",
     "storyboardLine": "Ô {{index}}: {{content}}",
@@ -6737,7 +6738,8 @@
         "textToVideo": "Text to Video",
         "imageToPrompt": "Image to Prompt",
         "textToMusic": "Nhân bản giọng",
-        "textToMusicGen": "Text to Music"
+        "textToMusicGen": "Text to Music",
+        "textToVoiceDesign": "Text to Voice"
       },
       "placeholder": "Viết một câu chuyện, một cảnh hoặc ý tưởng nhân vật. Ví dụ: trong một nhà ga cũ giữa đêm mưa, một lá thư đến muộn làm thay đổi lựa chọn của tất cả mọi người.",
       "generatePlaceholder": "Mô tả câu chuyện, bối cảnh, nhân vật, lời thoại hoặc ý tưởng bạn muốn tạo…",
@@ -6750,7 +6752,8 @@
         "textToVideo": "Nhóm chữ sang video",
         "imageToPrompt": "Nhóm ảnh sang prompt",
         "textToMusic": "Nhóm chữ sang nhạc",
-        "cloneAudio": "Nhóm nhân bản giọng"
+        "cloneAudio": "Nhóm nhân bản giọng",
+        "textToVoiceDesign": "Nhóm chữ sang giọng"
       },
       "detachUpstreamImage": "Gỡ tham chiếu này"
     },
@@ -6948,6 +6951,7 @@
         "modelUnsupported": "Model này không hỗ trợ tham chiếu đa năng. Đổi model hoặc chọn chế độ tạo khác."
       },
       "generation": {
+        "awaitingReceipt": "Đang kiểm tra yêu cầu tạo video. Hãy đợi kết quả ban đầu trước khi gửi lại.",
         "noResult": "Lượt tạo video không trả về kết quả nào",
         "failed": "Tạo video thất bại",
         "faceBlockedMessage": "Asset có mặt người thật và bị chính sách an toàn nội dung chặn. Bật “Kiểm duyệt asset người thật” bên dưới rồi thử lại (kiểm duyệt có thể lâu hơn và không chắc qua).",
@@ -7168,6 +7172,14 @@
       "copied": "Đã sao chép",
       "copyFailed": "Sao chép thất bại",
       "copyVoiceRef": "Sao chép tham chiếu giọng",
+      "currentVoice": "Giọng: {{name}}",
+      "voiceMissingShort": "Chưa chọn",
+      "browseVoices": "Duyệt thư viện giọng…",
+      "designVoice": "Mô tả giọng mới",
+      "uploadCloneVoice": "Nhân bản từ bản ghi âm",
+      "backToSpeech": "Quay lại lồng tiếng",
+      "quickDesignSave": "Lưu và dùng tại đây",
+      "quickVoiceApplied": "Đang dùng giọng mới: {{name}}",
       "switchVoice": "Đổi giọng",
       "generateWithoutVoice": "Tạo (bỏ qua nếu chưa chọn giọng tuỳ chỉnh)"
     },
@@ -7183,6 +7195,18 @@
       "identityFallback": "Tạo hình"
     },
     "voiceModal": {
+      "deleteVoice": "Xóa \"{{name}}\"",
+      "deleteTitle": "Xóa giọng \"{{name}}\"?",
+      "deleteDescription": "Không thể hoàn tác. Các nút đang dùng giọng này sẽ cần chọn giọng khác.",
+      "delete": "Xóa",
+      "deleted": "Đã xóa \"{{name}}\"",
+      "deleteFailed": "Không xóa được giọng, vui lòng thử lại.",
+      "playPreview": "Nghe thử \"{{name}}\"",
+      "pausePreview": "Tạm dừng nghe thử",
+      "previewFailed": "Không phát được bản nghe thử",
+      "noPreview": "Chưa có âm thanh nghe thử",
+      "backToList": "Quay lại danh sách giọng",
+      "saveAndUse": "Lưu và dùng",
       "title": "Chọn giọng",
       "close": "Đóng",
       "tab": {

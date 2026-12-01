@@ -6342,6 +6342,7 @@
     "copied": "ကူးယူပြီး",
     "download": "ဒေါင်းလုဒ်",
     "ungroup": "အုပ်စု ဖြုတ်ရန်",
+    "deleteGroup": "ဖျက်ရန်",
     "saveAs": "အမည်ဖြင့် သိမ်းရန်...",
     "noDownloadPresetPathsHint": "အမြန်သိမ်းဆည်းသည့် ဖိုင်တွဲ မရှိပါ။ မူရင်း ဒေါင်းလုဒ်ကို သုံးပါ။",
     "storyboardLine": "ဆဲလ် {{index}}: {{content}}",
@@ -6863,7 +6864,8 @@
         "textToVideo": "စာမှ ဗီဒီယို",
         "imageToPrompt": "ပုံမှ Prompt",
         "textToMusic": "အသံ ပုံတူပွား",
-        "textToMusicGen": "စာမှ သီချင်း"
+        "textToMusicGen": "စာမှ သီချင်း",
+        "textToVoiceDesign": "စာမှ အသံ"
       },
       "placeholder": "ဇာတ်လမ်း၊ ဇာတ်ဝင်ခန်း သို့မဟုတ် ဇာတ်ကောင် အတွေးတစ်ခု ရေးပါ။ ဥပမာ: မိုးရွာသောည ဟောင်းနွမ်းသည့် ဘူတာတွင် နောက်ကျမှ ရောက်လာသော စာတစ်စောင်က လူတိုင်း၏ ရွေးချယ်မှုကို ပြောင်းလဲစေသည်။",
       "generatePlaceholder": "ထုတ်လုပ်လိုသော ဇာတ်လမ်း၊ ဇာတ်ဝင်ခန်း၊ ဇာတ်ကောင်၊ ဒိုင်ယာလော့ခ် သို့မဟုတ် creative prompt ကို ဖော်ပြပါ…",
@@ -6876,7 +6878,8 @@
         "textToVideo": "Text-to-video အုပ်စု",
         "imageToPrompt": "Image-to-prompt အုပ်စု",
         "textToMusic": "Text-to-music အုပ်စု",
-        "cloneAudio": "အသံ ပုံတူပွား အုပ်စု"
+        "cloneAudio": "အသံ ပုံတူပွား အုပ်စု",
+        "textToVoiceDesign": "Text-to-voice အုပ်စု"
       },
       "detachUpstreamImage": "ဤကိုးကားချက်ကို ဖြုတ်ရန်"
     },
@@ -7074,6 +7077,7 @@
         "modelUnsupported": "ဤမော်ဒယ်သည် Omni ရည်ညွှန်းချက်ကို မထောက်ပံ့ပါ။ မော်ဒယ် ပြောင်းပါ သို့မဟုတ် အခြား ထုတ်လုပ်မှုမုဒ် ရွေးပါ။"
       },
       "generation": {
+        "awaitingReceipt": "ဗီဒီယို တင်သွင်းမှုကို စစ်ဆေးနေသည်။ ထပ်မတင်မီ မူလရလဒ်ကို စောင့်ပါ။",
         "noResult": "ဗီဒီယို ထုတ်လုပ်မှု ရလဒ် မရှိပါ",
         "failed": "ဗီဒီယို ဖန်တီးမှု မအောင်မြင်ပါ",
         "missingKeyframe": "အသုံးပြုနိုင်သော ပထမ သို့မဟုတ် နောက်ဆုံး ဖရိမ်ပုံ မတွေ့ပါ။ ဗီဒီယို node ၏ ပုံ ချိတ်ဆက်မှုများကို စစ်ဆေးပါ။",
@@ -7295,6 +7299,14 @@
       "copied": "ကူးယူပြီး",
       "copyFailed": "ကူးယူ၍ မရပါ",
       "copyVoiceRef": "အသံကိုးကားချက်ကို ကူးရန်",
+      "currentVoice": "အသံ: {{name}}",
+      "voiceMissingShort": "မရွေးရသေး",
+      "browseVoices": "အသံစာကြည့်တိုက် ကြည့်ရန်…",
+      "designVoice": "အသံအသစ် ဖော်ပြဖန်တီးရန်",
+      "uploadCloneVoice": "အသံဖိုင်မှ ပွားရန်",
+      "backToSpeech": "အသံသွင်းရန်သို့ ပြန်သွားရန်",
+      "quickDesignSave": "သိမ်းပြီး ဤနေရာတွင် သုံးရန်",
+      "quickVoiceApplied": "အသံအသစ်ကို သုံးနေသည်- {{name}}",
       "switchVoice": "အသံရွေးရန်"
     },
     "voiceRef": {
@@ -7309,6 +7321,18 @@
       "identityFallback": "အထောက်အထား"
     },
     "voiceModal": {
+      "deleteVoice": "\"{{name}}\" ကို ဖျက်ရန်",
+      "deleteTitle": "\"{{name}}\" အသံကို ဖျက်မလား?",
+      "deleteDescription": "ပြန်ယူ၍ မရပါ။ ဤအသံကို သုံးထားသော node များတွင် အသံအသစ် ပြန်ရွေးရပါမည်။",
+      "delete": "ဖျက်ရန်",
+      "deleted": "\"{{name}}\" ကို ဖျက်ပြီးပါပြီ",
+      "deleteFailed": "အသံကို ဖျက်၍ မရပါ၊ ထပ်စမ်းကြည့်ပါ။",
+      "playPreview": "\"{{name}}\" ကို နားထောင်ကြည့်ရန်",
+      "pausePreview": "နားထောင်ခြင်း ခဏရပ်ရန်",
+      "previewFailed": "နမူနာ ဖွင့်၍ မရပါ",
+      "noPreview": "နမူနာ အသံ မရှိပါ",
+      "backToList": "အသံရွေးရန်သို့ ပြန်သွားရန်",
+      "saveAndUse": "သိမ်းပြီး သုံးရန်",
       "title": "အသံတစ်ခု ရွေးပါ",
       "close": "ပိတ်",
       "tab": {

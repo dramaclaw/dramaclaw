@@ -85,7 +85,7 @@ def workflow_retry_delay_seconds(retry_count: int) -> float:
     return min(2.0 ** max(retry_count - 1, 0), 4.0)
 
 
-def _levels(run: dict) -> list[list[int]]:
+def workflow_levels(run: dict) -> list[list[int]]:
     levels = run["metadata"].get("levels")
     if (
         isinstance(levels, list) and levels
@@ -277,9 +277,15 @@ async def drive_server_workflow_run(
                 {key: item.get(key) for key in ("task_key", "task_type", "job_id")}
                 if item["status"] == "running" and item.get("task_key") else None
             )
+            parked = existing_task and item.get("phase") == "awaiting_reconciliation"
+            if existing_task and item.get("receipt_task_id"):
+                existing_task["receipt_task_id"] = item["receipt_task_id"]
+            if parked:
+                existing_task["awaiting_reconciliation"] = True
             retry_count = item.get("retry_count", 0)
             while not should_stop():
-                if runner.supports(name):
+                # Observing an accepted video consumes no new provider or project slot.
+                if not (name == "generate_video" and existing_task):
                     started = now()
                     waiting = False
                     while not should_stop():
@@ -295,7 +301,8 @@ async def drive_server_workflow_run(
                         await sleep(WORKFLOW_CAPACITY_POLL_SECONDS)
                 if should_stop():
                     return
-                await update(phase="preparing")
+                if not parked:
+                    await update(phase="preparing")
 
                 async def on_accepted(task: dict) -> None:
                     await update(phase="generating", **{
@@ -330,6 +337,9 @@ async def drive_server_workflow_run(
                 if should_stop() or outcome["status"] == "stopped":
                     assert_lease()
                     return
+                if outcome["status"] == "awaiting_reconciliation":
+                    await update(phase="awaiting_reconciliation", receipt_task_id=outcome.get("receipt_task_id"))
+                    return
                 if outcome["status"] == "skipped":
                     await update(status="skipped", error=outcome.get("error"))
                     return
@@ -341,7 +351,7 @@ async def drive_server_workflow_run(
                     return
                 error = outcome.get("error") or "workflow action failed"
                 if (
-                    is_retryable_workflow_action_error(error)
+                    not parked and is_retryable_workflow_action_error(error)
                     and retry_count < store.WORKFLOW_ACTION_MAX_RETRIES
                 ):
                     retry_count += 1
@@ -359,7 +369,7 @@ async def drive_server_workflow_run(
 
     async def work() -> str:
         nonlocal finalize_finished
-        for level in _levels(run):
+        for level in workflow_levels(run):
             tasks = [asyncio.create_task(action(run["actions"][index])) for index in level]
             action_tasks.update(tasks)
             await asyncio.gather(*tasks)
@@ -367,6 +377,9 @@ async def drive_server_workflow_run(
             if should_stop():
                 assert_lease()
                 return ended_status
+            if any(run["actions"][n]["status"] == "running" and
+                   run["actions"][n].get("phase") == "awaiting_reconciliation" for n in level):
+                return "awaiting_reconciliation"
         failed = any(item["status"] in {"failed", "blocked"} for item in run["actions"])
         warnings = []
         finalize = getattr(runner, "finalize_run", None)

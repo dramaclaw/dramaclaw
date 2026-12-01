@@ -361,7 +361,7 @@ class _MeteredUsage:
 
 
 class _Quotes:
-    rates = {"freezone.image_generate": 15, "freezone.video_generate": 24}
+    rates = {"freezone.image_generate": 15, "freezone.video_generate": 24, "freezone.audio_music": 7}
 
     async def generation_credit_quote(self, **kwargs):
         from novelvideo.freezone.agent_product_operations import agent_product_price_key
@@ -512,9 +512,9 @@ def canvas_core_pool_apply(core, canvas, commands):
 
 async def test_unquoted_action_card_requotes_identically_on_an_unchanged_canvas(narrated):
     data = await _confirm(RUN_AUDIO)
-    assert data["price"] == {"status": "unknown", "reason": "action_not_quoted", "items": [
+    assert data["price"] == {"status": "unknown", "reason": "request_unavailable", "items": [
         {"node_id": "a1", "action": "generate_audio", "status": "unknown",
-         "reason": "action_not_quoted"},
+         "reason": "request_unavailable"},
     ]}
 
     assert await _changes(narrated, data) == []
@@ -548,6 +548,15 @@ PRESENTATION = {
     "workflowResultStale": True, "workflowInvalidatedAt": "2026-11-20T00:00:00.000Z",
     "workflowInvalidationReason": "upstream_input_changed",
 }
+
+
+async def test_priced_audio_card_ignores_transient_run_state(narrated):
+    narrated.edit("a1", audioKind="music", musicLengthMs=15000)
+    data = await _confirm(RUN_AUDIO)
+    assert data["price"]["status"] == "known"
+
+    narrated.edit("a1", **RUN_STATE)
+    assert await _changes(narrated, data) == []
 
 
 @pytest.mark.parametrize("change", [

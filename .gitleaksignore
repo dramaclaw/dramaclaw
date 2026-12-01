@@ -9,3 +9,6 @@ e3763203d17c04c45b6e068c8060c8f04d264dd1:src/novelvideo/api/routes/chat.py:gener
 
 # Synthetic test sample: a made-up JWT-shaped string in a redaction test, since built at run time.
 fecafd5eca1704651450f32941430cc6ec48d157:tests/test_workflow_failure_reasons.py:jwt:198
+
+# Static settlement-review source label passed to defer_model_settlement.
+a4e6358f10d042fc343ceef464b135f8aebdada5:src/novelvideo/generators/video_generator.py:generic-api-key:4146

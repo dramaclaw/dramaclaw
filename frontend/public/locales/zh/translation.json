@@ -6342,6 +6342,7 @@
     "copied": "已复制",
     "download": "下载",
     "ungroup": "解散",
+    "deleteGroup": "删除",
     "saveAs": "另存为...",
     "noDownloadPresetPathsHint": "暂无快速保存目录，使用默认下载",
     "storyboardLine": "格 {{index}}：{{content}}",
@@ -6863,7 +6864,8 @@
         "textToVideo": "文生视频",
         "imageToPrompt": "图片反推提示词",
         "textToMusic": "克隆音频",
-        "textToMusicGen": "文字生成音乐"
+        "textToMusicGen": "文字生成音乐",
+        "textToVoiceDesign": "文生音色"
       },
       "placeholder": "写下故事、场景或角色灵感。例如：雨夜旧车站里，一封迟到的信改变了所有人的选择。",
       "generatePlaceholder": "描述你想生成的故事、场景、角色设定、对白或创作提示词…",
@@ -6876,7 +6878,8 @@
         "textToVideo": "文生视频组",
         "imageToPrompt": "图片反推提示词组",
         "textToMusic": "文字生成音乐组",
-        "cloneAudio": "克隆音频组"
+        "cloneAudio": "克隆音频组",
+        "textToVoiceDesign": "文生音色组"
       },
       "detachUpstreamImage": "取消引用此素材"
     },
@@ -7074,6 +7077,7 @@
         "modelUnsupported": "当前模型不支持全能参考，请切换模型或改用其它生成模式。"
       },
       "generation": {
+        "awaitingReceipt": "正在核对视频提交结果，请等待原任务回执，无需再次提交。",
         "noResult": "视频生成未返回结果",
         "failed": "视频生成失败",
         "missingKeyframe": "缺少可用的首帧或尾帧图片，请检查视频节点的图片连线",
@@ -7295,6 +7299,14 @@
       "copied": "已复制",
       "copyFailed": "复制失败",
       "copyVoiceRef": "复制声线引用",
+      "currentVoice": "音色：{{name}}",
+      "voiceMissingShort": "未选择",
+      "browseVoices": "浏览音色库…",
+      "designVoice": "描述生成新音色",
+      "uploadCloneVoice": "上传录音克隆",
+      "backToSpeech": "返回配音",
+      "quickDesignSave": "保存并用于此节点",
+      "quickVoiceApplied": "已选用新音色：{{name}}",
       "switchVoice": "选择声线"
     },
     "voiceRef": {
@@ -7309,6 +7321,18 @@
       "identityFallback": "身份"
     },
     "voiceModal": {
+      "deleteVoice": "删除「{{name}}」",
+      "deleteTitle": "删除音色「{{name}}」？",
+      "deleteDescription": "删除后无法恢复。已经用了这个音色的节点需要重新选择音色。",
+      "delete": "删除",
+      "deleted": "已删除「{{name}}」",
+      "deleteFailed": "删除音色失败，请重试",
+      "playPreview": "试听「{{name}}」",
+      "pausePreview": "暂停试听",
+      "previewFailed": "试听播放失败",
+      "noPreview": "暂无试听音频",
+      "backToList": "返回音色选择",
+      "saveAndUse": "保存并使用",
       "title": "音色选择",
       "close": "关闭",
       "tab": {

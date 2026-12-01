@@ -248,6 +248,26 @@ async def test_ee_clone_choice_keeps_visible_catalog_id_separate_from_gateway_mo
 
 
 @pytest.mark.asyncio
+async def test_voice_design_target_requires_voice_id_for_clone(monkeypatch):
+    from unittest.mock import AsyncMock
+    from novelvideo.api.routes.freezone import _audio_clone_choices
+
+    catalog = AsyncMock(return_value=([
+        {"catalogId": "catalog-seed", "gatewayModel": "seed-audio-1.0",
+         "request": {"endpoint": "audio/speech"}},
+        {"catalogId": "catalog-qwen-vd", "gatewayModel": "qwen3-tts-vd",
+         "request": {"endpoint": "audio/speech"}},
+        {"catalogId": "catalog-qwen-design", "gatewayModel": "qwen-voice-design",
+         "request": {"endpoint": "audio/voice-designs"}, "targetModel": "catalog-qwen-vd"},
+    ], False))
+    monkeypatch.setattr("novelvideo.audio.voice_design_service.project_audio_catalog", catalog)
+    choices = await _audio_clone_choices(SimpleNamespace(requester_user_id="user", project_id="p"))
+    assert [(c["id"], c["requiresVoiceId"]) for c in choices] == [
+        ("catalog-seed", False), ("catalog-qwen-vd", True),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_explicit_clone_model_uses_local_gateway_alias(speech_harness, projector_absent):
     payload = await _enqueue_speech(speech_harness, clone_model_id="index-tts-2")
     assert payload["clone_model"] == payload["billing"]["pricing_model"] == "index-tts-2"

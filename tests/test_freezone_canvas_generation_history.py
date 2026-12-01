@@ -347,3 +347,51 @@ def test_lease_lost_during_compaction_does_not_duplicate_the_record(tmp_path: Pa
     path = generation_history_path(project_dir, "default", "node_a")
     assert _ids_in_file(path) == ["video:job1"]
     assert not list(path.parent.glob(".*.tmp"))
+
+def test_history_top_k_streams_legacy_file_with_late_tombstone(tmp_path: Path):
+    import json
+    import tracemalloc
+
+    path = generation_history_path(tmp_path, "default", "archived-node")
+    path.parent.mkdir(parents=True)
+    with path.open("w") as stream:
+        for index in range(1024):
+            row = {"id": str(index), "recorded_at": str(index).zfill(4), "prompt": "x" * 8192}
+            stream.write(json.dumps(row) + "\n")
+        stream.write('{"_deleted_record_id":"1023"}\n')
+
+    # A small page must never materialize this entire 8 MiB legacy file.
+    tracemalloc.start()
+    try:
+        result = read_canvas_generation_history(project_dir=tmp_path, canvas_id="default", limit=2)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert [row["id"] for row in result] == ["1022", "1021"]
+    assert peak < 4 * 1024 * 1024
+
+
+@pytest.mark.parametrize("excess", ["file_bytes", "line_bytes", "lines"])
+def test_bounded_history_defers_entire_version_until_the_file_changes(tmp_path, excess):
+    from novelvideo.freezone.history import HistoryScanLimit, HistoryScanLimits, iter_canvas_history_records
+
+    path = generation_history_path(tmp_path, "canvas", "video")
+    path.parent.mkdir(parents=True)
+    first = b'{"id":"valid"}\n'
+    second = b'{"id":"other"}\n'
+    path.write_bytes(first + second)
+    limits = dict(file_bytes=path.stat().st_size, line_bytes=len(first), lines=2)
+    def records():
+        return iter_canvas_history_records(
+            tmp_path, "canvas", node_ids=["video"], limits=HistoryScanLimits(**limits),
+        )
+
+    assert [record["id"] for record in records()] == ["valid", "other"]
+    limits[excess] -= 1
+    # Even a match at the start cannot be trusted before the tombstone pass ends.
+    with pytest.raises(HistoryScanLimit, match=excess):
+        next(records())
+    with pytest.raises(HistoryScanLimit, match="snapshot"):
+        next(records())
+    path.write_bytes(b'{"id":"ok"}\n')
+    assert list(records()) == [{"id":"ok"}]

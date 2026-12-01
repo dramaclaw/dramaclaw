@@ -14,6 +14,7 @@ import {
   Languages,
   Loader2,
   Music,
+  AudioLines,
   Music2,
   PlaySquare,
   X,
@@ -29,6 +30,7 @@ import {
   type VideoNodeData,
 } from '@/features/canvas/domain/canvasNodes';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
+import { findDownstreamPosition } from '@/features/canvas/application/textNodeModes';
 import { joinUpstreamText } from '@/features/canvas/application/graphContentResolver';
 import {
   publishNodeActionAccepted,
@@ -148,6 +150,7 @@ const REAL_MODES = new Set<TextNodeMode>([
   'imageToPrompt',
   'textToMusic',
   'textToMusicGen',
+  'textToVoiceDesign',
 ]);
 
 const MODES: ReadonlyArray<{
@@ -160,6 +163,7 @@ const MODES: ReadonlyArray<{
   { key: 'imageToPrompt', icon: ImageIcon, labelKey: 'node.textNode.modes.imageToPrompt' },
   { key: 'textToMusic', icon: Music, labelKey: 'node.textNode.modes.textToMusic' },
   { key: 'textToMusicGen', icon: Music2, labelKey: 'node.textNode.modes.textToMusicGen' },
+  { key: 'textToVoiceDesign', icon: AudioLines, labelKey: 'node.textNode.modes.textToVoiceDesign' },
 ];
 
 const EDIT_VIEW_ZOOM = 1.4;
@@ -351,16 +355,22 @@ export const TextAnnotationNode = memo(({
   // 克隆音频 / 文字生成音乐：在文本节点下游派生一个音频节点并连边（文本 → 音频），
   // 与「文生视频」派生视频节点同构。音频节点默认尺寸 480×180。
   // audioKind 决定下游音频节点走语音克隆(speech) 还是文本生成音乐(music)。
-  const spawnAudioNode = useCallback((audioKind: 'speech' | 'music') => {
-    const position = findNodePosition(id, 480, 180);
-    const newNodeId = addNode(CANVAS_NODE_TYPES.audio, position, { audioKind });
+  const spawnAudioNode = useCallback((audioKind: 'speech' | 'music' | 'voiceDesign') => {
+    const position = findDownstreamPosition(id, 480, 180);
+    const seedData =
+      audioKind === 'voiceDesign'
+        ? { audioKind: 'speech' as const, voiceDesignOpen: true }
+        : { audioKind };
+    const newNodeId = addNode(CANVAS_NODE_TYPES.audio, position, seedData);
     addEdge(id, newNodeId);
     const label =
       audioKind === 'music'
         ? t('node.textNode.group.textToMusic')
-        : t('node.textNode.group.cloneAudio');
+        : audioKind === 'voiceDesign'
+          ? t('node.textNode.group.textToVoiceDesign')
+          : t('node.textNode.group.cloneAudio');
     useCanvasStore.getState().autoGroupSpawn(id, [newNodeId], { label });
-  }, [addEdge, addNode, findNodePosition, id, t]);
+  }, [addEdge, addNode, id, t]);
 
   const handlePickMode = useCallback((nextMode: TextNodeMode) => {
     if (nextMode === 'writing') {
@@ -378,6 +388,14 @@ export const TextAnnotationNode = memo(({
         pickerDismissed: true,
         content: TEXT_TO_MUSIC_DEFAULT_CONTENT,
       });
+      enterEditMode();
+      return;
+    }
+    // 文生音色：派生下游音频节点（直接打开音色生成表单），文本节点回到编辑态，
+    // 这里写的内容会作为音色描述引用进下游表单。
+    if (nextMode === 'textToVoiceDesign') {
+      spawnAudioNode('voiceDesign');
+      updateNodeData(id, { mode: 'writing', pickerDismissed: true });
       enterEditMode();
       return;
     }
@@ -977,7 +995,7 @@ export const TextAnnotationNode = memo(({
             </div>
           ) : (
             <div
-              className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-4"
+              className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 py-3"
               style={{ marginInline: PICKER_INSET }}
             >
               <div className="text-xs text-[var(--canvas-node-input-helper)]">{t('node.textNode.tryHint')}</div>
@@ -992,7 +1010,7 @@ export const TextAnnotationNode = memo(({
                         event.stopPropagation();
                         handlePickMode(item.key);
                       }}
-                      className="-mx-2 inline-flex items-center gap-3 rounded-lg px-2 py-2 text-sm text-text-dark transition-colors hover:bg-white/[0.08]"
+                      className="-mx-2 inline-flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm text-text-dark transition-colors hover:bg-white/[0.08]"
                     >
                       <Icon className="h-4 w-4 text-text-muted/90" />
                       <span>{t(item.labelKey)}</span>

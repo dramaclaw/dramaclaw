@@ -627,13 +627,17 @@ def test_server_paid_confirmation_starts_without_browser_once(setup, monkeypatch
         "id": created["confirmation_id"], "agent_id": "main", "username": "owner"}
     assert run["metadata"]["levels"] == [[0]]
     assert run["metadata"]["dependencies"] == {}
+    origin = response.headers["x-request-id"]
+    assert origin == run["metadata"]["recovery_request_id"]
     assert server_workflow_index.list_server_workflow_runs() == [{
+        "request_id": origin,
         "project_id": "proj", "state_dir": str(setup.root), "canvas_id": "default",
         "run_id": run["run_id"], "requester": {"user_id": "owner", "username": "owner"}}]
     assert setup.queued == [{
         "task_type": "freezone_workflow_drive", "product_surface": "freezone_assistant",
         "queue_kind": "default", "scope": f"{run['run_id']}:d1",
-        "payload": {"canvas_id": "default", "run_id": run["run_id"], "drive_attempt": 1}}]
+        "payload": {"canvas_id": "default", "run_id": run["run_id"], "drive_attempt": 1,
+                    "request_id": origin}}]
     assert record(setup, created)["outcome"] == {"status": "running", "run_id": run["run_id"]}
     assert run["run_id"] in notices(setup)[0]["content"]
     assert "freezone_observe_workflow_run" in notices(setup)[0]["content"]
@@ -900,7 +904,7 @@ def test_run_conflict_after_claim_when_active_run_already_ended(setup, monkeypat
     assert record(setup, created)["status"] == "voided"
 
 
-def test_started_run_is_registered_before_node_patches(setup, monkeypatch):
+def test_started_run_is_registered_before_node_patches(setup, monkeypatch, caplog):
     from novelvideo.api import freezone_server_workflow_start as start
 
     setup.pool.plan["actions"][0]["invalidation_reason"] = "upstream_changed"
@@ -910,8 +914,15 @@ def test_started_run_is_registered_before_node_patches(setup, monkeypatch):
         raise RuntimeError("patch failed")
 
     monkeypatch.setattr(start.InProcessActionHost, "patch_node", patch_fails)
-    with pytest.raises(RuntimeError, match="patch failed"):
-        decide(setup, created)
+    response = decide(setup, created)
+    assert response.status_code == 500
+    assert "patch failed" not in response.text
+    origin = response.headers["x-request-id"]
+    assert any(
+        origin in rec.getMessage() and "RuntimeError" in rec.getMessage()
+        and "patch failed" in rec.getMessage()
+        for rec in caplog.records
+    )
     run = runs(setup)[0]
     assert [entry["run_id"] for entry in server_workflow_index.list_server_workflow_runs()] == [
         run["run_id"]]

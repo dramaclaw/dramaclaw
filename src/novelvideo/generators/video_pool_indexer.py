@@ -82,6 +82,7 @@ def add_video_to_pool(
     video_mode: str = "first_frame",
     backend: str = "comfyui",
     prompt: str = "",
+    generation_id: str | None = None,
 ) -> VideoPoolEntry:
     """将视频添加到视频池。
 
@@ -109,12 +110,13 @@ def add_video_to_pool(
 
     # 生成 timestamp 和 ID
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    entry_id = f"beat_{beat_num:02d}_{timestamp}"
+    entry_id = f"beat_{beat_num:02d}_{generation_id or timestamp}"
     pool_filename = f"{entry_id}.mp4"
     pool_path = pool_dir / pool_filename
 
     # 复制源视频到 pool（源文件保留在 canonical 位置）
-    shutil.copy2(str(source_video_path), str(pool_path))
+    if not generation_id:
+        shutil.copy2(str(source_video_path), str(pool_path))
 
     # 创建条目
     entry = VideoPoolEntry(
@@ -138,6 +140,11 @@ def add_video_to_pool(
         if pool_index is None:
             pool_index = VideoPoolIndex(episode=episode)
 
+        if generation_id:
+            for existing in pool_index.videos:
+                if existing.id == entry_id:
+                    return existing
+            shutil.copy2(str(source_video_path), str(pool_path))
         # 添加条目并更新 beat_assignments
         pool_index.videos.append(entry)
         pool_index.beat_assignments[str(beat_num)] = entry_id

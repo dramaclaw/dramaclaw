@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException
 
-from task_context_helper import task_context
+from task_context_helper import mock_recovery_registry, task_context
 from novelvideo.freezone import workflow_runs as store
 from novelvideo.task_backend.runners import freezone
 
@@ -25,7 +25,7 @@ def test_drive_runner_registration():
 async def test_drive_task_factory_and_result(tmp_path, monkeypatch):
     ctx = SimpleNamespace(state_dir=tmp_path)
     run = store.create_workflow_run(
-        project_dir=tmp_path, project_id='project', canvas_id='default', owner_kind='server',
+        project_dir=tmp_path, project_id='project', canvas_id='default', owner_kind='server', actor_id='requester',
         actions=[{'node_id': 'one', 'action': 'save'}],
     )
     seen = []
@@ -70,13 +70,14 @@ async def test_drive_task_rejects_incomplete_payload(tmp_path, payload):
 
 @pytest.fixture
 def indexed(tmp_path, monkeypatch):
+    mock_recovery_registry(monkeypatch, tmp_path)
     from novelvideo import config
     from novelvideo.freezone import server_workflow_index as index
 
     monkeypatch.setattr(config, 'STATE_DIR', tmp_path / 'index')
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     run = store.create_workflow_run(
-        project_dir=tmp_path, project_id='project', canvas_id='default', owner_kind='server',
+        project_dir=tmp_path, project_id='project', canvas_id='default', owner_kind='server', actor_id='requester',
         actions=[{'node_id': 'one', 'action': 'save'}], now=now,
     )
     entry = dict(
@@ -116,6 +117,12 @@ async def test_sweep_generations_and_terminal_cleanup(indexed, monkeypatch):
         now=now + timedelta(seconds=180), enqueue=enqueue,
     )
     run_id = entry['run_id']
+    from uuid import UUID
+
+    # Upgraded entries have no HTTP origin. Their two sweeps still share
+    # one stable origin, while each execution gets a new execution ID.
+    origins = [job["payload"].pop("request_id") for job in queued]
+    assert len(set(origins)) == 1 and UUID(origins[0])
     assert queued == [{
         'task_type': 'freezone_workflow_drive', 'product_surface': 'freezone_assistant',
         'queue_kind': 'default', 'scope': f'{run_id}:d{n}',
@@ -146,11 +153,13 @@ async def test_sweep_access_lost(indexed, monkeypatch):
 
     monkeypatch.setattr(project_context, 'resolve_project_context', resolve)
     result = await index.sweep_server_workflow_runs(now=now)
-    assert result == [{'run_id': entry['run_id'], 'action': 'failed'}]
+    assert result == [{'run_id': entry['run_id'], 'action': 'manual_review'}]
     assert index.list_server_workflow_runs() == []
     assert store.read_workflow_run(
         project_dir=Path(entry['state_dir']), canvas_id='default', run_id=entry['run_id'],
-    )['status'] == 'failed'
+    )['status'] == 'running'
+    from novelvideo.freezone.recovery_review import is_held_for_manual_review
+    assert is_held_for_manual_review(Path(entry['state_dir']), run_id=entry['run_id'])
 
 
 def test_index_corrupt_file_and_idempotent_registration(indexed):
@@ -164,7 +173,8 @@ def test_index_corrupt_file_and_idempotent_registration(indexed):
 
 
 @pytest.mark.asyncio
-async def test_app_sweeper_lifecycle(monkeypatch):
+@pytest.mark.parametrize("legacy_registry", [False, True])
+async def test_app_sweeper_lifecycle(monkeypatch, legacy_registry):
     from novelvideo.api import app
     from novelvideo.freezone import server_workflow_index as index
 
@@ -179,6 +189,12 @@ async def test_app_sweeper_lifecycle(monkeypatch):
 
     monkeypatch.setattr(index, 'run_server_workflow_sweeper', sweep)
     application = FastAPI()
+    from novelvideo import ports
+    from novelvideo.ports.local.project import SQLiteProjectRegistry
+    from unittest.mock import AsyncMock
+    registry = (SimpleNamespace(list_local_recovery_projects=AsyncMock(return_value=[]))
+                if legacy_registry else SQLiteProjectRegistry())
+    monkeypatch.setattr(ports, "get_project_registry", lambda: registry)
     app._start_server_workflow_sweeper(application)
     await asyncio.wait_for(entered.wait(), 2)
     await app._stop_server_workflow_sweeper(application)
@@ -226,7 +242,7 @@ async def test_sweep_enqueue_error_is_retried_in_next_window(indexed, monkeypatc
 @pytest.mark.parametrize('elapsed,access,clear_error,expected', [
     (179, True, False, 'skipped'),
     (180, True, False, 'unregistered'),
-    (180, False, False, 'unregistered'),
+    (180, False, False, 'manual_review'),
     (180, True, True, 'skipped'),
 ])
 async def test_terminal_sweep_cleans_after_driver_lease(
@@ -411,7 +427,7 @@ async def test_drive_confirmation_terminal_notice_once(tmp_path, monkeypatch, st
         username='requester', turn_id='t1', now=1000,
         commands=[{'type': 'run_workflow', 'scope': 'canvas'}], targets=[])
     run = store.create_workflow_run(
-        project_dir=tmp_path, project_id='project', canvas_id='default', owner_kind='server',
+        project_dir=tmp_path, project_id='project', canvas_id='default', owner_kind='server', actor_id='requester',
         actions=[{'node_id': 'one', 'action': 'save'}],
         metadata={'confirmation': {'id': record['id'], 'username': 'requester', 'agent_id': 'main'},
                   'requester': {'user_id': 'requester-id', 'username': 'requester'}})
@@ -463,7 +479,8 @@ async def test_drive_delivers_terminal_result(
     async def drive(**kwargs):
         return result
 
-    async def maintain(context, canvas_id):
+    async def maintain(context, canvas_id, *, run_id):
+        assert run_id == result["run_id"]
         delivered.append((context, canvas_id))
         if broken:
             raise RuntimeError("delivery unavailable")
@@ -476,3 +493,30 @@ async def test_drive_delivers_terminal_result(
     }, ctx)
     assert returned == {"status": status, "acquired": acquired, "run_id": "run_delivery"}
     assert delivered == ([(ctx, "default")] if expected else [])
+
+
+@pytest.mark.asyncio
+async def test_moved_project_is_skipped_before_index_writes(indexed, monkeypatch):
+    index, now, entry = indexed
+    original = await index.get_project_registry().get_project("project")
+    original.state_dir = Path(entry["state_dir"]) / "new-root"
+    assert await index.sweep_server_workflow_runs(now=now) == [
+        {"run_id": entry["run_id"], "action": "skipped"}
+    ]
+    run = store.read_workflow_run(project_dir=Path(entry["state_dir"]), canvas_id="default",
+                                  run_id=entry["run_id"])
+    assert "drive_attempt" not in run["metadata"]
+
+
+@pytest.mark.parametrize("inherits_stub", [False, True])
+def test_sweeper_start_rejects_unimplemented_registry(monkeypatch, inherits_stub):
+    from novelvideo.api.app import _start_server_workflow_sweeper
+    from novelvideo import ports
+    from novelvideo.ports.project import ProjectRegistry
+
+    class Incomplete(ProjectRegistry):
+        pass
+
+    monkeypatch.setattr(ports, "get_project_registry", Incomplete if inherits_stub else object)
+    with pytest.raises(RuntimeError, match="list_workflow_recovery_projects"):
+        _start_server_workflow_sweeper(FastAPI())

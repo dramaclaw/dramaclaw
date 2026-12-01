@@ -122,6 +122,9 @@ async def test_lifecycle_warms_in_background_and_closes(monkeypatch, executor):
     monkeypatch.setenv("DRAMACLAW_AGENT_CANVAS_EXECUTOR", executor)
     monkeypatch.setenv("DRAMACLAW_CANVAS_PATCH_PUSH", "1")
     monkeypatch.setattr(canvas_core_pool, "get_canvas_core_pool", lambda: Pool())
+    from novelvideo.ports.local.project import SQLiteProjectRegistry
+
+    monkeypatch.setattr("novelvideo.ports.get_project_registry", SQLiteProjectRegistry)
     monkeypatch.setattr(registry, "ensure_bootstrap", lambda: None)
     original_get = registry.get_port
     monkeypatch.setattr(
