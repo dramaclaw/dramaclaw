@@ -1060,7 +1060,7 @@ async def test_host_projects_ordinary_video_receipt_wait_only(host, monkeypatch,
 
 @pytest.mark.parametrize("evidence,expected", [
     ("delivered", "completed"), ("legacy_history", "completed"), ("deleted_history", None),
-    ("provider_failed", "failed"),
+    ("provider_failed", "failed"), ("oversized_history", None), ("oversized_receipt", None),
     ("expired_refund", "failed"), ("missing_media", None), ("wrong_node", None), ("bare_file", None),
     ("truncated", None), ("wrong_root", None), ("corrupt", None),
 ])
@@ -1092,6 +1092,23 @@ async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, capl
     item = dict(node_id="node", action="generate_video", status="running", phase="awaiting_reconciliation",
                 receipt_task_id=state.task_id, task_type=task_type, task_key=key, job_id=job_id)
     path = ctx.state_dir / "freezone/accepted_video_jobs/video-job.json"
+    if evidence == "oversized_receipt":
+        from novelvideo.utils.state_index_files import VIDEO_RECEIPT_MAX_BYTES
+
+        path.parent.mkdir(parents=True)
+        raw = b'{"route":"legacy"}'
+        with path.open("wb") as stream:
+            stream.write(raw)
+            stream.write(b" " * (VIDEO_RECEIPT_MAX_BYTES - len(raw)))
+        from novelvideo.freezone.workflow_video_receipts import _bound_receipt
+        assert _bound_receipt(ctx, "default", item) == {"route": "legacy"}
+        with path.open("ab") as stream:
+            stream.write(b" ")
+        deferred = await host.task_status(item)
+        assert deferred["awaiting_reconciliation"] and deferred["reason"] == "video_receipt_size_limit"
+        refund.return_value = True
+        assert (await host.task_status(item))["error"] == "VIDEO_REVIEW_EXPIRED"
+        refund.return_value = False
     if evidence in {"delivered", "wrong_node", "missing_media", "provider_failed", "truncated", "wrong_root", "corrupt"}:
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps({
@@ -1107,11 +1124,11 @@ async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, capl
             }},
         }))
     output = outputs_dir(ctx.output_dir, task_type) / f"{job_id}.mp4"
-    if evidence in {"delivered", "wrong_node", "bare_file", "legacy_history", "deleted_history",
+    if evidence in {"delivered", "wrong_node", "bare_file", "legacy_history", "deleted_history", "oversized_history",
                     "truncated", "wrong_root", "corrupt"}:
         output.parent.mkdir(parents=True)
         output.write_bytes(b"tampered media" if evidence == "corrupt" else b"archived media")
-    if evidence in {"legacy_history", "deleted_history"}:
+    if evidence in {"legacy_history", "deleted_history", "oversized_history"}:
         history_scope = dict(project_dir=ctx.output_dir, canvas_id="default", node_id="node")
         record = build_node_history_record(
             task_type=task_type, task_key=key, job_id=job_id,
@@ -1120,6 +1137,15 @@ async def test_parked_video_survives_snapshot_expiry(tmp_path, monkeypatch, capl
         append_generation_history(**history_scope, record=record)
         append_generation_history(**history_scope, record={**record, "id": "later", "job_id": "other"})
         caplog.set_level("INFO", logger="novelvideo.freezone.history")
+        if evidence == "oversized_history":
+            from novelvideo.freezone import workflow_video_receipts as receipts
+
+            monkeypatch.setattr(receipts, "_LEGACY_HISTORY_LIMITS", receipts.HistoryScanLimits(32, 32, 2))
+            deferred = await host.task_status(item)
+            assert deferred["awaiting_reconciliation"] and deferred["reason"] == "legacy_video_history_limit"
+            refund.return_value = True
+            assert (await host.task_status(item))["error"] == "VIDEO_REVIEW_EXPIRED"
+            refund.return_value = False
         if evidence == "deleted_history":
             assert delete_generation_history_record(**history_scope, record_id=record["id"])
             assert output.is_file()

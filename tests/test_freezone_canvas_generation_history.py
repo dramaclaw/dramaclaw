@@ -369,3 +369,29 @@ def test_history_top_k_streams_legacy_file_with_late_tombstone(tmp_path: Path):
         tracemalloc.stop()
     assert [row["id"] for row in result] == ["1022", "1021"]
     assert peak < 4 * 1024 * 1024
+
+
+@pytest.mark.parametrize("excess", ["file_bytes", "line_bytes", "lines"])
+def test_bounded_history_defers_entire_version_until_the_file_changes(tmp_path, excess):
+    from novelvideo.freezone.history import HistoryScanLimit, HistoryScanLimits, iter_canvas_history_records
+
+    path = generation_history_path(tmp_path, "canvas", "video")
+    path.parent.mkdir(parents=True)
+    first = b'{"id":"valid"}\n'
+    second = b'{"id":"other"}\n'
+    path.write_bytes(first + second)
+    limits = dict(file_bytes=path.stat().st_size, line_bytes=len(first), lines=2)
+    def records():
+        return iter_canvas_history_records(
+            tmp_path, "canvas", node_ids=["video"], limits=HistoryScanLimits(**limits),
+        )
+
+    assert [record["id"] for record in records()] == ["valid", "other"]
+    limits[excess] -= 1
+    # Even a match at the start cannot be trusted before the tombstone pass ends.
+    with pytest.raises(HistoryScanLimit, match=excess):
+        next(records())
+    with pytest.raises(HistoryScanLimit, match="snapshot"):
+        next(records())
+    path.write_bytes(b'{"id":"ok"}\n')
+    assert list(records()) == [{"id":"ok"}]

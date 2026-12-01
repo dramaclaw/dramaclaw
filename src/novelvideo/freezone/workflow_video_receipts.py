@@ -5,15 +5,22 @@ import re
 from contextlib import closing
 from pathlib import Path
 
-from novelvideo.freezone.history import iter_canvas_history_records
+from novelvideo.freezone.history import HistoryScanLimit, HistoryScanLimits, iter_canvas_history_records
 from novelvideo.freezone.paths import outputs_dir
 from novelvideo.task_identity import project_task_state_key
 from novelvideo.utils.ref_image_hash import file_sha256
+from novelvideo.utils.state_index_files import read_video_receipt_bytes
+
+
+# Typical retained video histories contain 500 entries with at most 4,000 prompt characters.
+_LEGACY_HISTORY_LIMITS = HistoryScanLimits(file_bytes=16 << 20, line_bytes=256 << 10, lines=8192)
 
 
 def _history_confirms_job(project_dir, canvas_id, action):
     # Earlier workers recorded successful deliveries in per-node history.
-    records = iter_canvas_history_records(project_dir, canvas_id, node_ids=[action["node_id"]])
+    records = iter_canvas_history_records(
+        project_dir, canvas_id, node_ids=[action["node_id"]], limits=_LEGACY_HISTORY_LIMITS,
+    )
     with closing(records):
         return any(
             record.get("status") == "completed" and record.get("media_type") == "video"
@@ -29,10 +36,14 @@ def _bound_receipt(ctx, canvas_id, action):
     job_id = action["job_id"]
     path = Path(ctx.state_dir) / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
     try:
-        receipt = json.loads(path.read_bytes())
+        data = read_video_receipt_bytes(path)
     except FileNotFoundError:
         return {}
-    except (ValueError, OSError):
+    except OSError:
+        return None
+    try:
+        receipt = json.loads(data)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(receipt, dict):
         return None
@@ -85,17 +96,31 @@ def archived_video_status(ctx, canvas_id, action, manager, *, include_pending=Fa
         return None
 
     root_task_id = action.get("receipt_task_id")
-    receipt = _bound_receipt(ctx, canvas_id, action)
+    deferred_reason = None
+    try:
+        receipt = _bound_receipt(ctx, canvas_id, action)
+    except ValueError:  # The receipt exceeded the local JSON read limit.
+        receipt = None
+        deferred_reason = "video_receipt_size_limit"
     if receipt is not None:
         root_task_id = (receipt.get("resume") or {}).get("root_task_id") or root_task_id
         outcome = receipt.get("delivery_state")
         if outcome in {"failed", "cancelled"} and receipt.get("task_id"):
             return {"status": outcome, "error": "VIDEO_PROVIDER_" + outcome.upper()}
-        if url := _delivered_video_url(ctx, canvas_id, action, receipt):
-            return {"status": "completed", "result": {"output_url": url}}
+        try:
+            url = _delivered_video_url(ctx, canvas_id, action, receipt)
+        except HistoryScanLimit:
+            deferred_reason = "legacy_video_history_limit"
+        else:
+            if url:
+                return {"status": "completed", "result": {"output_url": url}}
     expired = getattr(manager, "get_expired_video_review_for_project", None)
     if root_task_id and expired and expired(ctx, job_id=job_id, task_id=root_task_id):
         return {"status": "failed", "error": "VIDEO_REVIEW_EXPIRED"}
+    if deferred_reason and include_pending:
+        # An incomplete scan is neither a delivery nor permission to resubmit.
+        return {"status": "running", "awaiting_reconciliation": True, "receipt_task_id": root_task_id,
+                "reason": deferred_reason}
     if (include_pending and receipt and receipt.get("resume")
             and (receipt.get("state") == "submitting" or receipt.get("task_id"))):
         # Only a bound submission intent or provider receipt proves a possible
