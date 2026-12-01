@@ -763,6 +763,19 @@ def effective_video_human_review(
     )
 
 
+def create_freezone_video_generator(*, poll_once, accepted_job_receipt, **settings):
+    from novelvideo.generators.video_generator import create_video_generator
+
+    try:
+        return create_video_generator(**settings)
+    except (OSError, ValueError, RuntimeError) as exc:
+        if not poll_once or accepted_job_receipt is None:
+            raise
+        from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+        raise VideoSubmissionUnknown(accepted_job_receipt, "poll_configuration_unavailable") from exc
+
+
 async def run_trusted_freezone_video_gen(
     *,
     project_dir: Path,
@@ -786,6 +799,10 @@ async def run_trusted_freezone_video_gen(
     gen_mode: str | None = None,
     model_params: dict[str, Any] | None = None,
     request_schema: dict[str, Any] | None = None,
+    accepted_job_receipt: Path | None = None,
+    allow_new_video_submission: bool = True,
+    video_resume: dict | None = None,
+    poll_once: bool = False,
 ) -> Path:
     """Run the Freezone video leaf without losing its verified egress context."""
 
@@ -793,7 +810,6 @@ async def run_trusted_freezone_video_gen(
     from novelvideo.generators.video_generator import (
         ShotReference,
         VideoGenStatus,
-        create_video_generator,
     )
 
     output_path = outputs_dir(project_dir, "freezone_video_gen") / f"{job_id}.mp4"
@@ -807,7 +823,9 @@ async def run_trusted_freezone_video_gen(
         for item in (reference_items or [])
         if str(item.get("path") or "").strip()
     ]
-    generator = create_video_generator(
+    generator = create_freezone_video_generator(
+        poll_once=poll_once,
+        accepted_job_receipt=accepted_job_receipt,
         backend=backend,
         resolution=resolution,
         generate_audio=generate_audio,
@@ -840,6 +858,17 @@ async def run_trusted_freezone_video_gen(
         "beat_num": beat_num,
         "scope": scope,
     }
+    if (
+        accepted_job_receipt is not None
+        and egress_context.billing_principal.kind == "local"
+    ):
+        generate_kwargs.update(
+            accepted_job_receipt=accepted_job_receipt,
+            allow_new_video_submission=allow_new_video_submission,
+            video_resume=video_resume,
+        )
+        if poll_once:
+            generate_kwargs.update(max_polls=1, poll_interval=0, recovery_poll_once=True)
     if audio_setting:
         generate_kwargs["audio_setting"] = audio_setting
     result = await generator.generate(**generate_kwargs)
@@ -852,6 +881,7 @@ async def run_trusted_freezone_video_gen(
     if not output_path.exists():
         raise RuntimeError("video generation returned success without output")
     return output_path
+
 
 # 全能参考音频时长：厂商（doubao-seedance-2-0 / r2v）有**两条互相独立**的规则，
 # 两条都以 400 打回，只卡其中一条就等于没卡：

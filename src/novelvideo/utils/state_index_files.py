@@ -98,7 +98,9 @@ def index_file_lock(index_path: Path) -> Iterator[None]:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
-def write_json_atomic(index_path: Path, payload: dict[str, Any]) -> None:
+def write_json_atomic(
+    index_path: Path, payload: dict[str, Any], *, max_bytes: int | None = None
+) -> None:
     index_path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(
         prefix=f"{index_path.name}.",
@@ -109,6 +111,8 @@ def write_json_atomic(index_path: Path, payload: dict[str, Any]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
             f.flush()
+            if max_bytes is not None and os.fstat(f.fileno()).st_size > max_bytes:
+                raise ValueError("JSON file exceeds size limit")
             os.fsync(f.fileno())
         os.replace(temp_path, index_path)
     except Exception:

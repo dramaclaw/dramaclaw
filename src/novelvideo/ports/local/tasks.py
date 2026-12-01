@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import logging
 import random
+import sqlite3
 import threading
 import time
 from typing import Any
@@ -38,6 +39,7 @@ from novelvideo.task_owner import current_owner
 from novelvideo.task_state import (
     ACTIVE_PROJECT_TASK_STATUSES,
     LANE_EXEMPT_TASK_TYPES,
+    TERMINAL_TASK_STATUSES,
     get_task_manager,
 )
 
@@ -79,6 +81,9 @@ class _InlineLane:
 class InlineTaskBackend:
     def __init__(self, *, producer=None, consumer=None) -> None:
         self._home_loop: asyncio.AbstractEventLoop | None = None
+        from novelvideo.ports.local.video_history import VideoHistoryRecovery
+
+        self._video_history = VideoHistoryRecovery(producer)
         self._producer = producer
         self._consumer = consumer
         self._background_tasks: set[asyncio.Task] = set()
@@ -255,6 +260,18 @@ class InlineTaskBackend:
         )
         return QueuedTask(task_state=state, backend="inline")
 
+    @staticmethod
+    def remember_video_history_ticket(ctx, run_task_id: str, job_id: str) -> None:
+        from novelvideo.ports.local.video_history import remember_ticket
+
+        remember_ticket(ctx, run_task_id, job_id)
+
+    async def recover_video_history_tickets(self) -> None:
+        await self._video_history.schedule()
+
+    async def drain_video_history_tickets(self, *, stop=False) -> None:
+        await self._video_history.drain(stop=stop)
+
     def lane_snapshot(self) -> dict[str, dict[str, int]]:
         return {
             name: {
@@ -388,7 +405,25 @@ class InlineTaskBackend:
             finally:
                 _LANE_THREAD.active = False
 
-        await asyncio.get_running_loop().run_in_executor(lane.executor, run_in_lane_thread)
+        try:
+            await asyncio.get_running_loop().run_in_executor(lane.executor, run_in_lane_thread)
+        finally:
+            if job.envelope["task_type"] in {"freezone_video_gen", "single_video"}:
+                from novelvideo.ports.local.video_history import forget_ticket
+
+                try:
+                    state = await asyncio.to_thread(
+                        job.manager.get_task_for_project, job.ctx, job.envelope["task_type"],
+                        int(job.envelope.get("episode") or 0), beat_num=job.envelope.get("beat_num"),
+                        scope=job.envelope.get("scope"),
+                    )
+                    if (
+                        state and state.task_id == job.run_task_id
+                        and state.status in TERMINAL_TASK_STATUSES
+                    ):
+                        await asyncio.to_thread(forget_ticket, job.run_task_id)
+                except (OSError, sqlite3.Error):
+                    logger.warning("Video history ticket cleanup deferred", exc_info=True)
 
     def _on_background_task_done(self, task: asyncio.Task, lane_name: str) -> None:
         self._background_tasks.discard(task)

@@ -760,6 +760,7 @@ class TaskStateManager:
         scope: str | None = None,
         expected_task_id: str,
         metadata: dict | None = None,
+        immutable_metadata_keys: tuple[str, ...] = (),
     ) -> bool:
         """Atomically move one queued task into ``running``.
 
@@ -785,7 +786,19 @@ class TaskStateManager:
             state = self._row_to_state(row)
             if state.task_id != expected_task_id:
                 return False
+            # Bind verified replay identity before any worker can dispatch. The
+            # same SQLite transaction fences first deliveries and stale replays.
+            identity = {key: metadata[key] for key in immutable_metadata_keys}
+            previous = state.metadata or {}
+            if any(
+                key in previous and previous[key] != value
+                for key, value in identity.items()
+            ):
+                return False
             if state.status == "running":
+                if any(key not in previous for key in identity):
+                    state.metadata = self._merge_task_metadata(previous, identity)
+                    self._save_on_connection(conn, task_key, state, None)
                 return True
             if state.status not in {"submitting", "queued"}:
                 return False
@@ -907,11 +920,21 @@ class TaskStateManager:
         predicates = ["project_id = ?"]
         params: list[str] = [project_id]
         if queue_kind is not None:
+            queue_kind = normalize_queue_kind(queue_kind)
             predicates.append("queue_kind = ?")
-            params.append(normalize_queue_kind(queue_kind))
+            params.append(queue_kind)
             excluded = ",".join("?" for _ in LANE_EXEMPT_TASK_TYPES)
             predicates.append(f"task_type NOT IN ({excluded})")
             params.extend(LANE_EXEMPT_TASK_TYPES)
+        if queue_kind == "video":
+            # A parked provider order remains visible and deduplicated, while
+            # the finite project/user lane can serve another submission.
+            predicates.append(
+                "(CASE WHEN task_type IN ('freezone_video_gen','single_video') AND status = 'running' "
+                "AND json_valid(result_json) THEN COALESCE("
+                "json_extract(result_json, '$.task_metadata.error_code'), '') "
+                "ELSE '' END != 'VIDEO_SUBMISSION_UNKNOWN')"
+            )
         if requester_user_id is not None:
             predicates.append("requester_user_id = ?")
             params.append(requester_user_id)
@@ -1399,6 +1422,59 @@ class TaskStateManager:
     # + 5min 余量。超过它仍未更新的在途行,worker 已被硬超时杀掉。
     CELERY_STALE_TTL = 40 * 60
 
+    @staticmethod
+    def _preserve_stale_video_submission(conn, row, now: str) -> bool:
+        if row["task_type"] not in {"freezone_video_gen", "single_video"} or row["status"] != "running":
+            return False
+        result = json.loads(row["result_json"])
+        metadata = result.get("task_metadata") if isinstance(result, dict) else None
+        if not isinstance(metadata, dict):
+            return False
+        if metadata.get("settlement_status") == "awaiting_reconciliation":
+            return True
+        if not metadata.get("video_recovery_digest"):
+            return False
+        job_id = project_task_scope_from_key(
+            row["task_key"],
+            task_type=row["task_type"],
+            project_id=row["project_id"],
+            episode=row["episode"],
+            beat_num=row["beat_num"],
+        )
+        if row["task_type"] == "single_video" and row["beat_num"] is not None:
+            from novelvideo.freezone.video_submission import single_video_job_id
+
+            job_id = single_video_job_id(row["task_id"], row["episode"], row["beat_num"])
+        if not job_id or Path(job_id).name != job_id:
+            return False
+        db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
+        intent = (
+            Path(db_file).parent / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
+        )
+        if not intent.is_file():
+            return False
+        # The worker died after creating a durable dispatch intent and before
+        # publishing its wait state. Retain the order for the reconciliation owner.
+        conn.execute(
+            "UPDATE task_states SET updated_at = ?, current_task = ?, "
+            "result_json = json_set(result_json, '$.task_metadata.error_code', ?, "
+            "'$.task_metadata.operation_status', ?, '$.task_metadata.operation_id', ?, "
+            "'$.task_metadata.settlement_status', ?, '$.task_metadata.current_task_message', NULL) "
+            "WHERE task_key = ? AND task_id = ? AND status = 'running' AND updated_at = ?",
+            (
+                now,
+                "正在核对视频生成结果，无需重复提交",
+                "VIDEO_SUBMISSION_UNKNOWN",
+                "submission_unknown",
+                job_id,
+                "awaiting_reconciliation",
+                row["task_key"],
+                row["task_id"],
+                row["updated_at"],
+            ),
+        )
+        return True
+
     def _sweep_stale_tasks_on_connection(self, conn) -> int | None:
         """把不可能仍在执行的 ACTIVE 任务落为 failed(僵尸回收),两条轴:
 
@@ -1430,14 +1506,16 @@ class TaskStateManager:
                     owner = json.loads(row["owner"])
                 except (TypeError, ValueError):
                     owner = None
-                if owner_alive(owner) is not False:
+                if owner_alive(
+                    owner
+                ) is not False or self._preserve_stale_video_submission(conn, row, now):
                     continue
                 result = conn.execute(
                     "UPDATE task_states SET status = 'failed', "
                     "error = COALESCE(NULLIF(error, ''), ?), "
                     "completed_at = ?, updated_at = ?, expires_at = ? "
                     "WHERE task_key = ? AND task_id = ? "
-                    "AND status IN ('submitting', 'queued', 'running')",
+                    "AND updated_at = ? AND status IN ('submitting', 'queued', 'running')",
                     (
                         "执行该任务的服务进程已退出,任务已中断,请重新发起",
                         now,
@@ -1445,12 +1523,13 @@ class TaskStateManager:
                         compute_expiry(self.COMPLETED_TTL),
                         row["task_key"],
                         row["task_id"],
+                        row["updated_at"],
                     ),
                 )
                 if result.rowcount == 1:
                     claimed_inline_rows.append(row)
             celery_rows = conn.execute(
-                "SELECT task_key, task_id FROM task_states "
+                "SELECT task_key, task_id, task_type, status, updated_at, result_json, project_id, episode, beat_num FROM task_states "
                 "WHERE status IN ('submitting', 'queued', 'running') "
                 "AND updated_at < ? "
                 "AND json_valid(result_json) "
@@ -1459,6 +1538,8 @@ class TaskStateManager:
             ).fetchall()
             celery_changed = 0
             for row in celery_rows:
+                if self._preserve_stale_video_submission(conn, row, now):
+                    continue
                 result = conn.execute(
                     "UPDATE task_states SET status = 'failed', "
                     "error = COALESCE(NULLIF(error, ''), ?), "
@@ -1668,7 +1749,7 @@ class TaskStateManager:
     def count_active_tasks_for_project(self, ctx: ProjectContext) -> int:
         try:
             with self._connect_context(ctx) as conn:
-                    return self._count_active_project_tasks_on_connection(
+                return self._count_active_project_tasks_on_connection(
                     conn,
                     project_id=ctx.project_id,
                 )

@@ -5000,6 +5000,8 @@ async def generate_single_video(
     )
 
     if ctx is not None:
+        from novelvideo.generators.video_generator import parse_newapi_video_backend
+
         queued = await get_task_backend().enqueue_project_task(
             ctx,
             product_surface="mainline",
@@ -5011,6 +5013,7 @@ async def generate_single_video(
                 "config": config,
                 "output_dir": output_dir,
                 "billing": billing,
+                **({"video_submission_version": 1} if parse_newapi_video_backend(video_backend) else {}),
                 **({"batch_id": body.batch_id} if body.batch_id else {}),
                 **({"batch_size": body.batch_size} if body.batch_size else {}),
             },

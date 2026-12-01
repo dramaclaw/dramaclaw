@@ -398,4 +398,12 @@ async def run_server_workflow_sweeper(interval_seconds: float = 30.0) -> None:
             await sweep_workflow_recovery()
         except Exception as exc:
             log_workflow_error("discover_projects", exc)
+        try:
+            from novelvideo.ports import get_task_backend
+
+            recover = getattr(get_task_backend(), "recover_video_history_tickets", None)
+            if recover is not None:
+                await recover()
+        except Exception as exc:
+            log_workflow_error("video_history_recovery", exc)
         await asyncio.sleep(interval_seconds)

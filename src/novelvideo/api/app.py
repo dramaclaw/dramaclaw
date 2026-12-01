@@ -104,11 +104,20 @@ def _start_server_workflow_sweeper(application: FastAPI) -> None:
 
 
 async def _stop_server_workflow_sweeper(application: FastAPI) -> None:
+    from novelvideo.ports import get_task_backend
+    from novelvideo.ports.registry import PortNotRegistered
+
     sweeper = getattr(application.state, "server_workflow_sweeper", None)
     if sweeper is not None:
         sweeper.cancel()
-        with suppress(asyncio.CancelledError):
-            await sweeper
+        try:
+            with suppress(asyncio.CancelledError):
+                await sweeper
+        finally:
+            with suppress(PortNotRegistered):
+                drain = getattr(get_task_backend(), "drain_video_history_tickets", None)
+                if drain is not None:
+                    await drain(stop=True)
 
 
 def _request_body_limit(request: Request) -> int:
