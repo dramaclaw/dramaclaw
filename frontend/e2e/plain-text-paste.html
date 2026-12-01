@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Elastic-2.0 -->
+<html lang="en">
+  <head><meta charset="utf-8"></head>
+  <body>
+    <div id="editor" contenteditable style="white-space: pre-wrap; min-height: 40px"></div>
+    <script type="module">
+      import { clipboardPlainText, insertPlainTextAtSelection } from '/src/features/superchat/plainTextPaste.ts';
+
+      const editor = document.getElementById('editor');
+      // 与 Agent 输入框的粘贴处理一致（superchat-panel.tsx handlePaste）。
+      editor.addEventListener('paste', (event) => {
+        const text = clipboardPlainText(event.clipboardData);
+        if (!text) return;
+        event.preventDefault();
+        insertPlainTextAtSelection(editor, text);
+      });
+      window.fixtureReady = true;
+    </script>
+  </body>
+</html>
