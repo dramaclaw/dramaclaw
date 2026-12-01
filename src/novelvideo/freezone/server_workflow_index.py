@@ -303,22 +303,30 @@ async def sweep_server_workflow_runs(*, now: datetime | None = None, enqueue=Non
 
 
 async def run_server_workflow_sweeper(interval_seconds: float = 30.0) -> None:
-    while True:
-        try:
-            await sweep_server_workflow_runs()
-        except Exception as exc:
-            log_workflow_error("server_sweep", exc)
-        try:
-            from novelvideo.freezone.workflow_recovery import sweep_workflow_recovery
-            await sweep_workflow_recovery()
-        except Exception as exc:
-            log_workflow_error("discover_projects", exc)
-        try:
-            from novelvideo.ports import get_task_backend
+    backend = None
+    try:
+        while True:
+            try:
+                await sweep_server_workflow_runs()
+            except Exception as exc:
+                log_workflow_error("server_sweep", exc)
+            try:
+                from novelvideo.freezone.workflow_recovery import sweep_workflow_recovery
+                await sweep_workflow_recovery()
+            except Exception as exc:
+                log_workflow_error("discover_projects", exc)
+            try:
+                from novelvideo.ports import get_task_backend
 
-            recover = getattr(get_task_backend(), "recover_video_history_tickets", None)
-            if recover is not None:
-                await recover()
-        except Exception as exc:
-            log_workflow_error("video_history_recovery", exc)
-        await asyncio.sleep(interval_seconds)
+                if backend is None:
+                    backend = get_task_backend()
+                recover = getattr(backend, "recover_video_history_tickets", None)
+                if recover is not None:
+                    await recover()
+            except Exception as exc:
+                log_workflow_error("video_history_recovery", exc)
+            await asyncio.sleep(interval_seconds)
+    finally:
+        drain = getattr(backend, "drain_video_history_tickets", None)
+        if drain is not None:
+            await drain(stop=True)

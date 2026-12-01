@@ -81,6 +81,9 @@ class _InlineLane:
 class InlineTaskBackend:
     def __init__(self, *, producer=None, consumer=None) -> None:
         self._home_loop: asyncio.AbstractEventLoop | None = None
+        from novelvideo.ports.local.video_history import VideoHistoryRecovery
+
+        self._video_history = VideoHistoryRecovery(producer)
         self._producer = producer
         self._consumer = consumer
         self._background_tasks: set[asyncio.Task] = set()
@@ -264,9 +267,10 @@ class InlineTaskBackend:
         remember_ticket(ctx, run_task_id, job_id)
 
     async def recover_video_history_tickets(self) -> None:
-        from novelvideo.ports.local.video_history import recover_tickets
+        await self._video_history.schedule()
 
-        await recover_tickets(self._producer)
+    async def drain_video_history_tickets(self, *, stop=False) -> None:
+        await self._video_history.drain(stop=stop)
 
     def lane_snapshot(self) -> dict[str, dict[str, int]]:
         return {

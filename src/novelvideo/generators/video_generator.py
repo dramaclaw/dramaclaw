@@ -1925,6 +1925,9 @@ class NewApiVideoError(RuntimeError):
         with_upstream_status(self, status_code)
 
 
+_LOCAL_RECOVERY_GET_TIMEOUT_SECONDS = 10.0
+
+
 class NewApiVideoGenerator(VideoGeneratorBase):
     """newAPI OpenAI-style async video task generator."""
 
@@ -3669,9 +3672,14 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         headers=request_headers,
                     )
                 else:
-                    polled = await self._get_json(
-                        f"{request_base_url}/video/generations/{task_id}"
+                    timeout = (
+                        _LOCAL_RECOVERY_GET_TIMEOUT_SECONDS if kwargs.get("local_recovery_poll")
+                        else None
                     )
+                    async with asyncio.timeout(timeout):
+                        polled = await self._get_json(
+                            f"{request_base_url}/video/generations/{task_id}"
+                        )
                 task = self._task_response_data(polled)
                 reported_id = task.get("id") or task.get("task_id")
                 if (

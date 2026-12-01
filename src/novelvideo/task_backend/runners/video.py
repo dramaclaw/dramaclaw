@@ -969,7 +969,7 @@ async def _run_freezone_video_gen_async(
             "__video_resume"
         ):
             trusted_kwargs.update(submission_kwargs)
-            if envelope.get("__local_video_poll_once"):
+            if envelope.get("__local_recovery_stop") is not None:
                 trusted_kwargs["poll_once"] = True
 
     try:
@@ -1064,16 +1064,36 @@ async def _run_freezone_video_gen_async(
     return result
 
 
+async def _run_video_until_stopped(envelope, ctx):
+    run = await_envelope_with_cancel_watch(
+        _run_freezone_video_gen_async(envelope, ctx), envelope, task_type="freezone_video_gen"
+    )
+    signal = envelope.get("__local_recovery_stop")
+    if signal is None:
+        return await run
+
+    from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+    worker = asyncio.create_task(run)
+    try:
+        done, _ = await asyncio.wait(
+            (worker, asyncio.wrap_future(signal)), return_when=asyncio.FIRST_COMPLETED
+        )
+        if worker in done:
+            return await worker
+        job_id = envelope["payload"]["job_id"]
+        path = ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
+        raise VideoSubmissionUnknown(path, "recovery_interrupted")
+    finally:
+        if not worker.done():
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+
 def run_freezone_video_gen(
     envelope: dict[str, Any], ctx: ProjectContext
 ) -> dict[str, Any]:
-    return asyncio.run(
-        await_envelope_with_cancel_watch(
-            _run_freezone_video_gen_async(envelope, ctx),
-            envelope,
-            task_type="freezone_video_gen",
-        )
-    )
+    return asyncio.run(_run_video_until_stopped(envelope, ctx))
 
 
 register_project_task_runner(

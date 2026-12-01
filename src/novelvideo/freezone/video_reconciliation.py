@@ -104,7 +104,7 @@ async def reconcile_freezone_video_job(
     route_fingerprint: str,
     provider_request_id: str = "",
     producer,
-    local_poll_only: bool = False,
+    local_recovery_stop=None,
 ) -> dict:
     """Called by the privileged home consumer after it verifies the order and provider evidence."""
     from novelvideo.ports import get_task_envelope_consumer
@@ -151,7 +151,7 @@ async def reconcile_freezone_video_job(
                 or spec["flat"]["payload"]["job_id"] != job_id
             ):
                 raise ValueError("video submission lacks a verified recovery binding")
-            if local_poll_only:
+            if local_recovery_stop is not None:
                 # A local recovery ticket cannot supply new provider evidence.
                 # Only the previously accepted job on the current bound route
                 # can be polled, even if the receipt changed after discovery.
@@ -212,14 +212,25 @@ async def reconcile_freezone_video_job(
     except VideoSubmissionInProgress:
         return {"status": "pending", "task_id": run_task_id}
 
-    await asyncio.to_thread(
+    run = asyncio.to_thread(
         run_project_task_core_sync,
         verified,
         ctx,
         manager,
         run_task_id=run_task_id,
-        local_video_poll_once=local_poll_only,
+        local_recovery_stop=local_recovery_stop,
     )
+    if local_recovery_stop is None:
+        await run
+    else:
+        # Cancelling to_thread's waiter does not stop the worker. Keep the
+        # recovery claim until the signalled runner has unwound on its own loop.
+        worker = asyncio.create_task(run)
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await worker
+            raise
     # Read task state because a duplicate runner or a cancellation can win the
     # race after the receipt has been bound.
     current = await asyncio.to_thread(

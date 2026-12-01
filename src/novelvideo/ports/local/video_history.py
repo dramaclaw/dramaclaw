@@ -7,6 +7,7 @@ import json
 import logging
 import sqlite3
 import time
+from concurrent.futures import Future
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -14,6 +15,10 @@ from fastapi import HTTPException
 
 from novelvideo import config
 from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_job
+from novelvideo.freezone.video_submission import (
+    VideoSubmissionInProgress,
+    exclusive_video_job,
+)
 from novelvideo.project_context import resolve_project_context
 from novelvideo.sqlite_schema import ensure_sqlite_schema
 from novelvideo.task_state import TERMINAL_TASK_STATUSES, get_task_manager
@@ -65,22 +70,29 @@ def forget_ticket(run_task_id: str) -> None:
             conn.execute("DELETE FROM tickets WHERE run_task_id = ?", (run_task_id,))
 
 
-def _claim_due():
+_MAX_RECOVERIES = 4
+
+
+def _claim_due(limit=_MAX_RECOVERIES, active_ids=()):
     if not _path().is_file():
         return []
     now = time.time()
     with _connect() as conn:
         # Advance the due time atomically so multiple API processes share the
         # work. A process crash leaves a retryable ticket at the next interval.
+        exclude = ""
+        if active_ids:
+            placeholders = ",".join("?" for _ in active_ids)
+            exclude = f"AND run_task_id NOT IN ({placeholders}) "
         return conn.execute(
             "UPDATE tickets SET due = ? WHERE run_task_id IN "
-            "(SELECT run_task_id FROM tickets WHERE due <= ? ORDER BY due LIMIT 4) "
+            f"(SELECT run_task_id FROM tickets WHERE due <= ? {exclude}ORDER BY due LIMIT ?) "
             "RETURNING run_task_id, project_id, requester_id, job_id",
-            (now + 60, now),
+            (now + 60, now, *active_ids, limit),
         ).fetchall()
 
 
-async def _recover(ticket, producer):
+async def _recover(ticket, producer, stop):
     run_id, project_id, user_id, job_id = ticket
     try:
         ctx = await resolve_project_context(
@@ -113,17 +125,24 @@ async def _recover(ticket, producer):
             or not isinstance(receipt.get("route"), str)
         ):
             return
-        result = await reconcile_freezone_video_job(
-            ctx=ctx,
-            run_task_id=run_id,
-            job_id=job_id,
-            provider_task_id=receipt["task_id"],
-            route_fingerprint=receipt["route"],
-            producer=producer,
-            local_poll_only=True,
-        )
+        # A long storage delivery can outlive its SQLite claim. A process lock
+        # keeps the ticket exclusive until its worker really returns or dies.
+        with exclusive_video_job(
+            receipt_path.parent / "recovery_locks" / receipt_path.name
+        ):
+            result = await reconcile_freezone_video_job(
+                ctx=ctx,
+                run_task_id=run_id,
+                job_id=job_id,
+                provider_task_id=receipt["task_id"],
+                route_fingerprint=receipt["route"],
+                producer=producer,
+                local_recovery_stop=stop,
+            )
         if result["status"] in TERMINAL_TASK_STATUSES:
             await asyncio.to_thread(forget_ticket, run_id)
+    except VideoSubmissionInProgress:
+        return
     except HTTPException as exc:
         if exc.status_code == 404:
             await asyncio.to_thread(forget_ticket, run_id)
@@ -137,6 +156,38 @@ async def _recover(ticket, producer):
         logger.exception("Video history recovery deferred task=%s", run_id)
 
 
-async def recover_tickets(producer) -> None:
-    tickets = await asyncio.to_thread(_claim_due)
-    await asyncio.gather(*(_recover(ticket, producer) for ticket in tickets))
+class VideoHistoryRecovery:
+    def __init__(self, producer):
+        self.producer = producer
+        self.active: dict[str, tuple[asyncio.Task, Future[None]]] = {}
+        self.lock = asyncio.Lock()
+
+    async def schedule(self):
+        async with self.lock:
+            capacity = _MAX_RECOVERIES - len(self.active)
+            if capacity:
+                tickets = await asyncio.to_thread(
+                    _claim_due, capacity, tuple(self.active)
+                )
+                for ticket in tickets:
+                    stop = Future()
+                    task = asyncio.create_task(self._run(ticket, stop))
+                    self.active[ticket[0]] = (task, stop)
+
+    async def _run(self, ticket, stop):
+        try:
+            await _recover(ticket, self.producer, stop)
+        except Exception:
+            logger.exception("Local video ticket cleanup deferred task=%s", ticket[0])
+        finally:
+            self.active.pop(ticket[0], None)
+
+    async def drain(self, *, stop=False):
+        async with self.lock:
+            jobs = list(self.active.values())
+            if stop:
+                for task, signal in jobs:
+                    signal.set_result(None)
+                    task.cancel()
+            await asyncio.gather(*(task for task, _ in jobs), return_exceptions=True)
+            self.active.clear()

@@ -333,11 +333,67 @@ async def test_pending_or_missing_receipts_yield_to_the_next_due_ticket(
             {"delivery_state": "completed", "task_id": "upstream", "route": "route"}
         )
     )
-    await video_history.recover_tickets(None)
+    recovery = video_history.VideoHistoryRecovery(None)
+    await recovery.schedule()
+    await recovery.drain()
     reconcile.assert_not_awaited()
-    await video_history.recover_tickets(None)
+    await recovery.schedule()
+    await recovery.drain()
     reconcile.assert_awaited_once()
     assert reconcile.await_args.kwargs["job_id"] == "delivered"
+
+
+@pytest.mark.asyncio
+async def test_recovery_slots_refill_while_other_tickets_are_blocked(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from novelvideo import config
+    from novelvideo.ports.local import video_history
+
+    monkeypatch.setattr(config, "STATE_DIR", str(tmp_path))
+    ctx = SimpleNamespace(project_id="p", requester_user_id="u")
+    recovery = video_history.VideoHistoryRecovery(None)
+    started = []
+    exited = []
+    first_four = asyncio.Event()
+    fifth = asyncio.Event()
+    release = asyncio.Event()
+
+    async def process(ticket, producer, stop):
+        run_id = ticket[0]
+        started.append(run_id)
+        if len(started) == 4:
+            first_four.set()
+        if len(started) == 5:
+            fifth.set()
+        try:
+            if run_id == "1":
+                await release.wait()
+                video_history.forget_ticket(run_id)
+            else:
+                await asyncio.Event().wait()
+        finally:
+            exited.append(run_id)
+
+    monkeypatch.setattr(video_history, "_recover", process)
+    for index in range(5):
+        video_history.remember_ticket(ctx, str(index), str(index))
+    try:
+        await asyncio.gather(recovery.schedule(), recovery.schedule())
+        await asyncio.wait_for(first_four.wait(), 2)
+        assert set(started) == {"0", "1", "2", "3"}
+        # Even an expired SQLite claim cannot locally re-enter an active job.
+        with video_history._connect() as conn:
+            conn.execute("UPDATE tickets SET due=0")
+        release.set()
+        await recovery.active["1"][0]
+        await recovery.schedule()
+        await asyncio.wait_for(fifth.wait(), 2)
+        assert started[-1] == "4" and len(recovery.active) == 4
+    finally:
+        await asyncio.wait_for(recovery.drain(stop=True), 2)
+    assert sorted(exited) == sorted(started) and not recovery.active
 
 
 @pytest.mark.asyncio
@@ -398,6 +454,7 @@ async def _run_one_maintenance_tick(backend, monkeypatch):
 
     async def stop_after_recovery():
         await recover()
+        await backend.drain_video_history_tickets()
         raise asyncio.CancelledError
 
     with monkeypatch.context() as patch:
@@ -417,6 +474,7 @@ async def _run_one_maintenance_tick(backend, monkeypatch):
         "registration_locked",
         "accepted_poll",
         "accepted_no_node",
+        "slow_recovery",
     ],
 )
 async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
@@ -536,7 +594,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
                     "SELECT job_id FROM tickets WHERE run_task_id=?", (task.task_id,)
                 ).fetchone()
             )
-        if restart_at in {"accepted_poll", "accepted_no_node"}:
+        if restart_at in {"accepted_poll", "accepted_no_node", "slow_recovery"}:
             return {"id": "upstream-1"}
         raise TimeoutError("lost reply")
 
@@ -564,7 +622,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             == "failed"
         )
         return
-    if restart_at in {"accepted_poll", "accepted_no_node"}:
+    if restart_at in {"accepted_poll", "accepted_no_node", "slow_recovery"}:
         poll.side_effect = [
             TimeoutError("provider read timed out"),
             {"data": {"status": "running", "id": "upstream-1"}},
@@ -582,7 +640,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     assert manager.count_active_tasks_for_project_user_lane(ctx, " Video ") == 0
     path = ctx.state_dir / "freezone" / "accepted_video_jobs" / "job.json"
     receipt = json.loads(path.read_text())
-    if restart_at in {"accepted_poll", "accepted_no_node"}:
+    if restart_at in {"accepted_poll", "accepted_no_node", "slow_recovery"}:
         assert row.metadata["reason"] == "accepted_poll_incomplete"
         assert receipt["task_id"] == "upstream-1"
         backend = ports.get_task_backend()
@@ -622,6 +680,88 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
                 conn.execute(
                     "UPDATE tickets SET due=0 WHERE run_task_id=?", (task.task_id,)
                 )
+        if restart_at == "slow_recovery":
+            import threading
+            from novelvideo.freezone import server_workflow_index, workflow_recovery
+
+            entered, exited = threading.Event(), threading.Event()
+
+            async def slow_get(url):
+                entered.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    exited.set()
+
+            poll.side_effect = slow_get
+            # The deadline runs on the provider's event loop, including when
+            # the usual timeout for the overall task is disabled.
+            with monkeypatch.context() as patch:
+                patch.setenv("ST_PROJECT_TASK_TIMEOUT_S", "0")
+                patch.setattr(video, "_LOCAL_RECOVERY_GET_TIMEOUT_SECONDS", 0.1)
+                await asyncio.wait_for(_run_one_maintenance_tick(backend, patch), 3)
+            assert entered.is_set() and exited.is_set()
+            assert (
+                manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+                == "running"
+            )
+            with video_history._connect() as conn:
+                conn.execute(
+                    "UPDATE tickets SET due=0 WHERE run_task_id=?", (task.task_id,)
+                )
+            entered.clear()
+            exited.clear()
+            unrelated_tick = asyncio.Event()
+
+            async def normal_stage():
+                if entered.is_set():
+                    unrelated_tick.set()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    server_workflow_index, "sweep_server_workflow_runs", normal_stage
+                )
+                patch.setattr(workflow_recovery, "sweep_workflow_recovery", AsyncMock())
+                loop = asyncio.create_task(
+                    server_workflow_index.run_server_workflow_sweeper(0.02)
+                )
+                try:
+                    await asyncio.wait_for(unrelated_tick.wait(), 3)
+                    assert not exited.is_set()
+                    # Another API worker sees an expired lease while the first
+                    # worker is still in the GET. It must not enter that ticket.
+                    with video_history._connect() as conn:
+                        conn.execute(
+                            "UPDATE tickets SET due=0 WHERE run_task_id=?",
+                            (task.task_id,),
+                        )
+                    other = InlineTaskBackend(producer=producer)
+                    await other.recover_video_history_tickets()
+                    await asyncio.wait_for(other.drain_video_history_tickets(), 2)
+                    assert poll.await_count == 3 and not exited.is_set()
+                finally:
+                    loop.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await asyncio.wait_for(loop, 3)
+            assert exited.is_set() and not backend._video_history.active
+            parked = manager.get_task_for_project(ctx, task_type, 0, scope="job")
+            assert (
+                parked.status == "running"
+                and parked.metadata["reason"] == "recovery_interrupted"
+            )
+            assert poll.await_count == 3 and submit.await_count == 1
+            with video_history._connect() as conn:
+                conn.execute(
+                    "UPDATE tickets SET due=0 WHERE run_task_id=?", (task.task_id,)
+                )
+            poll.side_effect = None
+            await _run_one_maintenance_tick(backend, monkeypatch)
+            assert (
+                manager.get_task_for_project(ctx, task_type, 0, scope="job").status
+                == "completed"
+            )
+            assert poll.await_count == 4 and submit.await_count == 1
+            return
         # First sweep sees a running upstream job and returns the worker slot.
         await _run_one_maintenance_tick(backend, monkeypatch)
         assert poll.await_count == 2 and submit.await_count == 1
