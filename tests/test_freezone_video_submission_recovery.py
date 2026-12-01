@@ -713,7 +713,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             exited.clear()
             unrelated_tick = asyncio.Event()
 
-            async def normal_stage():
+            async def normal_stage(**kwargs):
                 if entered.is_set():
                     unrelated_tick.set()
 
@@ -740,9 +740,13 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
                     await asyncio.wait_for(other.drain_video_history_tickets(), 2)
                     assert poll.await_count == 3 and not exited.is_set()
                 finally:
-                    loop.cancel()
-                    with pytest.raises(asyncio.CancelledError):
-                        await asyncio.wait_for(loop, 3)
+                    from fastapi import FastAPI
+                    from novelvideo.api.app import _stop_server_workflow_sweeper
+
+                    application = FastAPI()
+                    application.state.server_workflow_sweeper = loop
+                    await asyncio.wait_for(_stop_server_workflow_sweeper(application), 3)
+                    assert loop.cancelled()
             assert exited.is_set() and not backend._video_history.active
             parked = manager.get_task_for_project(ctx, task_type, 0, scope="job")
             assert (
