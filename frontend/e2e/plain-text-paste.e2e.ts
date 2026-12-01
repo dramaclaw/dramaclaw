@@ -54,3 +54,17 @@ test('an HTML-only clipboard is pasted as plain text', async ({ page }) => {
   await paste(page, { 'text/html': '<p style="color:#000;background:#fff">第一行</p><p>第二<b>行</b></p>' });
   expect(await editorHtml(page)).toBe('第一行\n第二行');
 });
+
+const htmlOnlyCases: Array<[string, string, string]> = [
+  ['table cells stay separated by tabs', '<table>\n  <tr>\n    <td>12</td>\n    <td>34</td>\n  </tr>\n  <tr><th>a</th><th>b</th></tr>\n</table>', '12\t34\na\tb'],
+  ['an explicit trailing <br> is kept', 'A<br>', 'A\n'],
+  ['empty paragraphs are kept as blank lines', '<p>A</p><p></p><p>B</p>', 'A\n\nB'],
+  ['source whitespace collapses outside <pre>', '<div>\n  Hello\n  world\n</div><pre>x  y\n z</pre>', 'Hello world\nx  y\n z'],
+];
+for (const [name, html, expected] of htmlOnlyCases) {
+  test(`HTML-only clipboard: ${name}`, async ({ page }) => {
+    await setDraftAndSelectAll(page, '');
+    await paste(page, { 'text/html': html });
+    expect(await editorHtml(page)).toBe(expected);
+  });
+}

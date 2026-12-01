@@ -5,33 +5,83 @@
 // 背景色不能跟进来，深色主题下会看不清，后续输入还会继承那段样式。
 
 const HTML_BLOCK_TAGS = new Set([
-  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE",
-  "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "OL", "P", "PRE",
+  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "CAPTION", "DD", "DIV", "DL", "DT", "FIGCAPTION",
+  "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "OL", "P", "PRE",
   "SECTION", "TABLE", "TR", "UL",
 ]);
+const HTML_SKIPPED_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT"]);
+// 这些容器里只含空白的文本节点只是源码排版（缩进/换行），不是内容。
+const HTML_LAYOUT_CONTAINERS = new Set(["TABLE", "TBODY", "THEAD", "TFOOT", "TR", "UL", "OL", "DL"]);
 
-/** 只带 text/html 的剪贴板：取出文字，块级元素和 <br> 落成换行。 */
+/**
+ * 只带 text/html 的剪贴板：取出文字。
+ * - <br> 是显式换行，原样保留（含末尾的）；
+ * - 块元素前后各落一个换行（相邻块不叠加），空段落保留为空行，末尾块补出的那个换行去掉；
+ * - 同一行相邻的表格单元格用制表符分隔，避免「12」「34」拼成「1234」；
+ * - 非 <pre> 内的空白按 HTML 规则折叠。
+ */
 function htmlToPlainText(html: string): string {
   const body = new DOMParser().parseFromString(html, "text/html").body;
   let out = "";
-  const walk = (node: Node): void => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      out += node.textContent ?? "";
-      return;
-    }
-    if (!(node instanceof Element)) return;
-    if (node.tagName === "SCRIPT" || node.tagName === "STYLE") return;
-    if (node.tagName === "BR") {
-      out += "\n";
-      return;
-    }
-    const block = HTML_BLOCK_TAGS.has(node.tagName);
-    if (block && out && !out.endsWith("\n")) out += "\n";
-    node.childNodes.forEach(walk);
-    if (block && out && !out.endsWith("\n")) out += "\n";
+  let atLineStart = true;
+  let softTrailingBreak = false;
+  // 折叠后的结尾空格先挂起：后面还有文字才落下，遇到换行/单元格分隔就丢掉。
+  let pendingSpace = false;
+
+  const breakLine = (soft: boolean) => {
+    pendingSpace = false;
+    out += "\n";
+    atLineStart = true;
+    softTrailingBreak = soft;
   };
-  body.childNodes.forEach(walk);
-  return out.replace(/\n$/u, "");
+  const emit = (text: string) => {
+    if (!text) return;
+    if (pendingSpace && !atLineStart) out += " ";
+    pendingSpace = false;
+    out += text;
+    atLineStart = false;
+    softTrailingBreak = false;
+  };
+
+  const walk = (node: Node, inPre: boolean): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const raw = node.textContent ?? "";
+      if (inPre) {
+        emit(raw);
+        return;
+      }
+      const parentTag = node.parentElement?.tagName ?? "";
+      if (!raw.trim() && HTML_LAYOUT_CONTAINERS.has(parentTag)) return;
+      const collapsed = raw.replace(/[ \t\n\r\f]+/gu, " ");
+      const leading = collapsed.startsWith(" ");
+      const trimmed = collapsed.trim();
+      if (leading && !atLineStart) pendingSpace = true;
+      emit(trimmed);
+      if (collapsed.endsWith(" ")) pendingSpace = !atLineStart;
+      return;
+    }
+    if (!(node instanceof Element) || HTML_SKIPPED_TAGS.has(node.tagName)) return;
+    const tag = node.tagName;
+    if (tag === "BR") {
+      breakLine(false);
+      return;
+    }
+    if ((tag === "TD" || tag === "TH") && node.previousElementSibling) {
+      pendingSpace = false;
+      emit("\t");
+    }
+    const block = HTML_BLOCK_TAGS.has(tag);
+    if (block && !atLineStart) breakLine(true);
+    const before = out.length;
+    const childInPre = inPre || tag === "PRE";
+    node.childNodes.forEach((child) => walk(child, childInPre));
+    if (!block) return;
+    // 空段落（如 <p></p>、<p><br></p> 外的空块）也占一行。
+    if (!atLineStart || out.length === before) breakLine(true);
+  };
+
+  body.childNodes.forEach((child) => walk(child, false));
+  return softTrailingBreak ? out.slice(0, -1) : out;
 }
 
 /** 剪贴板里的纯文本；没有 text/plain 时从 text/html 提取。都没有（如只有图片）返回空串。 */
