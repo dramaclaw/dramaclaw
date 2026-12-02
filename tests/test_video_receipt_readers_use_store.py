@@ -16,8 +16,8 @@ from novelvideo.ports.testing.video_receipts import InMemoryVideoReceiptStore
 from novelvideo.ports.video_receipts import VideoReceiptUnreadable
 from novelvideo.task_identity import project_task_state_key
 from novelvideo.task_state import TaskStateManager
-from tests.test_freezone_video_submission_recovery import _signed_video_job
-from tests.test_task_state_celery_zombie_ttl import _backdate, _ctx
+from test_freezone_video_submission_recovery import _signed_video_job
+from test_task_state_celery_zombie_ttl import _backdate, _ctx
 
 
 @pytest.fixture

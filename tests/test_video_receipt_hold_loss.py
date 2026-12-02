@@ -15,8 +15,8 @@ from novelvideo.ports.video_receipts import (
     VideoSubmissionInProgress,
 )
 from novelvideo.task_backend.run_core import run_project_task_core_sync
-from tests.test_freezone_video_submission_recovery import _signed_video_job, generator
-from tests.test_video_receipt_store_injection import _setup
+from test_freezone_video_submission_recovery import _signed_video_job, generator
+from test_video_receipt_store_injection import _setup
 
 
 class _TransientRenewErrorStore(InMemoryVideoReceiptStore):

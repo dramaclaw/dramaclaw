@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.video_receipts import receipt_file, receipt_ref
+from support.video_receipts import receipt_file, receipt_ref
 
 pytestmark = pytest.mark.m09
 

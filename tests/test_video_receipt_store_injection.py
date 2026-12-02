@@ -22,8 +22,8 @@ from novelvideo.ports.video_receipts import (
     VideoSubmissionInProgress,
 )
 from novelvideo.task_backend.runners import video as runners
-from tests.test_task_state_celery_zombie_ttl import _ctx
-from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+from test_task_state_celery_zombie_ttl import _ctx
+from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
 
 def _setup(tmp_path, monkeypatch):

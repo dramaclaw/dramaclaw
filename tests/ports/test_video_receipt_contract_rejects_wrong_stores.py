@@ -5,7 +5,7 @@ from novelvideo.ports.testing.video_receipts import (
     VideoReceiptStoreContract,
 )
 from novelvideo.ports.video_receipts import VideoReceiptLeaseLost
-from tests.ports.test_video_receipt_store_contract import memory_harness
+from test_video_receipt_store_contract import memory_harness
 
 
 class _RenewOnlyChecksLiveness(InMemoryVideoReceiptStore):

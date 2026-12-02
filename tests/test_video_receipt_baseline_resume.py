@@ -10,8 +10,8 @@ import pytest
 from novelvideo.freezone.video_submission import VideoSubmissionUnknown
 from novelvideo.generators import video_generator as video
 from novelvideo.ports import get_video_receipt_store, registry
-from tests.support.video_receipts import receipt_file, receipt_ref
-from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+from support.video_receipts import receipt_file, receipt_ref
+from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
 BASELINE = (
     Path(__file__).parent

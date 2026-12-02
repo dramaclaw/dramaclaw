@@ -15,12 +15,12 @@ from novelvideo.ports.model_credentials import CredentialReference
 from novelvideo.ports.testing.video_receipts import InMemoryVideoReceiptStore
 from novelvideo.task_backend import run_core
 from novelvideo.task_backend.runners import video
-from tests.test_task_runner_home_node_placement import (
+from test_task_runner_home_node_placement import (
     _ctx,
     _FakeTaskManager,
     _verified_delivery,
 )
-from tests.test_video_receipt_store_injection import _setup
+from test_video_receipt_store_injection import _setup
 
 
 @pytest.fixture

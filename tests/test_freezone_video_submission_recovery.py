@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.support.video_receipts import receipt_file, receipt_ref
+from support.video_receipts import receipt_file, receipt_ref
 
 from novelvideo import config, ports
 from novelvideo.ports import registry
@@ -148,7 +148,7 @@ async def test_accepted_poll_failure_retains_original_provider_identity(
 def test_dead_worker_preserves_only_dispatched_video_orders(
     tmp_path, monkeypatch, backend, stage, task_type
 ):
-    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from test_task_state_celery_zombie_ttl import _ctx
     from novelvideo.task_state import TaskStateManager
 
     ctx = _ctx(tmp_path)
@@ -581,7 +581,7 @@ async def _signed_video_job(monkeypatch, tmp_path, *, include_node=True):
 async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
     monkeypatch, tmp_path, restart_at
 ):
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+    from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
     ctx, manager, task, producer, delivery = await _signed_video_job(
         monkeypatch, tmp_path, include_node=restart_at != "accepted_no_node"
@@ -1192,7 +1192,7 @@ async def test_platform_recovery_requests_one_poll_and_parks_without_credentials
 async def test_receiptless_poll_errors_preserve_original_paid_order(
     tmp_path, monkeypatch, eventual_success, last_read
 ):
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+    from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
     model = generator()
     submit = AsyncMock(return_value={"id": "accepted"})
@@ -1260,8 +1260,8 @@ async def test_single_video_api_retry_and_restart_poll_the_same_order(
         InlineTaskBackend,
         InMemoryCancellationStore,
     )
-    from tests.test_task_state_celery_zombie_ttl import _ctx
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+    from test_task_state_celery_zombie_ttl import _ctx
+    from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
     ctx = _ctx(tmp_path)
     monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance"))
@@ -1457,7 +1457,7 @@ async def test_single_video_api_retry_and_restart_poll_the_same_order(
 async def test_batch_video_beats_do_not_share_a_single_shot_order(
     tmp_path, monkeypatch
 ):
-    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from test_task_state_celery_zombie_ttl import _ctx
     from novelvideo.task_backend.runners import video as runner
     from novelvideo.utils.path_resolver import PathResolver
 
