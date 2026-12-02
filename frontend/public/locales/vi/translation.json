@@ -10234,6 +10234,7 @@
       "collapsePanels": "Collapse panels",
       "expandPanels": "Expand panels",
       "sceneTooLarge": "The scene is too large to save. Remove some objects and try again.",
+      "externalSceneAdopted": "Agent đã thay đổi cảnh này và cảnh đã được tải lại. Hoàn tác để lấy lại chỉnh sửa của bạn.",
       "limitReached": "This object type has reached its limit",
       "noProject": "No project in the current URL — cannot upload a model",
       "propUpload": {

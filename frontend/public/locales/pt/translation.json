@@ -10236,6 +10236,7 @@
       "collapsePanels": "Collapse panels",
       "expandPanels": "Expand panels",
       "sceneTooLarge": "The scene is too large to save. Remove some objects and try again.",
+      "externalSceneAdopted": "O agente alterou esta cena e ela foi carregada. Desfaça para recuperar suas edições.",
       "limitReached": "This object type has reached its limit",
       "noProject": "No project in the current URL — cannot upload a model",
       "propUpload": {

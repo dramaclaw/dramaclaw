@@ -912,6 +912,52 @@ describe("BeatContextNode", () => {
     expect(useCanvasStore.getState().nodes).toHaveLength(3);
   });
 
+  it.each(["runtime", "fallback"] as const)(
+    "keeps a previz scene saved while mainline restore is in flight (%s)",
+    async (mode) => {
+      const user = userEvent.setup();
+      setFreezoneCanvasMetadata({ preset: { scope: "beat", episode: 1, beat: 3, primary_slot: "render" } });
+      const data = makeData();
+      const context = { id: "context_beat", type: CANVAS_NODE_TYPES.beatContext, position: { x: 0, y: 0 }, data };
+      // 新建的预演台：`scene` 还是建节点时的初值 null。
+      const previz = {
+        id: "user_previz", type: CANVAS_NODE_TYPES.previz, position: { x: 600, y: 0 },
+        data: { displayName: "预演台", scene: null },
+      };
+      useCanvasStore.getState().setCanvasData([context, previz], []);
+      const savedScene = { version: 1, objects: [], cameras: [{ id: "cam_1" }] };
+      if (mode === "runtime") {
+        unregisterCanvasRuntime = registerFreezoneCanvasRuntime(
+          "demo", "default",
+          (remote, merge) => {
+            const live = useCanvasStore.getState();
+            const next = merge!(
+              (remote.nodes ?? []) as never, (remote.edges ?? []) as never, live.nodes, live.edges,
+            );
+            useCanvasStore.getState().setCanvasData(next.nodes, next.edges);
+            return true;
+          },
+          async () => true,
+        );
+      }
+      // 读基线那一刻（本地快照已经抓过了），编辑器自动保存把场景写进节点。
+      getFreezoneCanvas.mockImplementationOnce(async () => {
+        useCanvasStore.getState().updateNodeData("user_previz", { scene: savedScene });
+        return { nodes: [], edges: [], revision: 7 };
+      });
+      getFreezoneCanvas.mockResolvedValueOnce({ nodes: [context], edges: [], revision: 8 });
+
+      renderNode(data);
+      await user.click(screen.getByRole("button", { name: "同步到主线" }));
+      await waitFor(() => {
+        expect(getFreezoneCanvas).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole("button", { name: "同步到主线" })).toBeEnabled();
+      });
+      const kept = useCanvasStore.getState().nodes.find((node) => node.id === "user_previz");
+      expect(kept?.data).toMatchObject({ scene: savedScene });
+    },
+  );
+
   it("saves identity selection locally and restores the backend preset only after manual sync", async () => {
     const user = userEvent.setup();
     setFreezoneCanvasMetadata({
