@@ -13,6 +13,7 @@ from pathlib import Path
 
 import portalocker
 
+from novelvideo.ports.video_receipts import VideoSubmissionInProgress
 from novelvideo.utils.state_index_files import (
     VIDEO_RECEIPT_MAX_BYTES,
     read_video_receipt_bytes,
@@ -52,10 +53,6 @@ def video_route_fingerprints(base_url: str, model: str, api_key: str) -> dict[st
         "freezone_video_route_fingerprint": digest([base_url, model, api_key]),
         "freezone_video_account_fingerprint": digest([base_url, api_key]),
     }
-
-
-class VideoSubmissionInProgress(RuntimeError):
-    """Another live worker is submitting or delivering this exact job."""
 
 
 class VideoSubmissionUnknown(RuntimeError):
