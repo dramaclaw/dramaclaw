@@ -222,6 +222,7 @@ export const PrevizNode = memo(({ id, data, selected }: PrevizNodeProps) => {
             open={isEditorOpen}
             nodeId={id}
             initialScene={initialScene}
+            sceneSource={data.scene}
             onOpenChange={handleOpenChange}
             onFlush={handleFlush}
             onReady={handleEditorReady}

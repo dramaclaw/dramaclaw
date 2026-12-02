@@ -120,6 +120,12 @@ interface PrevizEditorProps {
   /** 预演台节点自己的 id；截图要挂在它右边。 */
   nodeId: string;
   initialScene: PrevizScene;
+  /**
+   * 节点里原样存着的 `data.scene`（`initialScene` 是它解析出的新对象）。编辑器靠对象身份
+   * 认出「节点这次打开期间已经拿过的那一份」：自己写回的回声、「同步到主线」换回的旧快照
+   * 都是这些对象之一；服务端写来的永远是新对象。不传时只按内容判断。
+   */
+  sceneSource?: unknown;
   onOpenChange: (open: boolean) => void;
   /**
    * 把当前场景交回节点落盘：停手 `PREVIZ_AUTOSAVE_MS` 之后一次，关窗时再兜一次。
@@ -248,6 +254,7 @@ export function PrevizEditor({
   open,
   nodeId,
   initialScene,
+  sceneSource,
   onOpenChange,
   onFlush,
   onReady,
@@ -587,7 +594,7 @@ export function PrevizEditor({
     马上就卸载了，没人看得见 `data.scene` 变没变。
 
     代价是「编辑器开着时外部改 node.data.scene 能同步进来」这条通道被关掉了；后来
-    按「见没见过」重新开了一半，见下面 `seenScenesRef` 那条 effect。以下是当时的核查，
+    按「节点拿没拿过这个对象」重新开了一半，见下面 `heldScenesRef` 那条 effect。以下是当时的核查，
     #945 把 Agent 的画布命令挪到服务端之后第一句已不成立：常规写入方只有编辑器自己。写 previz 节点 `scene` 的只有本编辑器的 `onFlush`
     （`nodeRegistry` 里那个 `scene: null` 是建节点时的初值）；画布级 Ctrl+Z 走
     `Canvas.tsx` 那个 keydown，开头就被 `isImmersiveViewerActive()` 挡掉（本组件的
@@ -626,17 +633,24 @@ export function PrevizEditor({
   initialSceneRef.current = initialScene;
 
   /**
-   * 本次打开期间见过的场景（签名）：打开时那一份、每次写回成功的那一份、接进来的外部那一份。
-   * 节点场景变成其中之一，是自己写回的回声或「同步到主线」换回的旧快照，按上面说的让编辑器赢；
-   * 变成一份没见过的，就是别人（服务端执行的 Agent 命令）新写进节点的。
+   * 本次打开期间节点拿过的场景对象：打开时那一份、每次写回的那一份、接进来的那一份。
+   * 节点场景换回其中之一，是自己写回的回声或「同步到主线」换回的旧快照，按上面说的让编辑器赢。
+   * 按对象身份而不是内容认：Agent 删掉刚加的东西，内容会跟打开时一模一样，但那是一次新写入。
+   * WeakSet 不留住旧场景，节点换掉之后它们照常回收。
    */
-  const seenScenesRef = useRef(new Set<string>());
+  const heldScenesRef = useRef(new WeakSet<object>());
+  /** 编辑器认为节点现在存着的内容（签名）。新对象内容没变（远端整张画布刷新）不算改动。 */
+  const nodeSignatureRef = useRef("");
+  const sceneSourceRef = useRef(sceneSource);
+  sceneSourceRef.current = sceneSource;
 
   useEffect(() => {
     if (!open) return undefined;
     // 带上 nodeId：白模结果落地时据此判断该进 store 还是直接写回节点。
     loadScene(initialSceneRef.current, nodeId);
-    seenScenesRef.current = new Set([sceneSignature(initialSceneRef.current)]);
+    heldScenesRef.current = new WeakSet();
+    rememberHeld(heldScenesRef.current, sceneSourceRef.current);
+    nodeSignatureRef.current = sceneSignature(initialSceneRef.current);
     return () => usePrevizStore.getState().unloadScene();
   }, [open, nodeId, loadScene]);
 
@@ -652,16 +666,18 @@ export function PrevizEditor({
     if (!open) return;
     const state = usePrevizStore.getState();
     if (state.editingNodeId !== nodeId) return;
+    const held = heldScenesRef.current;
+    if (isObject(sceneSource) && held.has(sceneSource)) return;
+    rememberHeld(held, sceneSource);
     const signature = sceneSignature(initialScene);
-    const seen = seenScenesRef.current;
-    if (seen.has(signature)) return;
-    seen.add(signature);
+    if (signature === nodeSignatureRef.current) return;
+    nodeSignatureRef.current = signature;
     // 浏览器里落地的 Agent 编辑已经先进了 store，节点随后变成同一份：不用再接一遍。
     if (sceneSignature(state.scene) === signature) return;
     const hadUnsavedEdits = state.dirty;
     adoptEditorScene(initialScene);
     if (hadUnsavedEdits) toast.info(t("previz.editor.externalSceneAdopted"));
-  }, [open, nodeId, initialScene, t]);
+  }, [open, nodeId, initialScene, sceneSource, t]);
 
   useEffect(() => {
     if (!open || !canvas) return undefined;
@@ -1611,7 +1627,9 @@ export function PrevizEditor({
     const state = usePrevizStore.getState();
     if (!state.dirty) return;
     if (!onFlush(state.scene)) return;
-    seenScenesRef.current.add(sceneSignature(state.scene));
+    // 节点存下的就是这个对象（`buildNodeScenePatch` 原样放进补丁），回声据此认出来。
+    heldScenesRef.current.add(state.scene);
+    nodeSignatureRef.current = sceneSignature(state.scene);
     state.markSaved();
   }, [onFlush]);
 
@@ -2305,4 +2323,12 @@ export default PrevizEditor;
 /** 比较场景内容用。先过一遍 `parseScene`，让编辑器手上的场景与节点读回来的那份可比。 */
 function sceneSignature(scene: PrevizScene): string {
   return JSON.stringify(parseScene(scene));
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+function rememberHeld(held: WeakSet<object>, source: unknown): void {
+  if (isObject(source)) held.add(source);
 }

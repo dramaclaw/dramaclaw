@@ -3514,6 +3514,26 @@ describe("PrevizEditor external scene changes", () => {
     return loaded.scene;
   }
   const names = (scene: PrevizScene) => scene.objects.map((object) => object.name);
+  /** 模拟服务端删掉一个对象：服务端写来的永远是一份新对象。 */
+  function agentRemoves(base: PrevizScene, name: string): PrevizScene {
+    const target = base.objects.find((object) => object.name === name);
+    if (!target) throw new Error(`no ${name}`);
+    const patch = planNodeAgentScenePatch("other-node", { scene: base }, { remove: [target.id] }).patch;
+    const loaded = loadNodeScene(JSON.parse(JSON.stringify(patch.scene)));
+    if (!loaded.ok) throw new Error("unreadable");
+    return loaded.scene;
+  }
+  function autosaveAfter(change: () => void) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(change);
+      act(() => {
+        vi.advanceTimersByTime(PREVIZ_AUTOSAVE_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
 
   it("keeps an agent write when the user edits afterwards and autosave runs", async () => {
     const initial = createDefaultScene();
@@ -3540,10 +3560,11 @@ describe("PrevizEditor external scene changes", () => {
     expect(saved?.settings.durationFrames).toBe(200);
   });
 
-  it("ignores its own echo and stale snapshots it has already seen", async () => {
+  it("ignores its own echo and stale snapshots the node already held", async () => {
+    // 节点里原样存着的那份：打开时就是它，「同步到主线」换回的旧快照也是它。
     const initial = createDefaultScene();
     const onFlush = vi.fn((_scene: PrevizScene) => true);
-    const { rerender } = await renderEditor({ initialScene: initial, onFlush });
+    const { rerender } = await renderEditor({ initialScene: initial, sceneSource: initial, onFlush });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       act(() => {
@@ -3558,15 +3579,38 @@ describe("PrevizEditor external scene changes", () => {
     const flushed = onFlush.mock.lastCall![0];
     const pastBefore = usePrevizStore.getState().past.length;
 
-    // 写回的回声：节点读回的是一个新对象，但内容就是刚写回的那一份。
-    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), onFlush })} />);
+    // 写回的回声：节点存的就是编辑器交出去的那个对象，解析出来的是个新对象。
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), sceneSource: flushed, onFlush })} />);
+    // 远端整张画布刷新：新对象，内容跟刚写回的一样。
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), sceneSource: structuredClone(flushed), onFlush })} />);
     // 「同步到主线」换回打开时那份旧快照：编辑器这边赢，不被换掉。
-    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(initial), onFlush })} />);
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(initial), sceneSource: initial, onFlush })} />);
 
     const state = usePrevizStore.getState();
     expect(state.scene.settings.durationFrames).toBe(200);
     expect(state.past.length).toBe(pastBefore);
     expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("takes an agent deletion that brings the scene back to how it opened", async () => {
+    const initial = createDefaultScene();
+    const onFlush = vi.fn((_scene: PrevizScene) => true);
+    const { rerender } = await renderEditor({ initialScene: initial, sceneSource: initial, onFlush });
+    const withWall = agentAdds(initial, "Wall");
+    rerender(<PrevizEditor {...editorProps({ initialScene: withWall, sceneSource: structuredClone(withWall), onFlush })} />);
+    expect(names(usePrevizStore.getState().scene)).toContain("Wall");
+
+    // 删除后的内容与打开时那份完全相同，但这是服务端的一次新写入。
+    const removed = agentRemoves(withWall, "Wall");
+    rerender(<PrevizEditor {...editorProps({ initialScene: removed, sceneSource: structuredClone(removed), onFlush })} />);
+    expect(names(usePrevizStore.getState().scene)).not.toContain("Wall");
+
+    autosaveAfter(() => {
+      usePrevizStore.getState().setDurationFrames(200);
+    });
+    const saved = onFlush.mock.lastCall?.[0];
+    expect(saved && names(saved)).not.toContain("Wall");
+    expect(saved?.settings.durationFrames).toBe(200);
   });
 
   it("takes the agent write over unsaved edits and lets undo bring them back", async () => {
