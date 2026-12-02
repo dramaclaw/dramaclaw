@@ -3560,11 +3560,10 @@ describe("PrevizEditor external scene changes", () => {
     expect(saved?.settings.durationFrames).toBe(200);
   });
 
-  it("ignores its own echo and stale snapshots the node already held", async () => {
-    // 节点里原样存着的那份：打开时就是它，「同步到主线」换回的旧快照也是它。
+  it("ignores its own echo and a remote refresh with the same content", async () => {
     const initial = createDefaultScene();
     const onFlush = vi.fn((_scene: PrevizScene) => true);
-    const { rerender } = await renderEditor({ initialScene: initial, sceneSource: initial, onFlush });
+    const { rerender } = await renderEditor({ initialScene: initial, onFlush });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       act(() => {
@@ -3579,12 +3578,10 @@ describe("PrevizEditor external scene changes", () => {
     const flushed = onFlush.mock.lastCall![0];
     const pastBefore = usePrevizStore.getState().past.length;
 
-    // 写回的回声：节点存的就是编辑器交出去的那个对象，解析出来的是个新对象。
-    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), sceneSource: flushed, onFlush })} />);
-    // 远端整张画布刷新：新对象，内容跟刚写回的一样。
-    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), sceneSource: structuredClone(flushed), onFlush })} />);
-    // 「同步到主线」换回打开时那份旧快照：编辑器这边赢，不被换掉。
-    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(initial), sceneSource: initial, onFlush })} />);
+    // 写回的回声：节点重新解析出一个新对象，内容就是刚写回的那份。
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), onFlush })} />);
+    // 远端整张画布刷新：又一个新对象，内容没变。
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), onFlush })} />);
 
     const state = usePrevizStore.getState();
     expect(state.scene.settings.durationFrames).toBe(200);
@@ -3595,14 +3592,14 @@ describe("PrevizEditor external scene changes", () => {
   it("takes an agent deletion that brings the scene back to how it opened", async () => {
     const initial = createDefaultScene();
     const onFlush = vi.fn((_scene: PrevizScene) => true);
-    const { rerender } = await renderEditor({ initialScene: initial, sceneSource: initial, onFlush });
+    const { rerender } = await renderEditor({ initialScene: initial, onFlush });
     const withWall = agentAdds(initial, "Wall");
-    rerender(<PrevizEditor {...editorProps({ initialScene: withWall, sceneSource: structuredClone(withWall), onFlush })} />);
+    rerender(<PrevizEditor {...editorProps({ initialScene: withWall, onFlush })} />);
     expect(names(usePrevizStore.getState().scene)).toContain("Wall");
 
     // 删除后的内容与打开时那份完全相同，但这是服务端的一次新写入。
     const removed = agentRemoves(withWall, "Wall");
-    rerender(<PrevizEditor {...editorProps({ initialScene: removed, sceneSource: structuredClone(removed), onFlush })} />);
+    rerender(<PrevizEditor {...editorProps({ initialScene: removed, onFlush })} />);
     expect(names(usePrevizStore.getState().scene)).not.toContain("Wall");
 
     autosaveAfter(() => {

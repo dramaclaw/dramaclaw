@@ -120,12 +120,6 @@ interface PrevizEditorProps {
   /** 预演台节点自己的 id；截图要挂在它右边。 */
   nodeId: string;
   initialScene: PrevizScene;
-  /**
-   * 节点里原样存着的 `data.scene`（`initialScene` 是它解析出的新对象）。编辑器靠对象身份
-   * 认出「节点这次打开期间已经拿过的那一份」：自己写回的回声、「同步到主线」换回的旧快照
-   * 都是这些对象之一；服务端写来的永远是新对象。不传时只按内容判断。
-   */
-  sceneSource?: unknown;
   onOpenChange: (open: boolean) => void;
   /**
    * 把当前场景交回节点落盘：停手 `PREVIZ_AUTOSAVE_MS` 之后一次，关窗时再兜一次。
@@ -254,7 +248,6 @@ export function PrevizEditor({
   open,
   nodeId,
   initialScene,
-  sceneSource,
   onOpenChange,
   onFlush,
   onReady,
@@ -593,27 +586,15 @@ export function PrevizEditor({
     Ctrl+Z 从此撤不动。以前这条回路不存在，因为写回只在关窗那一下发生，那时编辑器
     马上就卸载了，没人看得见 `data.scene` 变没变。
 
-    代价是「编辑器开着时外部改 node.data.scene 能同步进来」这条通道被关掉了；后来
-    按「节点拿没拿过这个对象」重新开了一半，见下面 `heldScenesRef` 那条 effect。以下是当时的核查，
-    #945 把 Agent 的画布命令挪到服务端之后第一句已不成立：常规写入方只有编辑器自己。写 previz 节点 `scene` 的只有本编辑器的 `onFlush`
-    （`nodeRegistry` 里那个 `scene: null` 是建节点时的初值）；画布级 Ctrl+Z 走
-    `Canvas.tsx` 那个 keydown，开头就被 `isImmersiveViewerActive()` 挡掉（本组件的
-    `useViewerImmersiveBody(open)` 正是把这个开关按下的），右键菜单那条 undo 藏在全屏
-    弹窗底下点不到；协作、多标签页、本地草稿都没有第二条写回路径。
+    灌完之后，节点场景再变就交给下面 `nodeSignatureRef` 那条 effect：内容跟编辑器记得的
+    节点当前那份一样（自己写回的回声、远端整张画布刷新）就不动，不一样就是别人新写进节点的
+    （服务端执行的 Agent 命令），接进来。
 
-    但**有一条中途替换的路**：BeatContextNode 的「同步到主线」会走
-    `restoreCurrentMainlinePresetCanvas`，它保底串三次网络往返（读基线、按 preset 重建、
-    再读一次远端；前面那次 `flushFreezoneCanvasRuntime` 有待存改动时还要多一次）才落一次
-    `setCanvasData`，这期间用户完全来得及点开某个预演台。
-
-    换进来的是哪一份，看这个节点在不在远端那张画布里。那边的合并吐的是
-    `[...remoteNodes, ...preservedNodes]`：id 在远端的按远端那份重建；不在的（用户自建的
-    预演台多半属于这一类，preset 重建不出它）从 `localNodes` 保留下来——而那份快照是
-    **几次 await 之前**抓的，于是 `data.scene` 被换回一个旧值。两条路都是中途替换掉
-    `data.scene`。React Flow 按 id 复用，`PrevizNode` 不卸载，编辑器也不重挂。有了上面
-    这条 ref，编辑器会**保留用户手上的会话**，并在下一次自动保存时把自己这份写回去、盖掉
-    换进来的那份。这是有意选的：用户正编到一半，把他的场景连同撤销栈一起换成另一份，比
-    「他自己那份赢」更糟——何况另一份要么是他刚存上去的，要么干脆就是几秒前的旧快照。
+    这条规则成立的前提是**没有人把节点场景换回旧值**。以前有一条：BeatContextNode 的
+    「同步到主线」在几次网络往返之前抓本地快照，保留用户节点时放回快照里那份，期间
+    编辑器自动保存的场景会被换回旧值（新建的预演台甚至是 `scene: null`）。这在
+    `mergeRestoredCanvasWithLocalUserWork` 里修掉了，保留的节点取画布此刻那一份。
+    编辑器这边不再猜「旧快照还是新写入」——单看值分不出来，靠猜每种办法都有反例。
 
     `initialScene` 走 ref 而不是直接进依赖：ref 在渲染期同步最新值，读到的一定是当下
     那一份，而它换引用不会把这条 effect 叫醒。
@@ -633,23 +614,15 @@ export function PrevizEditor({
   initialSceneRef.current = initialScene;
 
   /**
-   * 本次打开期间节点拿过的场景对象：打开时那一份、每次写回的那一份、接进来的那一份。
-   * 节点场景换回其中之一，是自己写回的回声或「同步到主线」换回的旧快照，按上面说的让编辑器赢。
-   * 按对象身份而不是内容认：Agent 删掉刚加的东西，内容会跟打开时一模一样，但那是一次新写入。
-   * WeakSet 不留住旧场景，节点换掉之后它们照常回收。
+   * 编辑器认为节点现在存着的内容（签名）：打开时那一份、每次写回成功的那一份、接进来的那一份。
+   * 只记当前这一份，不记历史——节点变回某个旧内容（Agent 删掉刚加的东西）同样是一次新写入。
    */
-  const heldScenesRef = useRef(new WeakSet<object>());
-  /** 编辑器认为节点现在存着的内容（签名）。新对象内容没变（远端整张画布刷新）不算改动。 */
   const nodeSignatureRef = useRef("");
-  const sceneSourceRef = useRef(sceneSource);
-  sceneSourceRef.current = sceneSource;
 
   useEffect(() => {
     if (!open) return undefined;
     // 带上 nodeId：白模结果落地时据此判断该进 store 还是直接写回节点。
     loadScene(initialSceneRef.current, nodeId);
-    heldScenesRef.current = new WeakSet();
-    rememberHeld(heldScenesRef.current, sceneSourceRef.current);
     nodeSignatureRef.current = sceneSignature(initialSceneRef.current);
     return () => usePrevizStore.getState().unloadScene();
   }, [open, nodeId, loadScene]);
@@ -658,7 +631,7 @@ export function PrevizEditor({
     接收外部写进节点的新场景。Agent 命令挪到服务端之后，它改的是 `node.data.scene`，
     编辑器不接的话，下一次自动保存会拿手上的旧场景把 Agent 的改动整份盖掉。
 
-    没见过的版本：用 `applyScene` 接进来（算一步撤销），并记作已保存。用户手上还有没写回
+    与节点当前内容不同的版本：用 `applyScene` 接进来（算一步撤销），并记作已保存。用户手上还有没写回
     的改动时照样接收——那些改动留在撤销栈里，提示一句按撤销找回；撤销后场景变脏，自动保存
     会把用户那份写回去，这是他主动选的。不做三方合并：场景是一整份 JSON，合并的规则说不清。
   */
@@ -666,9 +639,6 @@ export function PrevizEditor({
     if (!open) return;
     const state = usePrevizStore.getState();
     if (state.editingNodeId !== nodeId) return;
-    const held = heldScenesRef.current;
-    if (isObject(sceneSource) && held.has(sceneSource)) return;
-    rememberHeld(held, sceneSource);
     const signature = sceneSignature(initialScene);
     if (signature === nodeSignatureRef.current) return;
     nodeSignatureRef.current = signature;
@@ -677,7 +647,7 @@ export function PrevizEditor({
     const hadUnsavedEdits = state.dirty;
     adoptEditorScene(initialScene);
     if (hadUnsavedEdits) toast.info(t("previz.editor.externalSceneAdopted"));
-  }, [open, nodeId, initialScene, sceneSource, t]);
+  }, [open, nodeId, initialScene, t]);
 
   useEffect(() => {
     if (!open || !canvas) return undefined;
@@ -1627,8 +1597,7 @@ export function PrevizEditor({
     const state = usePrevizStore.getState();
     if (!state.dirty) return;
     if (!onFlush(state.scene)) return;
-    // 节点存下的就是这个对象（`buildNodeScenePatch` 原样放进补丁），回声据此认出来。
-    heldScenesRef.current.add(state.scene);
+    // 回声据此认出来：节点随后读回的就是这份内容。
     nodeSignatureRef.current = sceneSignature(state.scene);
     state.markSaved();
   }, [onFlush]);
@@ -2323,12 +2292,4 @@ export default PrevizEditor;
 /** 比较场景内容用。先过一遍 `parseScene`，让编辑器手上的场景与节点读回来的那份可比。 */
 function sceneSignature(scene: PrevizScene): string {
   return JSON.stringify(parseScene(scene));
-}
-
-function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null;
-}
-
-function rememberHeld(held: WeakSet<object>, source: unknown): void {
-  if (isObject(source)) held.add(source);
 }
