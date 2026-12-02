@@ -13,21 +13,25 @@ Copy this into a pytest test module and substitute your store and its clock::
     class TestMyStore(VideoReceiptStoreContract):
         @pytest.fixture
         def harness(self, tmp_path):
+            ttl = 10
             now = 0.0
-            store = InMemoryVideoReceiptStore(ttl_seconds=10, clock=lambda: now)
+            store = InMemoryVideoReceiptStore(ttl_seconds=ttl, clock=lambda: now)
 
             def project(name):
                 return SimpleNamespace(project_id=name, state_dir=tmp_path / name)
 
-            def lapse(claim):
+            def elapse(fraction):
                 nonlocal now
-                now += 11
+                now += fraction * ttl
 
-            return VideoReceiptStoreHarness(store=store, project=project, lapse=lapse)
+            return VideoReceiptStoreHarness(
+                store, project, lapse=lambda claim: elapse(1.1), elapse=elapse,
+            )
 
 For an expiring hold, lapse advances the clock past expiry. For a process-bound
-hold, simulate the holder's death. In both cases the old claim must lose its
-authority without calling release(), and another holder must be able to take over.
+hold, pass elapse=None and simulate the holder's death in lapse. In both cases
+the old claim must lose its authority without calling release(), and another
+holder must be able to take over.
 
 From your novelvideo.ports_bootstrap entry point, import register_port from
 novelvideo.ports.registry and call register_port("video_receipts", store).
@@ -201,11 +205,14 @@ class VideoReceiptStoreHarness:
 
     lapse ends the hold without cooperative release. Advance a lease clock past
     expiry or simulate holder death for a process-lifetime lock.
+    elapse(fraction) advances the clock by that fraction of the hold duration.
+    Pass None if holds have no time bound and end only on release or holder death.
     """
 
     store: VideoReceiptStore
     project: Callable[[str], Any]
     lapse: Callable[[VideoReceiptClaim], None]
+    elapse: Callable[[float], None] | None
 
 
 class VideoReceiptStoreContract:
@@ -293,6 +300,39 @@ class VideoReceiptStoreContract:
             claim.renew()
             with pytest.raises(VideoSubmissionInProgress):
                 store.claim(project, "job-1")
+
+    def test_renewed_hold_outlives_its_original_deadline(self, harness):
+        if harness.elapse is None:
+            pytest.skip(
+                "This store's holds have no time bound, so there is no deadline for a renewal "
+                "to extend. The hold ends only at release or holder death, which the lapse "
+                "tests cover."
+            )
+        store, project = harness.store, harness.project("a")
+        with store.claim(project, "job-1") as claim:
+            claim.write({"state": "submitting", "route": "r"})
+            harness.elapse(0.6)
+            claim.renew()
+            harness.elapse(0.6)
+            claim.write({"task_id": "task-a"})
+            assert claim.read() == {"task_id": "task-a"}
+            with pytest.raises(VideoSubmissionInProgress):
+                store.claim(project, "job-1")
+
+    def test_expired_hold_is_fenced_before_anyone_takes_over(self, harness):
+        store, project = harness.store, harness.project("a")
+        claim = store.claim(project, "job-1")
+        claim.write({"state": "submitting", "route": "r"})
+        harness.lapse(claim)
+        with pytest.raises(VideoReceiptLeaseLost):
+            claim.write({"task_id": "task-a"})
+        with pytest.raises(VideoReceiptLeaseLost):
+            claim.discard()
+        with pytest.raises(VideoReceiptLeaseLost):
+            claim.renew()
+        assert store.read(project, "job-1") == {"state": "submitting", "route": "r"}
+        with store.claim(project, "job-1") as second:
+            assert second.job_id == "job-1"
 
     def test_lapsed_hold_can_be_taken_over(self, harness):
         store, project = harness.store, harness.project("a")

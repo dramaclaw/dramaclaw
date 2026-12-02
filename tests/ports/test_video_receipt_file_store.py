@@ -36,7 +36,7 @@ class TestFileVideoReceiptStore(VideoReceiptStoreContract):
             # The subprocess test below covers real process death.
             claim._stream.close()
 
-        return VideoReceiptStoreHarness(FileVideoReceiptStore(), project, lapse)
+        return VideoReceiptStoreHarness(FileVideoReceiptStore(), project, lapse, elapse=None)
 
 
 @pytest.fixture
