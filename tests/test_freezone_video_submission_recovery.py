@@ -8,7 +8,11 @@ from uuid import uuid4
 
 import pytest
 
-from novelvideo import ports
+from support.video_receipts import receipt_file, receipt_ref
+
+from novelvideo import config, ports
+from novelvideo.ports import registry
+from novelvideo.ports.local.tasks import InlineTaskBackend
 from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_job
 from novelvideo.freezone.video_submission import (
     VideoSubmissionInProgress,
@@ -51,7 +55,7 @@ async def test_concurrent_delivery_and_legacy_replay_cannot_send_again(
         image_path=None,
         prompt="cup",
         output_path=str(tmp_path / "result.mp4"),
-        accepted_job_receipt=tmp_path / "job.json",
+        accepted_job_receipt=receipt_ref(tmp_path, "job"),
     )
     with pytest.raises(VideoSubmissionUnknown, match="legacy_job_without_receipt"):
         await model.generate(**kwargs, allow_new_video_submission=False)
@@ -87,7 +91,7 @@ async def test_connection_refused_allows_a_fresh_submission(monkeypatch, tmp_pat
     )
     refund = AsyncMock()
     monkeypatch.setattr(video, "_refund_video_model_call", refund)
-    receipt = tmp_path / "job.json"
+    receipt = receipt_ref(tmp_path, "job")
     args = dict(
         image_path=None,
         prompt="test",
@@ -96,11 +100,11 @@ async def test_connection_refused_allows_a_fresh_submission(monkeypatch, tmp_pat
     )
     result = await model.generate(**args)
     assert result.status == video.VideoGenStatus.FAILED
-    assert not receipt.exists()
+    assert not receipt_file(receipt).exists()
     refund.assert_awaited_once()
     with pytest.raises(VideoSubmissionUnknown):
         await model.generate(**args)
-    assert receipt.exists()
+    assert receipt_file(receipt).exists()
     assert submit.await_count == 2
 
 
@@ -127,7 +131,7 @@ async def test_accepted_poll_failure_retains_original_provider_identity(
                 image_path=None,
                 prompt="cup",
                 output_path=str(tmp_path / "r.mp4"),
-                accepted_job_receipt=tmp_path / "job.json",
+                accepted_job_receipt=receipt_ref(tmp_path, "job"),
                 max_polls=1,
                 poll_interval=0,
             )
@@ -144,7 +148,7 @@ async def test_accepted_poll_failure_retains_original_provider_identity(
 def test_dead_worker_preserves_only_dispatched_video_orders(
     tmp_path, monkeypatch, backend, stage, task_type
 ):
-    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from test_task_state_celery_zombie_ttl import _ctx
     from novelvideo.task_state import TaskStateManager
 
     ctx = _ctx(tmp_path)
@@ -214,7 +218,7 @@ async def test_poll_confirmed_failure_is_durable(
 
     refund = AsyncMock(side_effect=[WorkerDied(), None])
     monkeypatch.setattr(video, "_refund_video_model_call", refund)
-    receipt = tmp_path / "job.json"
+    receipt = receipt_ref(tmp_path, "job")
     args = dict(
         image_path=None,
         prompt="cup",
@@ -229,7 +233,7 @@ async def test_poll_confirmed_failure_is_durable(
     assert refund.await_count == 2
     assert refund.await_args.args == ("reservation",)
     assert refund.await_args.kwargs["provider_task_id"] == "provider-1"
-    assert json.loads(receipt.read_text())["delivery_state"] == terminal
+    assert json.loads(receipt_file(receipt).read_text())["delivery_state"] == terminal
     submit.assert_awaited_once()
     poll.assert_awaited_once()
 
@@ -269,7 +273,7 @@ def _try_video_with_blocked_ticket(state_dir, root, pipe):
             image_path=None,
             prompt="cup",
             output_path=str(root / "job.mp4"),
-            accepted_job_receipt=root / "job.json",
+            accepted_job_receipt=receipt_ref(root, "job"),
             max_polls=0,
             video_resume={"flat": {"payload": {"node_id": "node"}}},
         )
@@ -302,7 +306,8 @@ def test_worker_killed_before_first_ticket_cannot_create_paid_job(
             parent_pipe.close()
     assert process.exitcode != 0
     assert video_history._claim_due(4, set(), "")[0] == []
-    for name in ("job.json", "submitted", "job.mp4"):
+    assert not receipt_file(receipt_ref(tmp_path, "job")).exists()
+    for name in ("submitted", "job.mp4"):
         assert not (tmp_path / name).exists()
 
 
@@ -475,23 +480,7 @@ async def _run_one_maintenance_tick(backend, monkeypatch):
             await server_workflow_index.run_server_workflow_sweeper()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "restart_at",
-    [
-        "after_parking",
-        "before_parking",
-        "registration_locked",
-        "accepted_poll",
-        "accepted_no_node",
-        "slow_recovery",
-    ],
-)
-async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
-    monkeypatch, tmp_path, restart_at
-):
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
-
+async def _signed_video_job(monkeypatch, tmp_path, *, include_node=True):
     ctx = ProjectContext(
         project_id="project",
         project_name="demo",
@@ -508,7 +497,6 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         runtime_dir=tmp_path / "runtime",
         is_home_node=True,
     )
-    from novelvideo.ports import registry
     from novelvideo.ports.local.tasks import InMemoryCancellationStore
 
     monkeypatch.setitem(
@@ -534,8 +522,6 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     )
     consumer = TaskEnvelopeConsumer(authz=authz, keyring=keyring, clock=clock)
     monkeypatch.setattr(ports, "get_task_envelope_consumer", lambda: consumer)
-    from novelvideo import config
-    from novelvideo.ports.local.tasks import InlineTaskBackend
 
     monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance-state"))
     monkeypatch.setitem(
@@ -558,7 +544,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             video_submission_version=1,
         ),
     )
-    if restart_at == "accepted_no_node":
+    if not include_node:
         flat["payload"].pop("node_id")
     signed = await producer.sign_top_level(
         user_id="u",
@@ -577,6 +563,30 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         ),
         expected_root_task_id=task.task_id,
     )
+    return ctx, manager, task, producer, delivery
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "restart_at",
+    [
+        "after_parking",
+        "before_parking",
+        "registration_locked",
+        "accepted_poll",
+        "accepted_no_node",
+        "slow_recovery",
+    ],
+)
+async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
+    monkeypatch, tmp_path, restart_at
+):
+    from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+
+    ctx, manager, task, producer, delivery = await _signed_video_job(
+        monkeypatch, tmp_path, include_node=restart_at != "accepted_no_node"
+    )
+    task_type = delivery.task_type
     model = generator()
     submit = AsyncMock(side_effect=TimeoutError("lost reply"))
     poll = AsyncMock(
@@ -808,9 +818,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         route_fingerprint=receipt["route"],
         producer=producer,
     )
-    from novelvideo.freezone.video_submission import exclusive_video_job
-
-    with exclusive_video_job(path):
+    with ports.get_video_receipt_store().claim(ctx, "job"):
         assert await reconcile_freezone_video_job(**args) == dict(
             status="pending",
             task_id=task.task_id,
@@ -1061,11 +1069,16 @@ async def test_status_metadata_stream_budget(
                 image_path=None,
                 prompt="cup",
                 output_path=str(tmp_path / "r.mp4"),
-                accepted_job_receipt=tmp_path / "job.json",
+                accepted_job_receipt=receipt_ref(tmp_path, "job"),
                 max_polls=1,
                 poll_interval=0,
             )
-        assert json.loads((tmp_path / "job.json").read_bytes())["task_id"] == "original"
+        assert (
+            json.loads(receipt_file(receipt_ref(tmp_path, "job")).read_bytes())[
+                "task_id"
+            ]
+            == "original"
+        )
     submit.assert_awaited_once()
     refund.assert_not_awaited()
 
@@ -1151,12 +1164,12 @@ async def test_platform_recovery_requests_one_poll_and_parks_without_credentials
         job_id="order",
         prompt="cup",
         backend="newapi_model",
-        accepted_job_receipt=tmp_path / "order.json",
+        accepted_job_receipt=receipt_ref(tmp_path, "order"),
         poll_once=True,
     )
     model = Mock()
     model.generate = AsyncMock(
-        side_effect=VideoSubmissionUnknown(args["accepted_job_receipt"], "waiting")
+        side_effect=VideoSubmissionUnknown(args["job_id"], "waiting")
     )
     monkeypatch.setattr(video, "create_video_generator", lambda **_: model)
     with pytest.raises(VideoSubmissionUnknown, match="waiting"):
@@ -1179,7 +1192,7 @@ async def test_platform_recovery_requests_one_poll_and_parks_without_credentials
 async def test_receiptless_poll_errors_preserve_original_paid_order(
     tmp_path, monkeypatch, eventual_success, last_read
 ):
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+    from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
     model = generator()
     submit = AsyncMock(return_value={"id": "accepted"})
@@ -1247,8 +1260,8 @@ async def test_single_video_api_retry_and_restart_poll_the_same_order(
         InlineTaskBackend,
         InMemoryCancellationStore,
     )
-    from tests.test_task_state_celery_zombie_ttl import _ctx
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+    from test_task_state_celery_zombie_ttl import _ctx
+    from test_video_archive_delivery import _ArchiveDelivery, _archive_payload
 
     ctx = _ctx(tmp_path)
     monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance"))
@@ -1444,7 +1457,7 @@ async def test_single_video_api_retry_and_restart_poll_the_same_order(
 async def test_batch_video_beats_do_not_share_a_single_shot_order(
     tmp_path, monkeypatch
 ):
-    from tests.test_task_state_celery_zombie_ttl import _ctx
+    from test_task_state_celery_zombie_ttl import _ctx
     from novelvideo.task_backend.runners import video as runner
     from novelvideo.utils.path_resolver import PathResolver
 
