@@ -1,16 +1,36 @@
 """Reusable video receipt store contract and reference implementation.
 
-Provide a fresh store and its project and lapse helpers for each test::
+Copy this into a pytest test module and substitute your store and its clock::
+
+    from types import SimpleNamespace
 
     import pytest
+
     from novelvideo.ports.testing.video_receipts import (
-        VideoReceiptStoreContract, VideoReceiptStoreHarness,
+        InMemoryVideoReceiptStore, VideoReceiptStoreContract, VideoReceiptStoreHarness,
     )
 
     class TestMyStore(VideoReceiptStoreContract):
         @pytest.fixture
-        def harness(self, store, project, lapse):
+        def harness(self, tmp_path):
+            now = 0.0
+            store = InMemoryVideoReceiptStore(ttl_seconds=10, clock=lambda: now)
+
+            def project(name):
+                return SimpleNamespace(project_id=name, state_dir=tmp_path / name)
+
+            def lapse(claim):
+                nonlocal now
+                now += 11
+
             return VideoReceiptStoreHarness(store=store, project=project, lapse=lapse)
+
+For an expiring hold, lapse advances the clock past expiry. For a process-bound
+hold, simulate the holder's death. In both cases the old claim must lose its
+authority without calling release(), and another holder must be able to take over.
+
+From your novelvideo.ports_bootstrap entry point, import register_port from
+novelvideo.ports.registry and call register_port("video_receipts", store).
 """
 
 from __future__ import annotations
