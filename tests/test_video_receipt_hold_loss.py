@@ -1,0 +1,111 @@
+import asyncio
+
+import pytest
+
+from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+from novelvideo.generators import video_generator as video
+from novelvideo.ports import registry
+from novelvideo.ports.testing.video_receipts import InMemoryVideoReceiptStore
+from novelvideo.ports.video_receipts import (
+    VideoReceiptLeaseLost,
+    VideoReceiptRef,
+    VideoSubmissionInProgress,
+)
+from novelvideo.task_backend.run_core import run_project_task_core_sync
+from tests.test_freezone_video_submission_recovery import _signed_video_job, generator
+from tests.test_video_receipt_store_injection import _setup
+
+
+@pytest.fixture
+def video_order(tmp_path, monkeypatch):
+    return _setup(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def expire_hold(video_order):
+    now = 0.0
+    store = InMemoryVideoReceiptStore(ttl_seconds=10, clock=lambda: now)
+    registry.register_port("video_receipts", store)
+
+    def expire():
+        nonlocal now
+        now += 11
+
+    return expire
+
+
+def _generate(ctx, tmp_path):
+    return video.NewApiVideoGenerator(model="video-model").generate(
+        image_path=None,
+        prompt="A cup on a table",
+        output_path=str(tmp_path / "video.mp4"),
+        accepted_job_receipt=VideoReceiptRef(ctx, "job-1"),
+        video_resume={"root_task_id": "root-1"},
+        poll_interval=0,
+        max_polls=2,
+    )
+
+
+@pytest.fixture
+def slow_post(video_order, expire_hold):
+    _, post, _, _ = video_order
+
+    async def submit(*args, **kwargs):
+        expire_hold()
+        return {"id": "provider-1"}
+
+    post.side_effect = submit
+    return post
+
+
+async def test_hold_lost_during_the_paid_post_keeps_the_upstream_task_id(
+    tmp_path, video_order, slow_post
+):
+    ctx, post, _, refund = video_order
+    with pytest.raises(VideoSubmissionUnknown) as error:
+        await _generate(ctx, tmp_path)
+    exc = error.value
+    assert not isinstance(exc, VideoSubmissionInProgress)
+    assert exc.reason == "receipt_write_failed"
+    assert exc.provider_task_id == "provider-1"
+    assert exc.reservation_id == "reservation-1"
+    assert exc.review_metadata()["provider_task_id"] == "provider-1"
+    assert post.await_count == 1
+    refund.assert_not_awaited()
+
+    with pytest.raises(VideoSubmissionUnknown, match="no_acceptance_receipt"):
+        await _generate(ctx, tmp_path)
+    assert post.await_count == 1
+    refund.assert_not_awaited()
+
+
+async def test_hold_lost_while_reserving_refunds_the_unrecorded_reservation(
+    tmp_path, monkeypatch, video_order, expire_hold
+):
+    ctx, post, _, refund = video_order
+
+    async def reserve(*args, **kwargs):
+        expire_hold()
+        return "reservation-1"
+
+    monkeypatch.setattr(video, "_reserve_video_model_call", reserve)
+    with pytest.raises(VideoReceiptLeaseLost):
+        await _generate(ctx, tmp_path)
+    assert post.await_count == 0
+    refund.assert_awaited_once()
+    assert refund.await_args.args[0] == "reservation-1"
+
+
+async def test_hold_lost_during_post_keeps_provider_id_in_task_result(
+    tmp_path, monkeypatch, slow_post
+):
+    ctx, manager, task, _, delivery = await _signed_video_job(monkeypatch, tmp_path)
+    model = generator()
+    monkeypatch.setattr(video, "create_video_generator", lambda **kwargs: model)
+    outcome = await asyncio.to_thread(
+        run_project_task_core_sync, delivery, ctx, manager, run_task_id=task.task_id
+    )
+    assert slow_post.await_count == 1
+    assert outcome["provider_task_id"] == "provider-1"
+    row = manager.get_task_for_project(ctx, delivery.task_type, 0, scope="job")
+    assert row.metadata["provider_task_id"] == "provider-1"

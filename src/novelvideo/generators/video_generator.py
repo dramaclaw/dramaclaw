@@ -50,6 +50,7 @@ from novelvideo.ports import (
 )
 from novelvideo.ports.video_receipts import (
     VideoReceiptConflict,
+    VideoReceiptLeaseLost,
     VideoSubmissionInProgress,
 )
 from novelvideo.ports.authz import AuthzError, detach_authz_error
@@ -3578,14 +3579,22 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     ),
                 )
                 if claim is not None and reservation_id:
-                    claim.write(
-                        {
-                            "state": "submitting",
-                            "route": route,
-                            "reservation_id": reservation_id,
-                            **binding,
-                        },
-                    )
+                    try:
+                        claim.write(
+                            {
+                                "state": "submitting",
+                                "route": route,
+                                "reservation_id": reservation_id,
+                                **binding,
+                            },
+                        )
+                    except VideoReceiptLeaseLost:
+                        await _refund_video_model_call(
+                            reservation_id,
+                            source="newapi_video_generation",
+                            error="receipt_claim_lost",
+                        )
+                        raise
                 await update_current_model_call_log(
                     request_payload=payload,
                 )
@@ -3619,7 +3628,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                                 "reservation_id": reservation_id,
                             },
                         )
-                    except (OSError, VideoReceiptConflict) as exc:
+                    except (OSError, VideoReceiptConflict, VideoReceiptLeaseLost) as exc:
                         raise VideoSubmissionUnknown(
                             claim.job_id, "receipt_write_failed", reservation_id, task_id
                         ) from exc
