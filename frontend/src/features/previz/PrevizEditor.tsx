@@ -111,7 +111,8 @@ import { PrevizHoverTip } from "./ui/PrevizHoverTip";
 import { PrevizViewportControls } from "./ui/PrevizViewportControls";
 import type { PrevizViewSource } from "./ui/PrevizAxisGizmo";
 import type { PrevizAxisView } from "./domain/axisGizmo";
-import type { PrevizObject, PrevizObjectKind, PrevizScene, Vec3 } from "./domain/scene";
+import { parseScene, type PrevizObject, type PrevizObjectKind, type PrevizScene, type Vec3 } from "./domain/scene";
+import { adoptEditorScene } from "./agentSceneEdit";
 import { PREVIZ_DEFAULT_VIEW, type PrevizViewDirection } from "./domain/view";
 
 interface PrevizEditorProps {
@@ -585,8 +586,9 @@ export function PrevizEditor({
     Ctrl+Z 从此撤不动。以前这条回路不存在，因为写回只在关窗那一下发生，那时编辑器
     马上就卸载了，没人看得见 `data.scene` 变没变。
 
-    代价是「编辑器开着时外部改 node.data.scene 能同步进来」这条通道**故意关掉了**。
-    核过：常规写入方只有编辑器自己。写 previz 节点 `scene` 的只有本编辑器的 `onFlush`
+    代价是「编辑器开着时外部改 node.data.scene 能同步进来」这条通道被关掉了；后来
+    按「见没见过」重新开了一半，见下面 `seenScenesRef` 那条 effect。以下是当时的核查，
+    #945 把 Agent 的画布命令挪到服务端之后第一句已不成立：常规写入方只有编辑器自己。写 previz 节点 `scene` 的只有本编辑器的 `onFlush`
     （`nodeRegistry` 里那个 `scene: null` 是建节点时的初值）；画布级 Ctrl+Z 走
     `Canvas.tsx` 那个 keydown，开头就被 `isImmersiveViewerActive()` 挡掉（本组件的
     `useViewerImmersiveBody(open)` 正是把这个开关按下的），右键菜单那条 undo 藏在全屏
@@ -623,12 +625,43 @@ export function PrevizEditor({
   const initialSceneRef = useRef(initialScene);
   initialSceneRef.current = initialScene;
 
+  /**
+   * 本次打开期间见过的场景（签名）：打开时那一份、每次写回成功的那一份、接进来的外部那一份。
+   * 节点场景变成其中之一，是自己写回的回声或「同步到主线」换回的旧快照，按上面说的让编辑器赢；
+   * 变成一份没见过的，就是别人（服务端执行的 Agent 命令）新写进节点的。
+   */
+  const seenScenesRef = useRef(new Set<string>());
+
   useEffect(() => {
     if (!open) return undefined;
     // 带上 nodeId：白模结果落地时据此判断该进 store 还是直接写回节点。
     loadScene(initialSceneRef.current, nodeId);
+    seenScenesRef.current = new Set([sceneSignature(initialSceneRef.current)]);
     return () => usePrevizStore.getState().unloadScene();
   }, [open, nodeId, loadScene]);
+
+  /*
+    接收外部写进节点的新场景。Agent 命令挪到服务端之后，它改的是 `node.data.scene`，
+    编辑器不接的话，下一次自动保存会拿手上的旧场景把 Agent 的改动整份盖掉。
+
+    没见过的版本：用 `applyScene` 接进来（算一步撤销），并记作已保存。用户手上还有没写回
+    的改动时照样接收——那些改动留在撤销栈里，提示一句按撤销找回；撤销后场景变脏，自动保存
+    会把用户那份写回去，这是他主动选的。不做三方合并：场景是一整份 JSON，合并的规则说不清。
+  */
+  useEffect(() => {
+    if (!open) return;
+    const state = usePrevizStore.getState();
+    if (state.editingNodeId !== nodeId) return;
+    const signature = sceneSignature(initialScene);
+    const seen = seenScenesRef.current;
+    if (seen.has(signature)) return;
+    seen.add(signature);
+    // 浏览器里落地的 Agent 编辑已经先进了 store，节点随后变成同一份：不用再接一遍。
+    if (sceneSignature(state.scene) === signature) return;
+    const hadUnsavedEdits = state.dirty;
+    adoptEditorScene(initialScene);
+    if (hadUnsavedEdits) toast.info(t("previz.editor.externalSceneAdopted"));
+  }, [open, nodeId, initialScene, t]);
 
   useEffect(() => {
     if (!open || !canvas) return undefined;
@@ -1578,6 +1611,7 @@ export function PrevizEditor({
     const state = usePrevizStore.getState();
     if (!state.dirty) return;
     if (!onFlush(state.scene)) return;
+    seenScenesRef.current.add(sceneSignature(state.scene));
     state.markSaved();
   }, [onFlush]);
 
@@ -2267,3 +2301,8 @@ export function PrevizEditor({
 }
 
 export default PrevizEditor;
+
+/** 比较场景内容用。先过一遍 `parseScene`，让编辑器手上的场景与节点读回来的那份可比。 */
+function sceneSignature(scene: PrevizScene): string {
+  return JSON.stringify(parseScene(scene));
+}

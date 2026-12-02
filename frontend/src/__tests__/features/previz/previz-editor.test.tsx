@@ -23,6 +23,7 @@ import {
   type Vec3,
 } from "@/features/previz/domain/scene";
 import { buildNodeScenePatch, loadNodeScene } from "@/features/previz/nodeScene";
+import { planNodeAgentScenePatch } from "@/features/previz/agentScenePlanning";
 import type { CanvasRecorderOptions } from "@/features/previz/capture/recordTimeline";
 import { PrevizRenderer } from "@/features/previz/engine/PrevizRenderer";
 import {
@@ -3495,6 +3496,99 @@ describe("PrevizEditor autosave round trip", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/*
+  外部写进节点的场景。Agent 的画布命令在服务端执行，改的是 `node.data.scene`；编辑器
+  开着时不接的话，下一次自动保存会拿手上的旧场景把 Agent 的改动整份盖掉。
+*/
+describe("PrevizEditor external scene changes", () => {
+  /** 模拟服务端落地一条 sceneEdit，再像 `PrevizNode` 那样把节点场景读回来。 */
+  function agentAdds(base: PrevizScene, name: string): PrevizScene {
+    const patch = planNodeAgentScenePatch("other-node", { scene: base }, {
+      add: [{ kind: "prop", shape: "cube", name, position: [2, 0, 0] }],
+    }).patch;
+    const loaded = loadNodeScene(JSON.parse(JSON.stringify(patch.scene)));
+    if (!loaded.ok) throw new Error("unreadable");
+    return loaded.scene;
+  }
+  const names = (scene: PrevizScene) => scene.objects.map((object) => object.name);
+
+  it("keeps an agent write when the user edits afterwards and autosave runs", async () => {
+    const initial = createDefaultScene();
+    const onFlush = vi.fn((_scene: PrevizScene) => true);
+    const { rerender } = await renderEditor({ initialScene: initial, onFlush });
+    const withWall = agentAdds(initial, "Wall");
+    rerender(<PrevizEditor {...editorProps({ initialScene: withWall, onFlush })} />);
+    expect(names(usePrevizStore.getState().scene)).toContain("Wall");
+    expect(toast.info).not.toHaveBeenCalled();
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        usePrevizStore.getState().setDurationFrames(200);
+      });
+      act(() => {
+        vi.advanceTimersByTime(PREVIZ_AUTOSAVE_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    const saved = onFlush.mock.lastCall?.[0];
+    expect(saved && names(saved)).toContain("Wall");
+    expect(saved?.settings.durationFrames).toBe(200);
+  });
+
+  it("ignores its own echo and stale snapshots it has already seen", async () => {
+    const initial = createDefaultScene();
+    const onFlush = vi.fn((_scene: PrevizScene) => true);
+    const { rerender } = await renderEditor({ initialScene: initial, onFlush });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        usePrevizStore.getState().setDurationFrames(200);
+      });
+      act(() => {
+        vi.advanceTimersByTime(PREVIZ_AUTOSAVE_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    const flushed = onFlush.mock.lastCall![0];
+    const pastBefore = usePrevizStore.getState().past.length;
+
+    // 写回的回声：节点读回的是一个新对象，但内容就是刚写回的那一份。
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(flushed), onFlush })} />);
+    // 「同步到主线」换回打开时那份旧快照：编辑器这边赢，不被换掉。
+    rerender(<PrevizEditor {...editorProps({ initialScene: structuredClone(initial), onFlush })} />);
+
+    const state = usePrevizStore.getState();
+    expect(state.scene.settings.durationFrames).toBe(200);
+    expect(state.past.length).toBe(pastBefore);
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("takes the agent write over unsaved edits and lets undo bring them back", async () => {
+    const initial = createDefaultScene();
+    const { rerender } = await renderEditor({ initialScene: initial });
+    act(() => {
+      usePrevizStore.getState().setDurationFrames(200);
+    });
+    expect(usePrevizStore.getState().dirty).toBe(true);
+
+    rerender(<PrevizEditor {...editorProps({ initialScene: agentAdds(initial, "Wall") })} />);
+    let state = usePrevizStore.getState();
+    expect(names(state.scene)).toContain("Wall");
+    expect(state.dirty).toBe(false);
+    expect(toast.info).toHaveBeenCalledWith("previz.editor.externalSceneAdopted");
+
+    act(() => {
+      usePrevizStore.getState().undo();
+    });
+    state = usePrevizStore.getState();
+    expect(names(state.scene)).not.toContain("Wall");
+    expect(state.scene.settings.durationFrames).toBe(200);
   });
 });
 

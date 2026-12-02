@@ -10234,6 +10234,7 @@
       "collapsePanels": "收起面板",
       "expandPanels": "展开面板",
       "sceneTooLarge": "场景数据过大，本次未保存；请减少对象后重试",
+      "externalSceneAdopted": "Agent 改了这个预演台的场景，已同步进来；按撤销可以找回你刚才的改动",
       "limitReached": "该类型对象已达数量上限",
       "noProject": "当前页面没有项目上下文，无法上传模型",
       "propUpload": {
