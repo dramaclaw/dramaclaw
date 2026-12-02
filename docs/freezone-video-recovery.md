@@ -12,6 +12,11 @@
 同一作业同一时刻只有一个持有者。有期限的持有可续期，到期后可被接管；默认文件锁在释放或持有进程退出后可被接管。
 失去持有后，迟到的写入会被拒绝，worker 让出任务，不退款、不重提。重复写入同一受理记录是幂等的，写入不同的网关任务号会被拒绝。
 
+During generation, a keep-alive renews the hold every `VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS`
+(30 seconds), even while a network call is in progress.
+A store whose holds expire must allow at least `VIDEO_RECEIPT_MIN_HOLD_SECONDS` (120 seconds)
+after acquisition and each successful renewal so the hold survives missed renewals.
+
 实现者可用包内 `novelvideo.ports.testing.video_receipts` 的契约测试验证自己的实现。
 本阶段保留回执，唯一的删除发生在尚未向网关发出请求且没有任务号时，此时可丢弃提交意图。
 

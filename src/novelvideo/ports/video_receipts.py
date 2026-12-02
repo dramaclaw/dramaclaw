@@ -17,6 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS = 30.0
+VIDEO_RECEIPT_MIN_HOLD_SECONDS = 4 * VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS
+
 
 class VideoSubmissionInProgress(RuntimeError):
     """Another live worker is submitting or delivering this exact job."""
@@ -71,6 +74,8 @@ class VideoReceiptRef:
 class VideoReceiptClaim(Protocol):
     """Exclusive hold on one job's receipt.
 
+    The caller serializes all operations on this claim. A different thread
+    from the one that acquired the claim may call renew().
     Leaving the context is the same as calling release() and never raises
     because the hold was already lost.
     """
@@ -80,8 +85,10 @@ class VideoReceiptClaim(Protocol):
     def renew(self) -> None:
         """Extend the hold or raise VideoReceiptLeaseLost if it ended.
 
-        Call at every generation poll (up to about 30 minutes per generation).
-        Renewal must be cheap. Implementations may coalesce calls.
+        During generation a keep-alive starts a renewal at least every
+        VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS, independently of network calls.
+        Renewal must be cheap. A transient storage failure may raise OSError,
+        leaving the hold unchanged. The keep-alive retries at the next interval.
         """
         ...
 
@@ -122,7 +129,10 @@ class VideoReceiptStore(Protocol):
         """Acquire the sole hold or raise VideoSubmissionInProgress while it is held.
 
         Another worker may claim after release, holder death, or expiry without
-        renewal. The implementation determines the bound and its duration.
+        renewal. A store whose holds expire must keep the hold alive for at
+        least VIDEO_RECEIPT_MIN_HOLD_SECONDS after claim() and each successful
+        renew(). This allows the hold to survive missed renewals when a
+        renewal is slow or fails transiently.
         """
         ...
 

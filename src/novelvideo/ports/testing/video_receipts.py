@@ -47,6 +47,7 @@ from typing import Any
 import pytest
 
 from novelvideo.ports.video_receipts import (
+    VIDEO_RECEIPT_MIN_HOLD_SECONDS,
     VideoReceiptClaim,
     VideoReceiptConflict,
     VideoReceiptLeaseLost,
@@ -68,7 +69,8 @@ class InMemoryVideoReceiptStore:
     """Reference store with expiring claims and an injectable monotonic clock."""
 
     def __init__(
-        self, *, ttl_seconds: float = 120.0, clock: Callable[[], float] = time.monotonic
+        self, *, ttl_seconds: float = VIDEO_RECEIPT_MIN_HOLD_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not math.isfinite(ttl_seconds) or ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive and finite")

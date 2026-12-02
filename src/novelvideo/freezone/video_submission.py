@@ -5,16 +5,85 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
+import threading
+from contextlib import contextmanager
 from functools import wraps
+from typing import Any
 
 from novelvideo.ports import get_video_receipt_store
 from novelvideo.ports.video_receipts import (
+    VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS,
     VideoReceiptClaim,
+    VideoReceiptLeaseLost,
     VideoReceiptRef,
     VideoReceiptUnreadable,
     VideoSubmissionInProgress as VideoSubmissionInProgress,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class _SerializedClaim:
+    def __init__(self, claim: VideoReceiptClaim) -> None:
+        self.job_id = claim.job_id
+        self._claim = claim
+        self._lock = threading.Lock()
+
+    def renew(self) -> None:
+        with self._lock:
+            self._claim.renew()
+
+    def read(self) -> dict[str, Any] | None:
+        with self._lock:
+            return self._claim.read()
+
+    def write(self, receipt: dict[str, Any]) -> None:
+        with self._lock:
+            self._claim.write(receipt)
+
+    def discard(self) -> None:
+        with self._lock:
+            self._claim.discard()
+
+    def release(self) -> None:
+        with self._lock:
+            self._claim.release()
+
+    def __enter__(self) -> _SerializedClaim:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
+
+@contextmanager
+def _keep_alive(claim: VideoReceiptClaim):
+    held = _SerializedClaim(claim)
+    stop = threading.Event()
+    interval = VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS
+
+    def renew_until_stopped():
+        while not stop.wait(interval):
+            try:
+                held.renew()
+            except VideoReceiptLeaseLost:
+                return
+            except Exception as exc:
+                logger.warning(
+                    "Receipt renewal failed for %s (%s)", held.job_id, type(exc).__name__
+                )
+
+    thread = threading.Thread(
+        target=renew_until_stopped, name=f"video-receipt-keepalive-{held.job_id}", daemon=True
+    )
+    thread.start()
+    try:
+        yield held
+    finally:
+        stop.set()
+        thread.join()
 
 
 def single_video_job_id(run_task_id: str, episode: int, beat_num: int) -> str:
@@ -118,7 +187,10 @@ def serialize_video_job(generate):
         context = self._request_egress_context(kwargs) if ref else None
         if not ref or (context is not None and context.is_organization):
             return await generate(self, *args, **kwargs)
-        with get_video_receipt_store().claim(ref.project, ref.job_id) as claim:
+        with (
+            get_video_receipt_store().claim(ref.project, ref.job_id) as raw_claim,
+            _keep_alive(raw_claim) as claim,
+        ):
             await _register_local_history_ticket(ref, claim, context, kwargs)
             try:
                 return await generate(self, *args, video_receipt_claim=claim, **kwargs)

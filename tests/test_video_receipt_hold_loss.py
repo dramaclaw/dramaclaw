@@ -1,7 +1,9 @@
 import asyncio
+import threading
 
 import pytest
 
+from novelvideo.freezone import video_submission
 from novelvideo.freezone.video_submission import VideoSubmissionUnknown
 from novelvideo.generators import video_generator as video
 from novelvideo.ports import registry
@@ -34,7 +36,7 @@ def expire_hold(video_order):
     return expire
 
 
-def _generate(ctx, tmp_path):
+def _generate(ctx, tmp_path, *, max_polls=2):
     return video.NewApiVideoGenerator(model="video-model").generate(
         image_path=None,
         prompt="A cup on a table",
@@ -42,7 +44,7 @@ def _generate(ctx, tmp_path):
         accepted_job_receipt=VideoReceiptRef(ctx, "job-1"),
         video_resume={"root_task_id": "root-1"},
         poll_interval=0,
-        max_polls=2,
+        max_polls=max_polls,
     )
 
 
@@ -56,6 +58,59 @@ def slow_post(video_order, expire_hold):
 
     post.side_effect = submit
     return post
+
+
+async def test_slow_upstream_does_not_lose_a_short_hold(tmp_path, monkeypatch, video_order):
+    ctx, post, poll, refund = video_order
+    store = InMemoryVideoReceiptStore(ttl_seconds=0.4)
+    registry.register_port("video_receipts", store)
+    monkeypatch.setattr(video_submission, "VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS", 0.05)
+
+    async def submit(*args, **kwargs):
+        await asyncio.sleep(1.0)
+        return {"id": "provider-1"}
+
+    async def check_status(*args, **kwargs):
+        await asyncio.sleep(1.0)
+        if poll.await_count == 1:
+            return {"data": {"id": "provider-1", "status": "running"}}
+        return poll.return_value
+
+    post.side_effect = submit
+    poll.side_effect = check_status
+    await _generate(ctx, tmp_path, max_polls=3)
+    assert post.await_count == 1
+    assert poll.await_count == 2
+    receipt = store.read(ctx, "job-1")
+    assert receipt["task_id"] == "provider-1"
+    assert receipt["delivery_state"] == "completed"
+    refund.assert_not_awaited()
+    store.claim(ctx, "job-1").release()
+    assert all(t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate())
+
+
+async def test_keepalive_stops_quietly_when_the_hold_is_lost(
+    tmp_path, monkeypatch, video_order, expire_hold, caplog
+):
+    ctx, post, _, refund = video_order
+    monkeypatch.setattr(video_submission, "VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS", 0.02)
+
+    async def submit(*args, **kwargs):
+        assert any(t.name == "video-receipt-keepalive-job-1" for t in threading.enumerate())
+        expire_hold()
+        await asyncio.sleep(0.2)
+        assert all(t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate())
+        return {"id": "provider-1"}
+
+    post.side_effect = submit
+    with pytest.raises(VideoSubmissionUnknown) as error:
+        await _generate(ctx, tmp_path)
+    assert error.value.reason == "receipt_write_failed"
+    assert error.value.provider_task_id == "provider-1"
+    assert post.await_count == 1
+    refund.assert_not_awaited()
+    assert not any(record.name == video_submission.__name__ for record in caplog.records)
+    assert all(t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate())
 
 
 async def test_hold_lost_during_the_paid_post_keeps_the_upstream_task_id(
