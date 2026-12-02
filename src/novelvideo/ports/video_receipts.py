@@ -125,6 +125,10 @@ class VideoReceiptClaim(Protocol):
 
 
 class VideoReceiptStore(Protocol):
+    # True when only the project home node can read or claim receipts in its state.
+    # False when any worker can reach them.
+    receipts_are_node_local: bool = True
+
     def claim(self, project: Any, job_id: str) -> VideoReceiptClaim:
         """Acquire the sole hold or raise VideoSubmissionInProgress while it is held.
 
@@ -150,3 +154,7 @@ class VideoReceiptStore(Protocol):
         False lets the caller treat the job as never submitted.
         """
         ...
+
+
+def video_receipts_are_node_local(store: VideoReceiptStore) -> bool:
+    return getattr(store, "receipts_are_node_local", True) is not False

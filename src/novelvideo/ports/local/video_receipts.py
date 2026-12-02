@@ -63,6 +63,8 @@ def _read(path: Path, job_id: str) -> dict[str, Any] | None:
 
 
 class FileVideoReceiptStore:
+    receipts_are_node_local = True
+
     def claim(self, project: Any, job_id: str) -> FileVideoReceiptClaim:
         path = _receipt_path(project, job_id)
         return FileVideoReceiptClaim(

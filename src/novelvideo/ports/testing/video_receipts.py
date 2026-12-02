@@ -72,6 +72,8 @@ class _Entry:
 class InMemoryVideoReceiptStore:
     """Reference store with expiring claims and an injectable monotonic clock."""
 
+    receipts_are_node_local = False
+
     def __init__(
         self,
         *,

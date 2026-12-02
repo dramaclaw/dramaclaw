@@ -4791,6 +4791,7 @@ tests/test_video_processing_request.py,Elastic-2.0,2026 SuperTale contributors,R
 tests/test_video_prompt_language.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_video_receipt_baseline_resume.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_video_receipt_hold_loss.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+tests/test_video_receipt_non_home_worker.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_video_receipt_readers_use_store.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_video_receipt_store_injection.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_video_reference_data_url_normalize.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation

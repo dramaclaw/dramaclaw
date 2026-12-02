@@ -17,7 +17,7 @@ from novelvideo.egress_context import (
     TrustedRunnerEnvelope,
 )
 from novelvideo.model_gateway_runtime import model_gateway_scope_for_runner
-from novelvideo.ports import get_usage_meter
+from novelvideo.ports import get_usage_meter, get_video_receipt_store
 from novelvideo.ports.authz import AdmissionContext
 from novelvideo.ports.usage import (
     FeatureCreditSettlementConflict,
@@ -25,6 +25,7 @@ from novelvideo.ports.usage import (
     FeatureSettlementResolutionRejected,
     VerifiedTaskSettlementIdentity,
 )
+from novelvideo.ports.video_receipts import video_receipts_are_node_local
 from novelvideo.project_context import require_project_home_node
 from novelvideo.shared.billing_errors import (
     INSUFFICIENT_CREDITS_MESSAGE,
@@ -852,7 +853,8 @@ def run_project_task_core_sync(
 
         recovery = video_resume_spec(delivery)
         if recovery is not None:
-            require_project_home_node(ctx, operation="run state-backed video")
+            if video_receipts_are_node_local(get_video_receipt_store()):
+                require_project_home_node(ctx, operation="run state-backed video")
             envelope["__video_resume"] = recovery
             if poll_video_once:
                 envelope["__poll_video_once"] = True
