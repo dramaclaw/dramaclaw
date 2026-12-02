@@ -35,7 +35,6 @@ from dotenv import load_dotenv
 
 from novelvideo.freezone.video_submission import (
     VideoSubmissionUnknown,
-    persist_video_submission,
     read_video_submission,
     serialize_video_job,
     video_route_fingerprints,
@@ -48,6 +47,10 @@ from novelvideo.ports import (
     get_usage_meter,
     get_video_result_delivery,
     update_current_model_call_log,
+)
+from novelvideo.ports.video_receipts import (
+    VideoReceiptConflict,
+    VideoSubmissionInProgress,
 )
 from novelvideo.ports.authz import AuthzError, detach_authz_error
 from novelvideo.ports.video_delivery import (
@@ -3099,18 +3102,18 @@ class NewApiVideoGenerator(VideoGeneratorBase):
         last_delivery_error = ""
         request_base_url = self.base_url
         request_headers = self.headers if not organization_request else None
-        receipt_path = None if organization_request else kwargs.get("accepted_job_receipt")
+        claim = None if organization_request else kwargs.get("video_receipt_claim")
         binding = (
             {"resume": kwargs["video_resume"]} if kwargs.get("video_resume") else {}
         )
-        if receipt_path is not None:
+        if claim is not None:
             # The receipt belongs to one Freezone job and one gateway account.
             route_metadata = video_route_fingerprints(
                 request_base_url, self.model, self.api_key
             )
             route = route_metadata["freezone_video_route_fingerprint"]
             accepted = read_video_submission(
-                receipt_path,
+                claim,
                 route,
                 allow_new=kwargs.get("allow_new_video_submission", True),
             )
@@ -3119,13 +3122,13 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 reservation_id = accepted["reservation_id"]
                 task_id = accepted["task_id"]
                 if binding and not accepted.get("resume"):
-                    persist_video_submission(receipt_path, {**accepted, **binding})
+                    claim.write({**accepted, **binding})
                 if (
                     binding
                     and accepted.get("resume", binding["resume"]) != binding["resume"]
                 ):
                     raise VideoSubmissionUnknown(
-                        receipt_path, "recovery_binding_changed"
+                        claim.job_id, "recovery_binding_changed"
                     )
 
                 if binding and accepted.get("delivery_state") == "completed":
@@ -3164,10 +3167,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     )
 
         def record_delivery(state, **details):
-            if receipt_path is None or not binding:
+            if claim is None or not binding:
                 return
-            persist_video_submission(
-                receipt_path,
+            claim.write(
                 {
                     "route": route,
                     "task_id": task_id,
@@ -3557,10 +3559,8 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     payload, media_type="video"
                 )
                 payload = enforce_newapi_video_duration_contract(payload)
-                if receipt_path is not None:
-                    persist_video_submission(
-                        receipt_path, {"state": "submitting", "route": route, **binding}
-                    )
+                if claim is not None:
+                    claim.write({"state": "submitting", "route": route, **binding})
                 reservation_id = await _reserve_video_model_call(
                     self.model,
                     source="newapi_video_generation",
@@ -3570,16 +3570,15 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         {
                             "submission_metadata": {
                                 **route_metadata,
-                                "freezone_video_operation_id": receipt_path.stem,
+                                "freezone_video_operation_id": claim.job_id,
                             }
                         }
-                        if receipt_path is not None and tracking_task_type != "single_video"
+                        if claim is not None and tracking_task_type != "single_video"
                         else {}
                     ),
                 )
-                if receipt_path is not None and reservation_id:
-                    persist_video_submission(
-                        receipt_path,
+                if claim is not None and reservation_id:
+                    claim.write(
                         {
                             "state": "submitting",
                             "route": route,
@@ -3590,6 +3589,8 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 await update_current_model_call_log(
                     request_payload=payload,
                 )
+                if claim is not None:
+                    claim.renew()
                 submit_attempted = True
                 if organization_request:
                     submitted = await self._post_json(
@@ -3603,14 +3604,13 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     )
                 task_id = self._task_id_from_submit_response(submitted)
                 provider_request_id = str(submitted.get("_newapi_request_id") or "").strip()
-                if receipt_path is not None:
+                if claim is not None:
                     if not task_id:
                         raise VideoSubmissionUnknown(
-                            receipt_path, "missing_task_id", reservation_id
+                            claim.job_id, "missing_task_id", reservation_id
                         )
                     try:
-                        persist_video_submission(
-                            receipt_path,
+                        claim.write(
                             {
                                 "route": route,
                                 "task_id": task_id,
@@ -3619,9 +3619,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                                 "reservation_id": reservation_id,
                             },
                         )
-                    except OSError as exc:
+                    except (OSError, VideoReceiptConflict) as exc:
                         raise VideoSubmissionUnknown(
-                            receipt_path, "receipt_write_failed", reservation_id, task_id
+                            claim.job_id, "receipt_write_failed", reservation_id, task_id
                         ) from exc
                 await update_current_model_call_log(response_payload=submitted)
                 if not task_id:
@@ -3698,6 +3698,8 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         )
                     if running_authority_error is not None:
                         raise running_authority_error from None
+                if claim is not None:
+                    claim.renew()
                 poll_url = f"{request_base_url}/video/generations/{task_id}"
                 try:
                     if organization_request:
@@ -3708,9 +3710,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     else:
                         polled = await self._get_json(poll_url)
                 except (aiohttp.ClientError, OSError, ValueError, RecursionError, NewApiVideoError):
-                    if receipt_path is not None:
+                    if claim is not None:
                         raise VideoSubmissionUnknown(
-                            receipt_path, "accepted_poll_incomplete", reservation_id, task_id
+                            claim.job_id, "accepted_poll_incomplete", reservation_id, task_id
                         ) from None
                     # Without a local receipt, retry the accepted ID within this call.
                     consecutive_poll_errors += 1
@@ -3722,12 +3724,12 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 task = self._task_response_data(polled)
                 reported_id = task.get("id") or task.get("task_id")
                 if (
-                    receipt_path is not None
+                    claim is not None
                     and reported_id
                     and str(reported_id) != task_id
                 ):
                     raise VideoSubmissionUnknown(
-                        receipt_path, "poll_identity_mismatch", reservation_id
+                        claim.job_id, "poll_identity_mismatch", reservation_id
                     )
                 status = str(task.get("status") or "").lower()
                 progress(0.2 + (poll_count / max(max_polls, 1)) * 0.7)
@@ -3907,9 +3909,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                             )
                             await asyncio.sleep(poll_interval)
                             continue
-                        if exc.retryable and receipt_path is not None:
+                        if exc.retryable and claim is not None:
                             raise VideoSubmissionUnknown(
-                                receipt_path,
+                                claim.job_id,
                                 "accepted_delivery_incomplete",
                                 reservation_id,
                                 task_id,
@@ -3999,11 +4001,11 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         )
                         operation_version = completed.version
                         operation_terminal = True
-                    if receipt_path is not None and binding:
+                    if claim is not None and binding:
                         output = Path(output_path)
                         if not output.is_file() or not (size := output.stat().st_size):
                             raise VideoSubmissionUnknown(
-                                receipt_path,
+                                claim.job_id,
                                 "accepted_delivery_incomplete",
                                 reservation_id,
                                 task_id,
@@ -4081,9 +4083,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     )
                 await asyncio.sleep(poll_interval)
 
-            if receipt_path is not None and task_id:
+            if claim is not None and task_id:
                 raise VideoSubmissionUnknown(
-                    receipt_path, "accepted_poll_incomplete", reservation_id, task_id
+                    claim.job_id, "accepted_poll_incomplete", reservation_id, task_id
                 )
             if consecutive_poll_errors or (
                 task_id and not provider_completed and not organization_request
@@ -4130,12 +4132,12 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 error=timeout_error,
                 task_id=task_id,
             )
-        except VideoSubmissionUnknown:
+        except (VideoSubmissionInProgress, VideoSubmissionUnknown):
             raise
         except asyncio.CancelledError:
-            if receipt_path is not None and (submit_attempted or task_id):
+            if claim is not None and (submit_attempted or task_id):
                 raise VideoSubmissionUnknown(
-                    receipt_path,
+                    claim.job_id,
                     "accepted_poll_incomplete" if task_id else "interrupted_submit",
                     reservation_id,
                     task_id or "",
@@ -4151,11 +4153,11 @@ class NewApiVideoGenerator(VideoGeneratorBase):
         except VideoEgressError:
             raise
         except NewApiVideoError as exc:
-            if receipt_path is not None and (submit_attempted or task_id):
+            if claim is not None and (submit_attempted or task_id):
                 # The gateway can retry channels internally. Even its last HTTP
                 # 4xx cannot prove that all previous channel attempts were rejected.
                 raise VideoSubmissionUnknown(
-                    receipt_path,
+                    claim.job_id,
                     "accepted_poll_incomplete" if task_id else "ambiguous_submit",
                     reservation_id,
                     task_id or "",
@@ -4236,7 +4238,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 task_id=task_id,
             )
         except Exception as exc:
-            if receipt_path is not None:
+            if claim is not None:
                 if not task_id and isinstance(exc, aiohttp.ClientConnectorError):
                     # No connection was made, and POST redirects are disabled.
                     submit_attempted = False
@@ -4249,12 +4251,12 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     )
                 if submit_attempted or task_id:
                     raise VideoSubmissionUnknown(
-                        receipt_path,
+                        claim.job_id,
                         "accepted_poll_incomplete" if task_id else "ambiguous_submit",
                         reservation_id,
                         task_id or "",
                     ) from exc
-                receipt_path.unlink(missing_ok=True)
+                claim.discard()
             await update_current_model_call_log(
                 error_message=type(exc).__name__,
             )

@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.video_receipts import receipt_file, receipt_ref
+
 from novelvideo import ports
 from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_job
 from novelvideo.freezone.video_submission import (
@@ -51,7 +53,7 @@ async def test_concurrent_delivery_and_legacy_replay_cannot_send_again(
         image_path=None,
         prompt="cup",
         output_path=str(tmp_path / "result.mp4"),
-        accepted_job_receipt=tmp_path / "job.json",
+        accepted_job_receipt=receipt_ref(tmp_path, "job"),
     )
     with pytest.raises(VideoSubmissionUnknown, match="legacy_job_without_receipt"):
         await model.generate(**kwargs, allow_new_video_submission=False)
@@ -87,7 +89,7 @@ async def test_connection_refused_allows_a_fresh_submission(monkeypatch, tmp_pat
     )
     refund = AsyncMock()
     monkeypatch.setattr(video, "_refund_video_model_call", refund)
-    receipt = tmp_path / "job.json"
+    receipt = receipt_ref(tmp_path, "job")
     args = dict(
         image_path=None,
         prompt="test",
@@ -96,11 +98,11 @@ async def test_connection_refused_allows_a_fresh_submission(monkeypatch, tmp_pat
     )
     result = await model.generate(**args)
     assert result.status == video.VideoGenStatus.FAILED
-    assert not receipt.exists()
+    assert not receipt_file(receipt).exists()
     refund.assert_awaited_once()
     with pytest.raises(VideoSubmissionUnknown):
         await model.generate(**args)
-    assert receipt.exists()
+    assert receipt_file(receipt).exists()
     assert submit.await_count == 2
 
 
@@ -127,7 +129,7 @@ async def test_accepted_poll_failure_retains_original_provider_identity(
                 image_path=None,
                 prompt="cup",
                 output_path=str(tmp_path / "r.mp4"),
-                accepted_job_receipt=tmp_path / "job.json",
+                accepted_job_receipt=receipt_ref(tmp_path, "job"),
                 max_polls=1,
                 poll_interval=0,
             )
@@ -214,7 +216,7 @@ async def test_poll_confirmed_failure_is_durable(
 
     refund = AsyncMock(side_effect=[WorkerDied(), None])
     monkeypatch.setattr(video, "_refund_video_model_call", refund)
-    receipt = tmp_path / "job.json"
+    receipt = receipt_ref(tmp_path, "job")
     args = dict(
         image_path=None,
         prompt="cup",
@@ -229,7 +231,7 @@ async def test_poll_confirmed_failure_is_durable(
     assert refund.await_count == 2
     assert refund.await_args.args == ("reservation",)
     assert refund.await_args.kwargs["provider_task_id"] == "provider-1"
-    assert json.loads(receipt.read_text())["delivery_state"] == terminal
+    assert json.loads(receipt_file(receipt).read_text())["delivery_state"] == terminal
     submit.assert_awaited_once()
     poll.assert_awaited_once()
 
@@ -269,7 +271,7 @@ def _try_video_with_blocked_ticket(state_dir, root, pipe):
             image_path=None,
             prompt="cup",
             output_path=str(root / "job.mp4"),
-            accepted_job_receipt=root / "job.json",
+            accepted_job_receipt=receipt_ref(root, "job"),
             max_polls=0,
             video_resume={"flat": {"payload": {"node_id": "node"}}},
         )
@@ -302,7 +304,8 @@ def test_worker_killed_before_first_ticket_cannot_create_paid_job(
             parent_pipe.close()
     assert process.exitcode != 0
     assert video_history._claim_due(4, set(), "")[0] == []
-    for name in ("job.json", "submitted", "job.mp4"):
+    assert not receipt_file(receipt_ref(tmp_path, "job")).exists()
+    for name in ("submitted", "job.mp4"):
         assert not (tmp_path / name).exists()
 
 
@@ -1061,11 +1064,16 @@ async def test_status_metadata_stream_budget(
                 image_path=None,
                 prompt="cup",
                 output_path=str(tmp_path / "r.mp4"),
-                accepted_job_receipt=tmp_path / "job.json",
+                accepted_job_receipt=receipt_ref(tmp_path, "job"),
                 max_polls=1,
                 poll_interval=0,
             )
-        assert json.loads((tmp_path / "job.json").read_bytes())["task_id"] == "original"
+        assert (
+            json.loads(receipt_file(receipt_ref(tmp_path, "job")).read_bytes())[
+                "task_id"
+            ]
+            == "original"
+        )
     submit.assert_awaited_once()
     refund.assert_not_awaited()
 
@@ -1151,12 +1159,12 @@ async def test_platform_recovery_requests_one_poll_and_parks_without_credentials
         job_id="order",
         prompt="cup",
         backend="newapi_model",
-        accepted_job_receipt=tmp_path / "order.json",
+        accepted_job_receipt=receipt_ref(tmp_path, "order"),
         poll_once=True,
     )
     model = Mock()
     model.generate = AsyncMock(
-        side_effect=VideoSubmissionUnknown(args["accepted_job_receipt"], "waiting")
+        side_effect=VideoSubmissionUnknown(args["job_id"], "waiting")
     )
     monkeypatch.setattr(video, "create_video_generator", lambda **_: model)
     with pytest.raises(VideoSubmissionUnknown, match="waiting"):

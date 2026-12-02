@@ -13,10 +13,15 @@ from pathlib import Path
 
 import portalocker
 
-from novelvideo.ports.video_receipts import VideoSubmissionInProgress
+from novelvideo.ports import get_video_receipt_store
+from novelvideo.ports.video_receipts import (
+    VideoReceiptClaim,
+    VideoReceiptRef,
+    VideoReceiptUnreadable,
+    VideoSubmissionInProgress,
+)
 from novelvideo.utils.state_index_files import (
     VIDEO_RECEIPT_MAX_BYTES,
-    read_video_receipt_bytes,
     write_json_atomic,
 )
 
@@ -60,12 +65,12 @@ class VideoSubmissionUnknown(RuntimeError):
 
     def __init__(
         self,
-        path: Path,
+        job_id: str,
         reason: str,
         reservation_id: str = "",
         provider_task_id: str = "",
     ) -> None:
-        self.operation_id = path.stem
+        self.operation_id = job_id
         self.provider_task_id = provider_task_id
         self.route_metadata: dict[str, str] = {}
         self.reason = reason
@@ -101,7 +106,9 @@ def exclusive_video_job(path: Path):
         yield
 
 
-async def _register_local_history_ticket(path, context, kwargs):
+async def _register_local_history_ticket(
+    ref: VideoReceiptRef, claim: VideoReceiptClaim, context, kwargs
+):
     if context is None or context.billing_principal.kind != "local":
         return
     if not kwargs.get("video_resume"):
@@ -111,26 +118,32 @@ async def _register_local_history_ticket(path, context, kwargs):
     try:
         remember = getattr(get_task_backend(), "remember_video_history_ticket", None)
         if remember is not None:
-            await asyncio.to_thread(remember, context, context.root_task_id, path.stem)
+            await asyncio.to_thread(remember, context, context.root_task_id, ref.job_id)
     except Exception:
         # An older order may already be paid. A local index failure cannot
         # settle it as a failed generation or authorize another submission.
-        if path.exists() or not kwargs.get("allow_new_video_submission", True):
-            raise VideoSubmissionUnknown(path, "history_ticket_unavailable") from None
+        try:
+            exists = claim.read() is not None
+        except VideoReceiptUnreadable:
+            exists = True
+        if exists or not kwargs.get("allow_new_video_submission", True):
+            raise VideoSubmissionUnknown(
+                ref.job_id, "history_ticket_unavailable"
+            ) from None
         raise
 
 
 def serialize_video_job(generate):
     @wraps(generate)
     async def guarded(self, *args, **kwargs):
-        path = kwargs.get("accepted_job_receipt")
-        context = self._request_egress_context(kwargs) if path else None
-        if not path or (context is not None and context.is_organization):
+        ref = kwargs.get("accepted_job_receipt")
+        context = self._request_egress_context(kwargs) if ref else None
+        if not ref or (context is not None and context.is_organization):
             return await generate(self, *args, **kwargs)
-        with exclusive_video_job(path):
-            await _register_local_history_ticket(path, context, kwargs)
+        with get_video_receipt_store().claim(ref.project, ref.job_id) as claim:
+            await _register_local_history_ticket(ref, claim, context, kwargs)
             try:
-                return await generate(self, *args, **kwargs)
+                return await generate(self, *args, video_receipt_claim=claim, **kwargs)
             except VideoSubmissionUnknown as exc:
                 if kwargs.get("task_type") != "single_video" and exc.reason not in {
                     "legacy_job_without_receipt",
@@ -146,30 +159,33 @@ def serialize_video_job(generate):
     return guarded
 
 
-def read_video_submission(path: Path, route: str, *, allow_new: bool) -> dict | None:
+def read_video_submission(
+    claim: VideoReceiptClaim, route: str, *, allow_new: bool
+) -> dict | None:
     try:
-        receipt = json.loads(read_video_receipt_bytes(path))
-    except FileNotFoundError:
+        receipt = claim.read()
+    except VideoReceiptUnreadable as exc:
+        reason = (
+            "invalid_receipt" if exc.reason == "not_object" else "unreadable_receipt"
+        )
+        raise VideoSubmissionUnknown(claim.job_id, reason) from exc
+    if receipt is None:
         if allow_new:
             return None
-        raise VideoSubmissionUnknown(path, "legacy_job_without_receipt") from None
-    except (OSError, ValueError, RecursionError) as exc:
-        raise VideoSubmissionUnknown(path, "unreadable_receipt") from exc
-    if not isinstance(receipt, dict):
-        raise VideoSubmissionUnknown(path, "invalid_receipt")
+        raise VideoSubmissionUnknown(claim.job_id, "legacy_job_without_receipt")
     reservation = receipt.get("reservation_id")
     reservation = reservation if isinstance(reservation, str) else ""
     if receipt.get("route") != route:
-        raise VideoSubmissionUnknown(path, "route_changed")
+        raise VideoSubmissionUnknown(claim.job_id, "route_changed")
     if receipt.get("state") == "submitting":
-        raise VideoSubmissionUnknown(path, "no_acceptance_receipt", reservation)
+        raise VideoSubmissionUnknown(claim.job_id, "no_acceptance_receipt", reservation)
     if not all(
         isinstance(receipt.get(k), str)
         for k in ("provider_request_id", "reservation_id")
     ):
-        raise VideoSubmissionUnknown(path, "invalid_receipt", reservation)
+        raise VideoSubmissionUnknown(claim.job_id, "invalid_receipt", reservation)
     if not isinstance(receipt.get("task_id"), str) or not receipt["task_id"]:
-        raise VideoSubmissionUnknown(path, "invalid_receipt", reservation)
+        raise VideoSubmissionUnknown(claim.job_id, "invalid_receipt", reservation)
     return receipt
 
 
