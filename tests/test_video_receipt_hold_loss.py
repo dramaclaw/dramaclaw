@@ -7,7 +7,7 @@ import pytest
 from novelvideo.freezone import video_submission
 from novelvideo.freezone.video_submission import VideoSubmissionUnknown
 from novelvideo.generators import video_generator as video
-from novelvideo.ports import registry
+from novelvideo.ports import get_video_receipt_store, registry
 from novelvideo.ports.testing.video_receipts import InMemoryVideoReceiptStore
 from novelvideo.ports.video_receipts import (
     VideoReceiptLeaseLost,
@@ -219,6 +219,53 @@ async def test_hold_lost_while_reserving_refunds_the_unrecorded_reservation(
     with pytest.raises(VideoReceiptLeaseLost):
         await _generate(ctx, tmp_path)
     assert post.await_count == 0
+    refund.assert_awaited_once()
+    assert refund.await_args.args[0] == "reservation-1"
+
+
+async def test_hold_lost_before_the_post_releases_the_recorded_reservation(
+    tmp_path, monkeypatch, video_order, expire_hold
+):
+    ctx, post, _, refund = video_order
+
+    async def update_log(**kwargs):
+        expire_hold()
+
+    monkeypatch.setattr(video, "update_current_model_call_log", update_log)
+    with pytest.raises(VideoReceiptLeaseLost):
+        await _generate(ctx, tmp_path)
+
+    assert post.await_count == 0
+    receipt = get_video_receipt_store().read(ctx, "job-1")
+    assert receipt["state"] == "submitting"
+    assert receipt["reservation_id"] == "reservation-1"
+    assert "task_id" not in receipt
+    refund.assert_awaited_once()
+    assert refund.await_args.args[0] == "reservation-1"
+
+    with pytest.raises(VideoSubmissionUnknown, match="no_acceptance_receipt"):
+        await _generate(ctx, tmp_path)
+    assert post.await_count == 0
+    refund.assert_awaited_once()
+
+
+async def test_hold_lost_when_a_pre_post_step_fails_releases_the_recorded_reservation(
+    tmp_path, monkeypatch, video_order, expire_hold
+):
+    ctx, post, _, refund = video_order
+
+    async def update_log(**kwargs):
+        expire_hold()
+        raise RuntimeError("log unavailable")
+
+    monkeypatch.setattr(video, "update_current_model_call_log", update_log)
+    with pytest.raises(VideoReceiptLeaseLost):
+        await _generate(ctx, tmp_path)
+
+    assert post.await_count == 0
+    receipt = get_video_receipt_store().read(ctx, "job-1")
+    assert receipt["state"] == "submitting"
+    assert receipt["reservation_id"] == "reservation-1"
     refund.assert_awaited_once()
     assert refund.await_args.args[0] == "reservation-1"
 

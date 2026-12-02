@@ -3247,6 +3247,14 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 "Content-Type": "application/json",
             }
 
+        async def release_unsubmitted_reservation() -> None:
+            if reservation_id and not submit_attempted and not task_id:
+                await _refund_video_model_call(
+                    reservation_id,
+                    source="newapi_video_generation",
+                    error="receipt_claim_lost",
+                )
+
         async def defer_model_settlement(source: str, **details):
             if reservation_id and not provider_settled:
                 try:
@@ -3589,22 +3597,14 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     ),
                 )
                 if claim is not None and reservation_id:
-                    try:
-                        claim.write(
-                            {
-                                "state": "submitting",
-                                "route": route,
-                                "reservation_id": reservation_id,
-                                **binding,
-                            },
-                        )
-                    except VideoReceiptLeaseLost:
-                        await _refund_video_model_call(
-                            reservation_id,
-                            source="newapi_video_generation",
-                            error="receipt_claim_lost",
-                        )
-                        raise
+                    claim.write(
+                        {
+                            "state": "submitting",
+                            "route": route,
+                            "reservation_id": reservation_id,
+                            **binding,
+                        },
+                    )
                 await update_current_model_call_log(
                     request_payload=payload,
                 )
@@ -4151,6 +4151,9 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                 error=timeout_error,
                 task_id=task_id,
             )
+        except VideoReceiptLeaseLost:
+            await release_unsubmitted_reservation()
+            raise
         except (VideoSubmissionInProgress, VideoSubmissionUnknown):
             raise
         except asyncio.CancelledError:
@@ -4275,7 +4278,11 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                         reservation_id,
                         task_id or "",
                     ) from exc
-                claim.discard()
+                try:
+                    claim.discard()
+                except VideoReceiptLeaseLost:
+                    await release_unsubmitted_reservation()
+                    raise
             await update_current_model_call_log(
                 error_message=type(exc).__name__,
             )
