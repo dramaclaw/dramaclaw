@@ -1458,8 +1458,12 @@ class TaskStateManager:
         try:
             if not get_video_receipt_store().exists(scope, job_id):
                 return False
-        except OSError:
-            return False
+        except Exception as exc:
+            logger.warning(
+                "Deferring stale video task: receipt lookup failed for job_id=%s task_key=%s (%s)",
+                job_id, row["task_key"], type(exc).__name__,
+            )
+            return True
         # The worker died after creating a durable dispatch intent and before
         # publishing its wait state. Retain the order for the reconciliation owner.
         conn.execute(

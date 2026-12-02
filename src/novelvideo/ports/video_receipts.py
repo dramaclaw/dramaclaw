@@ -144,5 +144,9 @@ class VideoReceiptStore(Protocol):
         ...
 
     def exists(self, project: Any, job_id: str) -> bool:
-        """Return True for any stored receipt, including an unreadable one."""
+        """Return True for any stored receipt, including an unreadable one.
+
+        A store that cannot answer must raise (for example, OSError) because returning
+        False lets the caller treat the job as never submitted.
+        """
         ...

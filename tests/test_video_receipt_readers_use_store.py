@@ -198,3 +198,59 @@ def test_sweep_preserves_only_recorded_job(store, tmp_path, monkeypatch):
     )
     assert recorded.status == "running"
     assert recorded.metadata["settlement_status"] == "awaiting_reconciliation"
+
+
+@pytest.fixture(params=["celery", "inline"])
+def stale_video(request, tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path)
+    manager = TaskStateManager()
+    metadata = {"backend": request.param, "video_recovery_digest": "verified"}
+    if request.param == "inline":
+        metadata["owner"] = {"pid": 123}
+    task = manager.create_task_for_project(
+        ctx, "freezone_video_gen", 0, scope="job", metadata=metadata
+    )
+    manager.update_progress_for_project(ctx, "freezone_video_gen", 0, scope="job")
+    _backdate(manager, ctx, task.task_id, minutes=41)
+    monkeypatch.setattr("novelvideo.task_state.owner_alive", lambda owner: False)
+    return manager, ctx
+
+
+def test_sweep_keeps_row_on_receipt_lookup_failure(store, stale_video, monkeypatch, caplog):
+    manager, ctx = stale_video
+    before = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="job")
+    monkeypatch.setattr(store, "exists", Mock(side_effect=ConnectionError("store unavailable")))
+    manager.sweep_stale_tasks_for_project(ctx)
+
+    after = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="job")
+    assert after.status == "running"
+    assert after.updated_at == before.updated_at
+    assert after.error == before.error
+    assert after.metadata == before.metadata
+    key = project_task_state_key("freezone_video_gen", ctx.project_id, 0, scope="job")
+    assert any(
+        record.levelname == "WARNING"
+        and "job_id=job" in record.getMessage()
+        and key in record.getMessage()
+        and "ConnectionError" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "store unavailable" not in caplog.text
+
+
+def test_sweep_reclaims_row_without_receipt(store, stale_video):
+    manager, ctx = stale_video
+    manager.sweep_stale_tasks_for_project(ctx)
+    row = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="job")
+    assert row.status == "failed"
+
+
+def test_sweep_retries_receipt_lookup(store, stale_video, monkeypatch):
+    manager, ctx = stale_video
+    exists = Mock(side_effect=[ConnectionError("store unavailable"), True])
+    monkeypatch.setattr(store, "exists", exists)
+    manager.sweep_stale_tasks_for_project(ctx)
+    manager.sweep_stale_tasks_for_project(ctx)
+    row = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="job")
+    assert row.status == "running"
+    assert row.metadata["settlement_status"] == "awaiting_reconciliation"
