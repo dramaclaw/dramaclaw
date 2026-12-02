@@ -32,7 +32,9 @@ def memory_harness(store_type=InMemoryVideoReceiptStore):
         nonlocal now
         now += fraction * ttl
 
-    return VideoReceiptStoreHarness(store, project, lapse=lambda claim: elapse(1.1), elapse=elapse)
+    return VideoReceiptStoreHarness(
+        store, project, lapse=lambda claim: elapse(1.1), elapse=elapse
+    )
 
 
 class TestInMemoryVideoReceiptStore(VideoReceiptStoreContract):

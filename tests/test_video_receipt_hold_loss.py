@@ -60,7 +60,9 @@ def slow_post(video_order, expire_hold):
     return post
 
 
-async def test_slow_upstream_does_not_lose_a_short_hold(tmp_path, monkeypatch, video_order):
+async def test_slow_upstream_does_not_lose_a_short_hold(
+    tmp_path, monkeypatch, video_order
+):
     ctx, post, poll, refund = video_order
     store = InMemoryVideoReceiptStore(ttl_seconds=0.4)
     registry.register_port("video_receipts", store)
@@ -96,10 +98,14 @@ async def test_keepalive_stops_quietly_when_the_hold_is_lost(
     monkeypatch.setattr(video_submission, "VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS", 0.02)
 
     async def submit(*args, **kwargs):
-        assert any(t.name == "video-receipt-keepalive-job-1" for t in threading.enumerate())
+        assert any(
+            t.name == "video-receipt-keepalive-job-1" for t in threading.enumerate()
+        )
         expire_hold()
         await asyncio.sleep(0.2)
-        assert all(t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate())
+        assert all(
+            t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate()
+        )
         return {"id": "provider-1"}
 
     post.side_effect = submit
@@ -109,7 +115,9 @@ async def test_keepalive_stops_quietly_when_the_hold_is_lost(
     assert error.value.provider_task_id == "provider-1"
     assert post.await_count == 1
     refund.assert_not_awaited()
-    assert not any(record.name == video_submission.__name__ for record in caplog.records)
+    assert not any(
+        record.name == video_submission.__name__ for record in caplog.records
+    )
     assert all(t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate())
 
 

@@ -73,7 +73,9 @@ class InMemoryVideoReceiptStore:
     """Reference store with expiring claims and an injectable monotonic clock."""
 
     def __init__(
-        self, *, ttl_seconds: float = VIDEO_RECEIPT_MIN_HOLD_SECONDS,
+        self,
+        *,
+        ttl_seconds: float = VIDEO_RECEIPT_MIN_HOLD_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not math.isfinite(ttl_seconds) or ttl_seconds <= 0:

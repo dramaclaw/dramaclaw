@@ -216,10 +216,14 @@ def stale_video(request, tmp_path, monkeypatch):
     return manager, ctx
 
 
-def test_sweep_keeps_row_on_receipt_lookup_failure(store, stale_video, monkeypatch, caplog):
+def test_sweep_keeps_row_on_receipt_lookup_failure(
+    store, stale_video, monkeypatch, caplog
+):
     manager, ctx = stale_video
     before = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="job")
-    monkeypatch.setattr(store, "exists", Mock(side_effect=ConnectionError("store unavailable")))
+    monkeypatch.setattr(
+        store, "exists", Mock(side_effect=ConnectionError("store unavailable"))
+    )
     manager.sweep_stale_tasks_for_project(ctx)
 
     after = manager.get_task_for_project(ctx, "freezone_video_gen", 0, scope="job")

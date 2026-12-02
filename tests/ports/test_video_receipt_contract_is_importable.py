@@ -71,8 +71,17 @@ def test_subclass_collects_every_contract_case(tmp_path):
 def test_file_store_skips_only_the_renewal_deadline(tmp_path):
     path = Path(__file__).with_name("test_video_receipt_file_store.py")
     result = subprocess.run(
-        [sys.executable, "-I", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
-         f"{path}::TestFileVideoReceiptStore"],
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "pytest",
+            "-q",
+            "-rs",
+            "-p",
+            "no:cacheprovider",
+            f"{path}::TestFileVideoReceiptStore",
+        ],
         cwd=tmp_path,
         capture_output=True,
         text=True,

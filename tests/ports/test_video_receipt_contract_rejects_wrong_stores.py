@@ -25,7 +25,10 @@ class _IgnoresExpiry(InMemoryVideoReceiptStore):
         claim = super().claim(project, job_id)
 
         def is_live(now):
-            return claim._entry.holder is claim._token and claim._entry.version == claim._version
+            return (
+                claim._entry.holder is claim._token
+                and claim._entry.version == claim._version
+            )
 
         claim._is_live = is_live
         return claim
@@ -44,10 +47,16 @@ def contract_failures(store_type):
     return failures
 
 
-@pytest.mark.parametrize(("store_type", "expected"), [
-    (InMemoryVideoReceiptStore, []),
-    (_RenewOnlyChecksLiveness, ["test_renewed_hold_outlives_its_original_deadline"]),
-    (_IgnoresExpiry, ["test_expired_hold_is_fenced_before_anyone_takes_over"]),
-])
+@pytest.mark.parametrize(
+    ("store_type", "expected"),
+    [
+        (InMemoryVideoReceiptStore, []),
+        (
+            _RenewOnlyChecksLiveness,
+            ["test_renewed_hold_outlives_its_original_deadline"],
+        ),
+        (_IgnoresExpiry, ["test_expired_hold_is_fenced_before_anyone_takes_over"]),
+    ],
+)
 def test_contract_failures(store_type, expected):
     assert contract_failures(store_type) == expected

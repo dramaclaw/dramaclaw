@@ -72,11 +72,15 @@ def _keep_alive(claim: VideoReceiptClaim):
                 return
             except Exception as exc:
                 logger.warning(
-                    "Receipt renewal failed for %s (%s)", held.job_id, type(exc).__name__
+                    "Receipt renewal failed for %s (%s)",
+                    held.job_id,
+                    type(exc).__name__,
                 )
 
     thread = threading.Thread(
-        target=renew_until_stopped, name=f"video-receipt-keepalive-{held.job_id}", daemon=True
+        target=renew_until_stopped,
+        name=f"video-receipt-keepalive-{held.job_id}",
+        daemon=True,
     )
     thread.start()
     try:
