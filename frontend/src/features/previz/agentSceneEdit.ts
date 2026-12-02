@@ -8,8 +8,8 @@
  * store 里——直接写 `node.data.scene` 会被下一次自动保存原样盖回去，所以要走 store，
  * 顺带得到一步撤销。其余情形从节点数据读、改、写回。
  */
-import { planNodeAgentSceneEdit, setNodeAgentSceneReader } from './agentScenePlanning';
-import { buildNodeScenePatch, type NodeScenePatch } from './nodeScene';
+import { planNodeAgentScenePatch, setNodeAgentSceneReader } from './agentScenePlanning';
+import type { NodeScenePatch } from './nodeScene';
 import { clipById } from './domain/timeline';
 import { usePrevizStore } from './store';
 
@@ -24,10 +24,7 @@ export function landNodeAgentSceneEdit(
   nodeData: Record<string, unknown>,
   edit: unknown,
 ): NodeScenePatch {
-  const result = planNodeAgentSceneEdit(nodeId, nodeData, edit);
-  if (!result.ok) throw new Error(result.error);
-  const flush = buildNodeScenePatch(result.scene);
-  if (!flush.ok) throw new Error('scene would become too large to save');
+  const result = planNodeAgentScenePatch(nodeId, nodeData, edit);
 
   const store = usePrevizStore.getState();
   if (store.editingNodeId === nodeId) {
@@ -50,5 +47,5 @@ export function landNodeAgentSceneEdit(
     }
     usePrevizStore.getState().markSaved();
   }
-  return flush.patch;
+  return result.patch;
 }
