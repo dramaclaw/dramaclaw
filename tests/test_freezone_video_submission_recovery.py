@@ -10,7 +10,9 @@ import pytest
 
 from tests.support.video_receipts import receipt_file, receipt_ref
 
-from novelvideo import ports
+from novelvideo import config, ports
+from novelvideo.ports import registry
+from novelvideo.ports.local.tasks import InlineTaskBackend
 from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_job
 from novelvideo.freezone.video_submission import (
     VideoSubmissionInProgress,
@@ -478,23 +480,7 @@ async def _run_one_maintenance_tick(backend, monkeypatch):
             await server_workflow_index.run_server_workflow_sweeper()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "restart_at",
-    [
-        "after_parking",
-        "before_parking",
-        "registration_locked",
-        "accepted_poll",
-        "accepted_no_node",
-        "slow_recovery",
-    ],
-)
-async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
-    monkeypatch, tmp_path, restart_at
-):
-    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
-
+async def _signed_video_job(monkeypatch, tmp_path, *, include_node=True):
     ctx = ProjectContext(
         project_id="project",
         project_name="demo",
@@ -511,7 +497,6 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         runtime_dir=tmp_path / "runtime",
         is_home_node=True,
     )
-    from novelvideo.ports import registry
     from novelvideo.ports.local.tasks import InMemoryCancellationStore
 
     monkeypatch.setitem(
@@ -537,8 +522,6 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
     )
     consumer = TaskEnvelopeConsumer(authz=authz, keyring=keyring, clock=clock)
     monkeypatch.setattr(ports, "get_task_envelope_consumer", lambda: consumer)
-    from novelvideo import config
-    from novelvideo.ports.local.tasks import InlineTaskBackend
 
     monkeypatch.setattr(config, "STATE_DIR", str(tmp_path / "instance-state"))
     monkeypatch.setitem(
@@ -561,7 +544,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
             video_submission_version=1,
         ),
     )
-    if restart_at == "accepted_no_node":
+    if not include_node:
         flat["payload"].pop("node_id")
     signed = await producer.sign_top_level(
         user_id="u",
@@ -580,6 +563,30 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         ),
         expected_root_task_id=task.task_id,
     )
+    return ctx, manager, task, producer, delivery
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "restart_at",
+    [
+        "after_parking",
+        "before_parking",
+        "registration_locked",
+        "accepted_poll",
+        "accepted_no_node",
+        "slow_recovery",
+    ],
+)
+async def test_verified_receipt_recovers_original_signed_job_and_readable_output(
+    monkeypatch, tmp_path, restart_at
+):
+    from tests.test_video_archive_delivery import _ArchiveDelivery, _archive_payload
+
+    ctx, manager, task, producer, delivery = await _signed_video_job(
+        monkeypatch, tmp_path, include_node=restart_at != "accepted_no_node"
+    )
+    task_type = delivery.task_type
     model = generator()
     submit = AsyncMock(side_effect=TimeoutError("lost reply"))
     poll = AsyncMock(
@@ -811,9 +818,7 @@ async def test_verified_receipt_recovers_original_signed_job_and_readable_output
         route_fingerprint=receipt["route"],
         producer=producer,
     )
-    from novelvideo.freezone.video_submission import exclusive_video_job
-
-    with exclusive_video_job(path):
+    with ports.get_video_receipt_store().claim(ctx, "job"):
         assert await reconcile_freezone_video_job(**args) == dict(
             status="pending",
             task_id=task.task_id,

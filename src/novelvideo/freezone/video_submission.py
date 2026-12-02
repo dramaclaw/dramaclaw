@@ -5,24 +5,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import re
-from contextlib import contextmanager
 from functools import wraps
-from pathlib import Path
-
-import portalocker
 
 from novelvideo.ports import get_video_receipt_store
 from novelvideo.ports.video_receipts import (
     VideoReceiptClaim,
     VideoReceiptRef,
     VideoReceiptUnreadable,
-    VideoSubmissionInProgress,
-)
-from novelvideo.utils.state_index_files import (
-    VIDEO_RECEIPT_MAX_BYTES,
-    write_json_atomic,
+    VideoSubmissionInProgress as VideoSubmissionInProgress,
 )
 
 
@@ -91,19 +82,6 @@ class VideoSubmissionUnknown(RuntimeError):
                 else {}
             ),
         }
-
-
-@contextmanager
-def exclusive_video_job(path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Only the advisory lock's ownership expires on worker death. Unlinking
-    # the lock file would let two processes lock different inodes for one job.
-    with path.with_suffix(".lock").open("a+b") as stream:
-        try:
-            portalocker.lock(stream, portalocker.LOCK_EX | portalocker.LOCK_NB)
-        except portalocker.exceptions.AlreadyLocked as exc:
-            raise VideoSubmissionInProgress(path.stem) from exc
-        yield
 
 
 async def _register_local_history_ticket(
@@ -187,21 +165,3 @@ def read_video_submission(
     if not isinstance(receipt.get("task_id"), str) or not receipt["task_id"]:
         raise VideoSubmissionUnknown(claim.job_id, "invalid_receipt", reservation)
     return receipt
-
-
-def persist_video_submission(path: Path, receipt: dict) -> None:
-    # Reserve space for provider identifiers and final delivery fields before submission.
-    limit = (
-        VIDEO_RECEIPT_MAX_BYTES // 2
-        if receipt.get("state") == "submitting"
-        else VIDEO_RECEIPT_MAX_BYTES
-    )
-    write_json_atomic(path, receipt, max_bytes=limit)
-    # This record is a precondition for sending a paid POST. Sync the rename
-    # as well as the file so a host restart cannot lose a committed intent.
-    if os.name == "posix":
-        fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)

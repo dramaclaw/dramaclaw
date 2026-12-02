@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import sqlite3
 import time
@@ -15,15 +14,16 @@ from fastapi import HTTPException
 
 from novelvideo import config
 from novelvideo.freezone.video_reconciliation import reconcile_freezone_video_job
-from novelvideo.freezone.video_submission import (
+from novelvideo.freezone.video_submission import video_task_coordinates
+from novelvideo.ports import get_video_receipt_store
+from novelvideo.ports.local.video_receipts import video_recovery_mutex
+from novelvideo.ports.video_receipts import (
+    VideoReceiptUnreadable,
     VideoSubmissionInProgress,
-    exclusive_video_job,
-    video_task_coordinates,
 )
 from novelvideo.project_context import resolve_project_context
 from novelvideo.sqlite_schema import ensure_sqlite_schema
 from novelvideo.task_state import TERMINAL_TASK_STATUSES, get_task_manager
-from novelvideo.utils.state_index_files import read_video_receipt_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -131,17 +131,15 @@ async def _recover(ticket, producer, stop):
             return
         if (task.metadata or {}).get("settlement_status") != "awaiting_reconciliation":
             return  # The original worker still owns the delivery.
-        receipt_path = (
-            ctx.state_dir / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
-        )
+        store = get_video_receipt_store()
         try:
-            receipt = json.loads(
-                await asyncio.to_thread(read_video_receipt_bytes, receipt_path)
-            )
-        except FileNotFoundError:
-            return  # An early ticket does not prove the provider has accepted anything.
+            receipt = await asyncio.to_thread(store.read, ctx, job_id)
+        except VideoReceiptUnreadable as exc:
+            if exc.reason == "not_object":
+                return
+            raise
         if (
-            not isinstance(receipt, dict)
+            receipt is None
             or receipt.get("state") == "submitting"
             or not isinstance(receipt.get("task_id"), str)
             or not receipt["task_id"]
@@ -150,9 +148,7 @@ async def _recover(ticket, producer, stop):
             return
         # A long storage delivery can outlive its SQLite claim. A process lock
         # keeps the ticket exclusive until its worker really returns or dies.
-        with exclusive_video_job(
-            receipt_path.parent / "recovery_locks" / receipt_path.name
-        ):
+        with video_recovery_mutex(ctx, job_id):
             result = await reconcile_freezone_video_job(
                 ctx=ctx,
                 run_task_id=run_id,

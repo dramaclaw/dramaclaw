@@ -1447,11 +1447,18 @@ class TaskStateManager:
             job_id = single_video_job_id(row["task_id"], row["episode"], row["beat_num"])
         if not job_id or Path(job_id).name != job_id:
             return False
+        from types import SimpleNamespace
+
+        from novelvideo.ports import get_video_receipt_store
+
         db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
-        intent = (
-            Path(db_file).parent / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
+        scope = SimpleNamespace(
+            project_id=row["project_id"], state_dir=Path(db_file).parent
         )
-        if not intent.is_file():
+        try:
+            if not get_video_receipt_store().exists(scope, job_id):
+                return False
+        except OSError:
             return False
         # The worker died after creating a durable dispatch intent and before
         # publishing its wait state. Retain the order for the reconciliation owner.
