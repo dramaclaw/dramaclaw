@@ -49,6 +49,7 @@ from novelvideo.ports import (
     update_current_model_call_log,
 )
 from novelvideo.ports.video_receipts import (
+    VideoReceiptClaim,
     VideoReceiptConflict,
     VideoReceiptLeaseLost,
     VideoSubmissionInProgress,
@@ -105,6 +106,15 @@ class VideoEgressError(RuntimeError):
     def __init__(self, code: str) -> None:
         super().__init__(_VIDEO_EGRESS_ERROR_MESSAGES.get(code, "video egress failed"))
         self.code = code
+
+
+def _renew_receipt_hold(claim: VideoReceiptClaim) -> None:
+    try:
+        claim.renew()
+    except OSError as exc:
+        logger.warning(
+            "Receipt renewal failed for job %s (%s)", claim.job_id, type(exc).__name__
+        )
 
 
 def _video_egress_context(value: object):
@@ -3599,7 +3609,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     request_payload=payload,
                 )
                 if claim is not None:
-                    claim.renew()
+                    _renew_receipt_hold(claim)
                 submit_attempted = True
                 if organization_request:
                     submitted = await self._post_json(
@@ -3708,7 +3718,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     if running_authority_error is not None:
                         raise running_authority_error from None
                 if claim is not None:
-                    claim.renew()
+                    _renew_receipt_hold(claim)
                 poll_url = f"{request_base_url}/video/generations/{task_id}"
                 try:
                     if organization_request:

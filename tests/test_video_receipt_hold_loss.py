@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import threading
 
 import pytest
@@ -16,6 +17,31 @@ from novelvideo.ports.video_receipts import (
 from novelvideo.task_backend.run_core import run_project_task_core_sync
 from tests.test_freezone_video_submission_recovery import _signed_video_job, generator
 from tests.test_video_receipt_store_injection import _setup
+
+
+class _TransientRenewErrorStore(InMemoryVideoReceiptStore):
+    def __init__(self, *, fail_on_inline_renew):
+        super().__init__()
+        self.fail_on_inline_renew = fail_on_inline_renew
+        self.inline_renews = 0
+
+    def _before_renew(self):
+        if threading.current_thread().name.startswith("video-receipt-keepalive"):
+            return
+        self.inline_renews += 1
+        if self.inline_renews == self.fail_on_inline_renew:
+            raise ConnectionError("blip")
+
+    def claim(self, project, job_id):
+        claim = super().claim(project, job_id)
+        real_renew = claim.renew
+
+        def renew():
+            self._before_renew()
+            real_renew()
+
+        claim.renew = renew
+        return claim
 
 
 @pytest.fixture
@@ -89,6 +115,44 @@ async def test_slow_upstream_does_not_lose_a_short_hold(
     refund.assert_not_awaited()
     store.claim(ctx, "job-1").release()
     assert all(t.name != "video-receipt-keepalive-job-1" for t in threading.enumerate())
+
+
+async def test_transient_renew_error_before_a_poll_does_not_abandon_the_generation(
+    tmp_path, video_order, caplog
+):
+    ctx, post, poll, refund = video_order
+    store = _TransientRenewErrorStore(fail_on_inline_renew=2)
+    registry.register_port("video_receipts", store)
+
+    with caplog.at_level(logging.WARNING, logger=video.__name__):
+        await _generate(ctx, tmp_path)
+
+    assert post.await_count == 1
+    poll.assert_awaited()
+    receipt = store.read(ctx, "job-1")
+    assert receipt["task_id"] == "provider-1"
+    assert receipt["delivery_state"] == "completed"
+    refund.assert_not_awaited()
+    assert any(
+        record.name == video.__name__ and record.levelno == logging.WARNING
+        for record in caplog.records
+    )
+
+
+async def test_transient_renew_error_before_the_post_allows_generation_to_complete(
+    tmp_path, video_order
+):
+    ctx, post, _, refund = video_order
+    store = _TransientRenewErrorStore(fail_on_inline_renew=1)
+    registry.register_port("video_receipts", store)
+
+    await _generate(ctx, tmp_path)
+
+    assert post.await_count == 1
+    receipt = store.read(ctx, "job-1")
+    assert receipt["task_id"] == "provider-1"
+    assert receipt["delivery_state"] == "completed"
+    refund.assert_not_awaited()
 
 
 async def test_keepalive_stops_quietly_when_the_hold_is_lost(
