@@ -2624,10 +2624,14 @@ class NewApiVideoGenerator(VideoGeneratorBase):
             return merged
         return task
 
+    @staticmethod
+    def _reported_task_id(task: dict):
+        return task.get("task_id") or task.get("id")
+
     @classmethod
     def _task_id_from_submit_response(cls, submitted: dict) -> str:
         task = cls._task_response_data(submitted)
-        return str(task.get("task_id") or task.get("id") or "").strip()
+        return str(cls._reported_task_id(task) or "").strip()
 
     async def _relay_seedance2_references(
         self,
@@ -3741,7 +3745,7 @@ class NewApiVideoGenerator(VideoGeneratorBase):
                     continue
                 consecutive_poll_errors = 0
                 task = self._task_response_data(polled)
-                reported_id = task.get("id") or task.get("task_id")
+                reported_id = self._reported_task_id(task)
                 if (
                     claim is not None
                     and reported_id
