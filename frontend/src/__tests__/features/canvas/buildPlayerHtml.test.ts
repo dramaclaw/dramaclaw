@@ -1,5 +1,6 @@
 import i18next from 'i18next';
 import myTranslation from '../../../../public/locales/my/translation.json';
+import koTranslation from '../../../../public/locales/ko/translation.json';
 import { enTranslation } from '@/__tests__/helpers/i18n-fixtures';
 import { describe, expect, it } from 'vitest';
 import { buildPlayerHtml } from '@/features/canvas/story/export/buildPlayerHtml';
@@ -53,14 +54,14 @@ describe('buildPlayerHtml', () => {
     }
   });
 
-  it('marks a Burmese export and embeds Burmese labels', async () => {
-    i18next.addResourceBundle('my', 'translation', myTranslation, true, true);
+  it.each([['my', myTranslation], ['ko', koTranslation]] as const)('marks a %s export and embeds its labels', async (locale, translation) => {
+    i18next.addResourceBundle(locale, 'translation', translation, true, true);
     try {
-      await i18next.changeLanguage('my');
+      await i18next.changeLanguage(locale);
       const html = buildPlayerHtml(baseCompiled(), '{}');
-      expect(html).toContain('<html lang="my">');
+      expect(html).toContain(`<html lang="${locale}">`);
       expect(extractData(html).labels).toMatchObject({
-        endingBadge: myTranslation.canvas.story.messages.endingBadge,
+        endingBadge: translation.canvas.story.messages.endingBadge,
       });
     } finally {
       await i18next.changeLanguage('zh');

@@ -447,7 +447,7 @@ async def test_legacy_file_without_revision_is_never_overwritten(
     assert creation.events == []
 
 
-@pytest.mark.parametrize("locale", ["en", "my"])
+@pytest.mark.parametrize("locale", ["en", "my", "ko"])
 def test_http_ignores_forged_creator_and_metadata(creation, locale):
     _use_creation_pool(creation)
     app = FastAPI()
