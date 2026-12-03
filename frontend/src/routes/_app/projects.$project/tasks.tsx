@@ -27,7 +27,7 @@ import { Progress } from "@/components/ui/progress";
 import { TaskListSkeleton } from "@/components/skeletons";
 import { cn } from "@/lib/utils";
 import { stageForTaskType } from "@/lib/episode-stage-registry";
-import { currentTaskText, taskLogLinesOf } from "@/task-center/derivations";
+import { currentTaskText, taskLogLinesOf, taskTypeLabel } from "@/task-center/derivations";
 import { TASK_TYPES } from "@/lib/task-types";
 import type { Task, TaskStatus } from "@/types/task";
 
@@ -89,7 +89,7 @@ function isTerminalTaskStatus(status: TaskStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-function TaskRow({
+export function TaskRow({
   task,
   onCancel,
   onDelete,
@@ -140,7 +140,7 @@ function TaskRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-4">
             <span className="shrink-0 truncate text-xs font-medium w-36">
-              {task.task_type}
+              {taskTypeLabel(task, t)}
             </span>
             <span className="shrink-0 truncate text-xs text-muted-foreground">
               {task.project} / Ep.{task.episode}

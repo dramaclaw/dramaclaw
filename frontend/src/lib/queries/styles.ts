@@ -38,8 +38,11 @@ export function useStyleDetail(project: string, id: string | null) {
 export function useCreateStyle() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { id: string; name: string; project: string; config: Record<string, unknown>; preview_path?: string | null }) =>
-      api.post("api/v1/styles", { json: data }).json<ApiResponse<{ id: string }>>(),
+    mutationFn: async (data: { id: string; name: string; project: string; config: Record<string, unknown>; preview_path?: string | null }) => {
+      const result = await api.post("api/v1/styles", { json: data }).json<ApiResponse<{ id: string }>>();
+      if (result.ok === false) throw new Error(result.error);
+      return result;
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["styles"] }),
   });
 }

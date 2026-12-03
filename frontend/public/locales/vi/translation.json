@@ -2979,7 +2979,7 @@
     },
     "logsPanel": "Log nhập truyện",
     "logCompleted": "Nhập xong",
-    "fileDeleted": "Đã xoá file",
+    "fileDeleted": "Đã gỡ tệp đã chọn",
     "buildHint": "Dựng sơ đồ ngữ nghĩa trước, sau đó tạo nhân vật và tập phim ở các trang tương ứng.",
     "emptyPreview": "Chưa có nội dung để xem trước. Hãy tải file lên để xem cấu trúc.",
     "chapterTitleFallback": "Chương {{n}}",
