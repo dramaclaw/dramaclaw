@@ -3,7 +3,7 @@
 import type { ComponentType } from "react";
 import type { Style } from "@/types/style";
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18next from "i18next";
@@ -72,6 +72,8 @@ beforeAll(async () => {
           ingest: { visualStyles: { anime: "Anime Style" } },
           common: { refresh: "Refresh", loading: "Loading", save: "Save", cancel: "Cancel" },
           styles: {
+            createStyle: "Create style",
+            namePlaceholder: "Style name",
             labelField: "UI Label",
             labelPlaceholder: "e.g. Anime Style",
             styleDirective: "Style directive",
@@ -177,6 +179,23 @@ describe("built-in preset labels in the style editor", () => {
 
     expect(toast.error).toHaveBeenCalledWith(error);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps the create dialog open and shows the backend error when creation fails", async () => {
+    const error = "Invalid preview_path";
+    createStyleMock.mockRejectedValueOnce(new Error(error));
+    const user = userEvent.setup();
+    renderStyles();
+
+    await user.click(screen.getByRole("button", { name: "Create style" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByPlaceholderText("cyberpunk_v1"), "custom");
+    await user.type(dialog.getByPlaceholderText("Style name"), "Custom");
+    await user.click(dialog.getByRole("button", { name: "Create style" }));
+
+    expect(toast.error).toHaveBeenCalledWith(error);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeVisible();
   });
 
   it("leaves a custom style's own label alone", async () => {
