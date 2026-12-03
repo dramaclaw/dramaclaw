@@ -49,6 +49,18 @@ describe("useCreateStyle", () => {
       .rejects.toMatchObject({ message: "Bad Gateway" });
   });
 
+  it.each([
+    ["200 {}", Response.json({})],
+    ["204 No Content", new Response(null, { status: 204 })],
+  ] as const)("rejects %s with an empty message without invalidating styles", async (_, response) => {
+    fetchMock.mockResolvedValueOnce(response);
+    const { mutateAsync, invalidate } = renderCreateStyle();
+
+    await expect(mutateAsync({ id: "custom", name: "Custom", project: "demo", config: {} }))
+      .rejects.toMatchObject({ name: "Error", message: "" });
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it("resolves a successful save and invalidates styles", async () => {
     const response = { ok: true, data: { id: "custom" } };
     fetchMock.mockResolvedValueOnce(Response.json(response));

@@ -181,6 +181,21 @@ describe("built-in preset labels in the style editor", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it("shows the backend error and no success toast when a rename is refused", async () => {
+    const error = "Cannot override preset style 'anime'";
+    createStyleMock.mockRejectedValueOnce(new Error(error));
+    const user = userEvent.setup();
+    renderStyles();
+
+    await user.click(await screen.findByRole("button", { name: "Rename style" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByRole("textbox"), " edited");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(toast.error).toHaveBeenCalledWith(error);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it("keeps the create dialog open and shows the backend error when creation fails", async () => {
     const error = "Invalid preview_path";
     createStyleMock.mockRejectedValueOnce(new Error(error));
