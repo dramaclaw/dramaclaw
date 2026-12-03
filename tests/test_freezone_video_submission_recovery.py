@@ -108,6 +108,40 @@ async def test_connection_refused_allows_a_fresh_submission(monkeypatch, tmp_pat
     assert submit.await_count == 2
 
 
+@pytest.mark.parametrize("poll_task_id", ["task_abc", "task_other"])
+async def test_receipt_poll_checks_public_task_id(monkeypatch, tmp_path, poll_task_id):
+    model = generator()
+    monkeypatch.setattr(video, "_reserve_video_model_call", AsyncMock(return_value="reserved"))
+    monkeypatch.setattr(video, "_confirm_video_model_call", AsyncMock())
+    monkeypatch.setattr(video, "get_video_result_delivery", lambda: None)
+    identity = {"id": 4821, "task_id": "task_abc"}
+    monkeypatch.setattr(model, "_post_json", AsyncMock(return_value={"data": identity}))
+    polled = {**identity, "task_id": poll_task_id}
+    polls = [
+        {"data": {**polled, "status": "IN_PROGRESS"}},
+        {"data": {**polled, "status": "SUCCESS", "url": "data:video/mp4;base64,dmlkZW8="}},
+    ]
+    monkeypatch.setattr(model, "_get_json", AsyncMock(side_effect=polls))
+    output = tmp_path / "video.mp4"
+    generation = model.generate(
+        image_path=None,
+        prompt="cup",
+        output_path=str(output),
+        accepted_job_receipt=receipt_ref(tmp_path, "job"),
+        poll_interval=0,
+        max_polls=2,
+    )
+    if poll_task_id != identity["task_id"]:
+        with pytest.raises(VideoSubmissionUnknown, match="poll_identity_mismatch"):
+            await generation
+        return
+
+    result = await generation
+    assert result.status is video.VideoGenStatus.DONE
+    assert result.task_id == poll_task_id
+    assert output.read_bytes() == b"video"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "poll_result", [{"data": {"status": "running"}}, OSError("poll dropped")]
