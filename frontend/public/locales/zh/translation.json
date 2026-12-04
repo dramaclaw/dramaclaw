@@ -541,7 +541,8 @@
         "error": "密码修改失败，请重试。"
       },
       "languagePortuguese": "Português",
-      "languageBurmese": "မြန်မာဘာသာ"
+      "languageBurmese": "မြန်မာဘာသာ",
+      "languageKorean": "한국어"
     },
     "pikoHub": {
       "play": "Piko 一下",

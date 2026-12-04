@@ -1,3 +1,4 @@
+import { SUPPORTED } from "@/i18n/languages";
 import { enT, zhT } from "@/__tests__/helpers/i18n-fixtures";
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
@@ -7753,7 +7754,7 @@ describe("pruneOldMessageCaches", () => {
 });
 
 describe("interactive ad clarification translations", () => {
-  it.each(["zh", "en", "vi", "pt"])("localizes only server fallback questions in %s", async (language) => {
+  it.each(SUPPORTED)("localizes only server fallback questions in %s", async (language) => {
     const { readFileSync } = await import("node:fs");
     const { createInstance } = await import("i18next");
     const translation = JSON.parse(readFileSync(`public/locales/${language}/translation.json`, "utf8"));
@@ -7774,7 +7775,7 @@ describe("interactive ad clarification translations", () => {
 });
 
 describe("story approval continuity translations", () => {
-  it.each(["zh", "en", "vi"])("renders continuity labels from the %s locale", async (language) => {
+  it.each(SUPPORTED)("renders continuity labels from the %s locale", async (language) => {
     const { readFileSync } = await import("node:fs");
     const { createInstance } = await import("i18next");
     const { I18nextProvider } = await import("react-i18next");

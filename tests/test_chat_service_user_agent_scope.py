@@ -5998,7 +5998,7 @@ def test_freezone_prompt_defaults_canvas_execution_mode_to_manual_confirmation(
     assert "approval card is where the user reviews and adjusts" in prompt
 
 
-@pytest.mark.parametrize("locale", ["vi", "zh", "en", "pt"])
+@pytest.mark.parametrize("locale", ["vi", "zh", "en", "pt", "ko"])
 def test_freezone_turn_includes_ui_locale_with_foreign_language_brief(locale):
     prompt = chat_service._prompt_with_user_context(
         "admin", "project-a", "Brief bilingue pour une publicité",
