@@ -3097,7 +3097,7 @@
     },
     "logsPanel": "가져오기 로그",
     "logCompleted": "가져오기 완료",
-    "fileDeleted": "파일을 삭제했습니다",
+    "fileDeleted": "선택한 파일을 제거했습니다",
     "buildHint": "의미 관계 그래프를 구성한 후 캐릭터 페이지와 에피소드 페이지에서 각각 캐릭터와 에피소드를 구성하세요.",
     "emptyPreview": "아직 미리 볼 내용이 없습니다. 파일을 업로드하면 소설 구조를 확인할 수 있습니다.",
     "chapterTitleFallback": "제{{n}}장",
