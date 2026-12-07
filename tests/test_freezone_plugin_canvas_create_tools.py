@@ -1598,3 +1598,18 @@ def test_external_host_missing_settings_are_asked_in_conversation_by_data_key(ex
     assert "exactly once" not in instruction
     assert "ask the user in this conversation" in instruction
     assert _node_ids(external.root, b) == []
+
+
+def test_external_link_lookup_reads_named_canvas_from_real_router(agent, monkeypatch):
+    monkeypatch.setenv("DRAMACLAW_EXTERNAL_MCP", "1")
+    monkeypatch.delenv("DRAMACLAW_TURN_ID")
+    monkeypatch.setenv("DRAMACLAW_PUBLIC_ORIGIN", "https://studio.example.test")
+    canvas = "canvas_v1_1qq0ehj"
+    _seed(agent.root, canvas, name="Plan")
+    plugin = dramaclaw_mcp._load_plugin("freezone")
+    monkeypatch.setattr(plugin, "urlopen", agent.plugin.urlopen)
+    result = asyncio.run(dramaclaw_mcp.call_tool(
+        "freezone_get_canvas_link", {"canvas_id": canvas}, tool_index=dramaclaw_mcp._tool_index(plugin),
+    )).structuredContent
+    assert result["ok"] and result["display_name"] == "alice · Plan"
+    assert result["canvas_url"] == f"https://studio.example.test/projects/proj/freezone?canvas={canvas}"

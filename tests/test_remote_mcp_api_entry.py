@@ -1393,6 +1393,7 @@ def test_plugin_loaded_for_the_process_is_not_reused_for_requests(monkeypatch, f
 
     # A plugin fixes host-dependent tools when it loads; this one loads for the process.
     process_tools = dramaclaw_mcp._plugin_tools("freezone")
+    assert "freezone_get_canvas_link" not in process_tools
     assert "freezone_get_upload_address" not in process_tools
 
     async def scenario():
@@ -1402,7 +1403,8 @@ def test_plugin_loaded_for_the_process_is_not_reused_for_requests(monkeypatch, f
             )
             return {tool["name"] for tool in response.json()["result"]["tools"]}
 
-    assert "freezone_get_upload_address" in asyncio.run(scenario())
+    published = asyncio.run(scenario())
+    assert {"freezone_get_upload_address", "freezone_get_canvas_link"} <= set(published)
     assert dramaclaw_mcp._plugin_tools("freezone") is process_tools
 
 
