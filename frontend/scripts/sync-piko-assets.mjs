@@ -5,6 +5,7 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promis
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { loadEnv } from "vite";
 import { resolvePikoAssetBase } from "../piko-assets.config.mjs";
 
 const manifest = JSON.parse(await readFile(new URL("./piko-asset-manifest.json", import.meta.url)));
@@ -38,8 +39,8 @@ async function download(url) {
   }
 }
 
-export async function syncPikoAssets({ includeAll = false } = {}) {
-  const baseUrl = resolvePikoAssetBase(process.env.VITE_PIKO_ASSET_BASE);
+export async function syncPikoAssets({ includeAll = false, assetBase } = {}) {
+  const baseUrl = resolvePikoAssetBase(assetBase);
   const localSource = process.env.PIKO_ASSET_SOURCE_DIR;
   const root = fileURLToPath(new URL(
     includeAll ? "../public/piko/" : "../node_modules/.cache/piko/", import.meta.url,
@@ -81,5 +82,7 @@ export async function syncPikoAssets({ includeAll = false } = {}) {
 
 const entryPoint = process.argv[1] && await realpath(process.argv[1]).catch(() => null);
 if (entryPoint === fileURLToPath(import.meta.url)) {
-  await syncPikoAssets({ includeAll: process.argv.includes("--all") });
+  const frontendDir = fileURLToPath(new URL("../", import.meta.url));
+  const { VITE_PIKO_ASSET_BASE: assetBase } = loadEnv("development", frontendDir, "VITE_PIKO_ASSET_BASE");
+  await syncPikoAssets({ includeAll: process.argv.includes("--all"), assetBase });
 }

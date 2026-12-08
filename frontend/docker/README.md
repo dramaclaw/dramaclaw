@@ -44,8 +44,11 @@ Set `VITE_PIKO_ASSET_BASE` to an HTTPS mirror or release prefix when building
 the frontend. For Docker, pass `--build-arg VITE_PIKO_ASSET_BASE=...`. The image
 adds the configured HTTPS origin to its CSP. The mirror must preserve relative
 paths and serve map data and textures with CORS, and media with byte ranges.
-The same environment variable selects the source for the asset sync command
-and Vitest. An internal mirror works without public internet access.
+For local development, set the same variable in your shell or in
+`frontend/.env.local`. The asset sync command reads Vite's development-mode
+configuration and the Vitest fixture setup uses the resolved test-mode
+configuration (including `.env.test.local`). Shell values take precedence.
+An internal mirror works without public internet access.
 
 Publish each future update to a new immutable prefix, such as
 `pikoworld/<release>/`, and update the default base and SHA-256 manifest in
