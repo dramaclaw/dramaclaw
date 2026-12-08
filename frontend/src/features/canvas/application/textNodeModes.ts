@@ -6,6 +6,8 @@ import {
   type UploadImageNodeData,
   type VideoNodeData,
 } from '@/features/canvas/domain/canvasNodes';
+import i18n from 'i18next';
+
 import { useCanvasStore } from '@/stores/canvasStore';
 
 /** 「图片反推提示词」的默认指令（文本节点 instruction 的占位/默认值）。 */
@@ -23,6 +25,7 @@ export const TEXT_NODE_REAL_MODES: ReadonlySet<TextNodeMode> = new Set<TextNodeM
   'imageToPrompt',
   'textToMusic',
   'textToMusicGen',
+  'textToVoiceDesign',
 ]);
 
 /**
@@ -43,6 +46,45 @@ const SPAWN_AUDIO_LAYOUT_HEIGHT = 180;
 /** 反推提示词的上游上传节点宽度（落在文本节点左侧，与原实现一致）。 */
 const SPAWN_UPLOAD_WIDTH = 320;
 const SPAWN_UPLOAD_GAP = 60;
+
+/** 派生节点与源节点、以及相互之间的间距。 */
+const SPAWN_DOWNSTREAM_GAP = 60;
+
+/**
+ * 下游节点落位：固定放在源节点右侧（与连线方向、数据流转一致），被占就往下挪。
+ * 通用的 findNodePosition 会因为视口边界退到源节点下方/左侧，不适合有明确上下游的派生。
+ * 只和同一父级下的兄弟节点比碰撞（组内坐标是相对坐标）。
+ */
+export function findDownstreamPosition(
+  nodeId: string,
+  width: number,
+  height: number,
+): { x: number; y: number } {
+  const { nodes } = useCanvasStore.getState();
+  const source = nodes.find((node) => node.id === nodeId);
+  if (!source) return { x: 100, y: 100 };
+  const sourceWidth = source.measured?.width ?? source.width ?? 320;
+  const x = source.position.x + sourceWidth + SPAWN_DOWNSTREAM_GAP;
+  const siblings = nodes.filter(
+    (node) => node.id !== nodeId && node.parentId === source.parentId,
+  );
+  let y = source.position.y;
+  for (let guard = 0; guard < 50; guard += 1) {
+    const hit = siblings.find((node) => {
+      const w = node.measured?.width ?? node.width ?? 320;
+      const h = node.measured?.height ?? node.height ?? 200;
+      return (
+        x < node.position.x + w &&
+        x + width > node.position.x &&
+        y < node.position.y + h &&
+        y + height > node.position.y
+      );
+    });
+    if (!hit) break;
+    y = hit.position.y + (hit.measured?.height ?? hit.height ?? 200) + SPAWN_DOWNSTREAM_GAP / 2;
+  }
+  return { x, y };
+}
 
 /** 解析文本节点当前正文（addNode 的 seedData 要把它带进下游视频节点的 prompt）。 */
 function readNodeContent(nodeId: string): string {
@@ -106,16 +148,29 @@ export function spawnImageToPromptUploadNode(nodeId: string): string {
  *
  * （从 TextAnnotationNode.spawnAudioNode 原样搬出，语义零变化。）
  */
-export function spawnTextNodeAudio(nodeId: string, audioKind: 'speech' | 'music'): string {
+export function spawnTextNodeAudio(
+  nodeId: string,
+  audioKind: 'speech' | 'music' | 'voiceDesign',
+): string {
   const store = useCanvasStore.getState();
-  const position = store.findNodePosition(
+  const position = findDownstreamPosition(
     nodeId,
     SPAWN_AUDIO_LAYOUT_WIDTH,
     SPAWN_AUDIO_LAYOUT_HEIGHT,
   );
-  const newNodeId = store.addNode(CANVAS_NODE_TYPES.audio, position, { audioKind });
+  const seedData =
+    audioKind === 'voiceDesign'
+      ? { audioKind: 'speech' as const, voiceDesignOpen: true }
+      : { audioKind };
+  const newNodeId = store.addNode(CANVAS_NODE_TYPES.audio, position, seedData);
   store.addEdge(nodeId, newNodeId);
-  const label = audioKind === 'music' ? '文字生成音乐组' : '克隆音频组';
+  const label = i18n.t(
+    audioKind === 'music'
+      ? 'node.textNode.group.textToMusic'
+      : audioKind === 'voiceDesign'
+        ? 'node.textNode.group.textToVoiceDesign'
+        : 'node.textNode.group.cloneAudio',
+  );
   useCanvasStore.getState().autoGroupSpawn(nodeId, [newNodeId], { label });
   return newNodeId;
 }
@@ -157,6 +212,12 @@ export function applyTextNodeMode(
       pickerDismissed: true,
       content: TEXT_TO_MUSIC_DEFAULT_CONTENT,
     });
+    return { spawnedNodeId, enterEdit: true };
+  }
+  if (mode === 'textToVoiceDesign') {
+    const spawnedNodeId = spawnTextNodeAudio(nodeId, 'voiceDesign');
+    // 文本节点回到纯文本编辑态：这里写的内容就是音色描述，同步给下游的生成表单。
+    updateNodeData(nodeId, { mode: 'writing', pickerDismissed: true });
     return { spawnedNodeId, enterEdit: true };
   }
   updateNodeData(nodeId, { mode });

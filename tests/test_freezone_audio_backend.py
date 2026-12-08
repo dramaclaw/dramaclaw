@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import portalocker
@@ -236,6 +237,97 @@ async def test_newapi_audio_retries_transient_gateway_failure(
     assert output_path.read_bytes() == b"audio-bytes"
     assert len(route.calls) == 2
     assert sleeps == [1]
+
+
+def test_user_audio_voice_names_are_unique_per_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+
+    def create(name: str, username: str = "admin") -> dict:
+        return create_user_audio_voice(
+            username=username, name=name, filename="a.mp3", content=b"audio"
+        )
+
+    create("可莉")
+    with pytest.raises(audio_node.DuplicateVoiceNameError):
+        create("  可莉 ")
+    # 其他账号不受影响
+    create("可莉", username="other")
+    # 上传克隆的名字来自文件名，重名时自动加序号
+    def upload(name: str) -> dict:
+        return create_user_audio_voice(
+            username="admin", name=name, filename="a.mp3", content=b"audio", auto_rename=True
+        )
+
+    assert upload("可莉")["name"] == "可莉 (2)"
+    assert upload(" 可莉")["name"] == "可莉 (3)"
+    assert audio_node.user_audio_voice_name_taken("admin", "可莉")
+    assert not audio_node.user_audio_voice_name_taken("admin", "迪卢克")
+    assert [v["name"] for v in list_user_audio_voices("admin")] == ["可莉", "可莉 (2)", "可莉 (3)"]
+
+
+def test_concurrent_same_name_uploads_all_succeed_with_unique_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """选名与写入在同一把账号锁内：并发同名上传不会有一个撞名失败。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+    workers = 6
+    barrier = Barrier(workers)
+
+    def upload(_: int) -> str:
+        barrier.wait()
+        return create_user_audio_voice(
+            username="admin",
+            name="Narrator",
+            filename="a.mp3",
+            content=b"audio",
+            auto_rename=True,
+        )["name"]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        names = list(pool.map(upload, range(workers)))
+
+    expected = {"Narrator"} | {f"Narrator ({i})" for i in range(2, workers + 1)}
+    assert set(names) == expected
+    assert {v["name"] for v in list_user_audio_voices("admin")} == expected
+
+
+def test_delete_user_audio_voice_removes_record_and_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(audio_node, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_node, "_duration_ms", lambda _path: 1000)
+    keep = create_user_audio_voice(
+        username="admin", name="迪卢克", filename="a.mp3", content=b"audio"
+    )
+    gone = create_user_audio_voice(
+        username="admin", name="可莉", filename="a.mp3", content=b"audio"
+    )
+    voices_dir = audio_node.user_audio_voices_dir("admin")
+    assert (voices_dir / gone["voice_id"]).is_dir()
+
+    assert audio_node.delete_user_audio_voice("admin", gone["voice_id"]) is True
+    assert [v["voice_id"] for v in list_user_audio_voices("admin")] == [keep["voice_id"]]
+    assert not (voices_dir / gone["voice_id"]).exists()
+    assert (voices_dir / keep["voice_id"]).is_dir()
+    with pytest.raises(RuntimeError):
+        audio_node.resolve_user_audio_voice("admin", gone["voice_id"])
+    # 删掉后同名可以重新用
+    assert not audio_node.user_audio_voice_name_taken("admin", "可莉")
+    # 不存在 / 别人的 / 路径穿越都不删任何东西
+    assert audio_node.delete_user_audio_voice("admin", gone["voice_id"]) is False
+    assert audio_node.delete_user_audio_voice("other", keep["voice_id"]) is False
+    assert audio_node.delete_user_audio_voice("admin", "..") is False
+    assert (voices_dir / keep["voice_id"]).is_dir()
 
 
 def test_create_user_audio_voice_rejects_unsupported_extension(
@@ -590,9 +682,8 @@ async def test_freezone_audio_speech_drama_first_person_uses_project_narrator(
     monkeypatch.setattr("novelvideo.project_config.OUTPUT_DIR", tmp_path / "state")
     monkeypatch.setattr(audio_node, "IndexTTS2FalClient", FakeTTSGenerator)
     monkeypatch.setattr(
-        audio_node,
-        "build_reference_audio_url",
-        lambda path: f"data://{Path(path).name}",
+        "novelvideo.seedance2_i2v.voice_clone.build_reference_audio_url",
+        AsyncMock(return_value="https://relay.example/voice.wav"),
     )
     FakeTTSGenerator.calls = []
     set_narrator_reference_audio(
@@ -624,11 +715,132 @@ async def test_freezone_audio_speech_drama_first_person_uses_project_narrator(
     assert FakeTTSGenerator.calls == [
         {
             "prompt": "画外音响起。",
-            "audio_url": "data://voice.wav",
+            "audio_url": "https://relay.example/voice.wav",
             "output_path": freezone_audio_speech_output_path(project_dir, "job-1"),
             "emotion_prompt": "以第三人称旁白视角，用客观冷静的解说语气朗读",
         }
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["seed-audio-1.0", "index-tts-2"])
+async def test_clone_worker_sends_selected_model_and_relay_url(tmp_path, monkeypatch, model):
+    from unittest.mock import AsyncMock, Mock
+    from novelvideo.storage import media_relay
+
+    url = "https://1.1.1.1/reference.wav?signature=fixture"
+    upload = Mock(return_value=url)
+    monkeypatch.setattr(media_relay, "upload_media_bytes", upload)
+    monkeypatch.setattr(media_relay, "media_relay_ttl_seconds", lambda *, minimum: minimum)
+
+    sample = tmp_path / "voice.wav"
+    sample.write_bytes(b"reference recording")
+    monkeypatch.setattr(audio_node, "resolve_speech_voice", AsyncMock(return_value=(
+        "third_person", audio_node.FreezoneVoiceRefResolution(sample, "sha", "user_custom")
+    )))
+    client = Mock(return_value=FakeTTSGenerator())
+    monkeypatch.setattr(audio_node, "IndexTTS2FalClient", client)
+    result = await audio_node.generate_freezone_audio_speech(
+        store=None, username="alice", project="demo", project_dir=tmp_path, job_id="clone",
+        text="Test.", clone_model=model,
+    )
+    client.assert_called_once_with(provider="newapi", model=model, egress_context=None)
+    assert result.model == model
+    assert FakeTTSGenerator.calls[-1]["audio_url"] == url
+    upload.assert_called_once_with(sample.read_bytes(), ext="wav", ttl=7200, resource_type="video")
+
+
+@pytest.mark.asyncio
+async def test_clone_without_gateway_key_never_uploads_reference(tmp_path, monkeypatch):
+    from novelvideo.generators import indextts2_fal
+
+    monkeypatch.setattr(config, "get_effective_newapi_gateway_config", lambda: SimpleNamespace(
+        api_key="", base_url="https://gateway.invalid"
+    ))
+    sample = tmp_path / "voice.wav"
+    sample.write_bytes(b"private reference")
+    monkeypatch.setattr(audio_node, "resolve_speech_voice", AsyncMock(return_value=(
+        "third_person", audio_node.FreezoneVoiceRefResolution(sample, "sha", "user_custom")
+    )))
+    relay = AsyncMock()
+    dispatch = AsyncMock()
+    reserve = AsyncMock()
+    monkeypatch.setattr("novelvideo.seedance2_i2v.voice_clone.build_reference_audio_url", relay)
+    monkeypatch.setattr(indextts2_fal.IndexTTS2FalClient, "_generate_via_newapi", dispatch)
+    monkeypatch.setattr(indextts2_fal, "_reserve_tts_model_call", reserve)
+    with pytest.raises(RuntimeError, match="API key not set"):
+        await audio_node.generate_freezone_audio_speech(
+            store=None, username="alice", project="demo", project_dir=tmp_path,
+            job_id="clone", text="Test.", clone_model="seed-audio-1.0",
+        )
+    relay.assert_not_called()
+    dispatch.assert_not_called()
+    reserve.assert_not_called()
+
+
+def test_failed_clone_relay_skips_model_and_refunds_task_reservation(tmp_path, monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+
+    from novelvideo.generators import indextts2_fal
+    from novelvideo.ports.usage import FeatureSettlementResolution
+    from novelvideo.storage import media_relay
+    from novelvideo.storage.media_errors import MediaStorageUnavailable
+    from novelvideo.task_backend import run_core
+    from test_task_timeout import _FakeTaskManager, _verified_delivery
+
+    monkeypatch.setattr(config, "get_effective_newapi_gateway_config", lambda: SimpleNamespace(
+        api_key="fixture", base_url="https://gateway.invalid"
+    ))
+
+    sample = tmp_path / "voice.wav"
+    sample.write_bytes(b"reference")
+    monkeypatch.setattr(audio_node, "resolve_speech_voice", AsyncMock(return_value=(
+        "third_person", audio_node.FreezoneVoiceRefResolution(sample, "sha", "user_custom")
+    )))
+    generate = AsyncMock()
+    reserve_model = AsyncMock()
+    monkeypatch.setattr(audio_node.IndexTTS2FalClient, "generate", generate)
+    monkeypatch.setattr(indextts2_fal, "_reserve_tts_model_call", reserve_model)
+    upload = Mock(side_effect=OSError("private signed URL must not be echoed"))
+    monkeypatch.setattr(media_relay, "upload_media_bytes", upload)
+    monkeypatch.setattr(media_relay, "media_relay_ttl_seconds", lambda **_: 7200)
+    meter = SimpleNamespace(
+        set_llm_usage_context=Mock(),
+        clear_llm_usage_context=Mock(),
+        resolve_feature_credit_reservation=AsyncMock(return_value=FeatureSettlementResolution(
+            outcome="resolved", reservation_id="audio-res", feature_key="freezone.audio_speech",
+            model_call_credit_policy="feature_included",
+        )),
+        settle_cancelled_feature_credit_reservation=AsyncMock(),
+        settle_feature_credit_reservation=AsyncMock(),
+    )
+    monkeypatch.setattr(run_core, "get_usage_meter", lambda: meter)
+    monkeypatch.setattr(run_core, "is_cancel_requested", AsyncMock(return_value=False))
+    monkeypatch.setattr(run_core, "_emit_project_task_metrics", AsyncMock())
+    monkeypatch.setattr(run_core, "_ensure_builtin_runners_registered", lambda: None)
+
+    def run_clone(_envelope, _ctx):
+        return asyncio.run(audio_node.generate_freezone_audio_speech(
+            store=None, username="alice", project="demo", project_dir=tmp_path, job_id="clone",
+            text="Test.", clone_model="seed-audio-1.0",
+        ))
+
+    monkeypatch.setattr(run_core, "get_project_task_runner", lambda _task_type: run_clone)
+    manager = _FakeTaskManager()
+    with pytest.raises(MediaStorageUnavailable, match="MEDIA_RELAY_AUDIO_UNAVAILABLE"):
+        run_core.run_project_task_core_sync(
+            _verified_delivery(task_type="freezone_audio_speech"),
+            SimpleNamespace(project_id="proj_timeout", requester_user_id="usr_1", is_home_node=True),
+            manager, run_task_id="task_1",
+        )
+    assert manager.failed and "private signed URL" not in str(manager.failed)
+    upload.assert_called_once()
+    generate.assert_not_awaited()
+    reserve_model.assert_not_awaited()
+    meter.settle_cancelled_feature_credit_reservation.assert_awaited_once()
+    assert meter.settle_cancelled_feature_credit_reservation.await_args.args == ("audio-res",)
+    meter.settle_feature_credit_reservation.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -765,3 +977,34 @@ async def test_freezone_audio_eleven_music_rejects_out_of_range_length(tmp_path:
             prompt="short sting",
             music_length_ms=2999,
         )
+
+
+async def test_delete_freezone_audio_voice_route_uses_requester_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    ctx = SimpleNamespace(requester_username="viewer")
+    calls: list[tuple[str, str]] = []
+
+    async def fake_resolve(*_args, **_kwargs):
+        return ctx, "owner", "demo", tmp_path, str(tmp_path)
+
+    def fake_delete(username: str, voice_id: str) -> bool:
+        calls.append((username, voice_id))
+        return voice_id == "fv_mine"
+
+    monkeypatch.setattr(freezone_routes, "_resolve_freezone_project", fake_resolve)
+    monkeypatch.setattr(freezone_routes, "delete_user_audio_voice", fake_delete)
+
+    result = await freezone_routes.delete_freezone_audio_voice(
+        "proj_demo", "fv_mine", user={"username": "viewer"}
+    )
+    assert result == {"ok": True, "data": {"voice_id": "fv_mine"}}
+    with pytest.raises(HTTPException) as exc:
+        await freezone_routes.delete_freezone_audio_voice(
+            "proj_demo", "fv_missing", user={"username": "viewer"}
+        )
+    assert exc.value.status_code == 404
+    assert calls == [("viewer", "fv_mine"), ("viewer", "fv_missing")]

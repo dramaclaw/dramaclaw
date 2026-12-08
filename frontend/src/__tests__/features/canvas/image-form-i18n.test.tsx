@@ -108,14 +108,14 @@ describe('image node form localization', () => {
     expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('用户填写的中文提示词不应被改写');
   });
 
-  it('localizes quality, aspect, count and style popovers without changing submitted values', async () => {
+  it('localizes popover controls but keeps configured quality values unchanged', async () => {
     await mount();
-    fireEvent.click(screen.getByRole('button', { name: /16:9.*Standard.*2K/ }));
+    fireEvent.click(screen.getByRole('button', { name: /16:9.*medium.*2K/ }));
     expect(screen.getByText('Quality')).toBeInTheDocument();
     expect(screen.getByText('Resolution')).toBeInTheDocument();
     expect(screen.getByText('Aspect ratio')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Auto' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'High' }));
+    fireEvent.click(screen.getByRole('button', { name: 'high' }));
     expect(updateNodeData).toHaveBeenCalledWith('image-16', { quality: 'high' });
     fireEvent.click(screen.getByRole('button', { name: '×1' }));
     fireEvent.click(screen.getByRole('button', { name: '×2' }));
@@ -125,8 +125,16 @@ describe('image node form localization', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
 
-  it('preserves model-specific quality labels instead of showing an untranslated key', async () => {
-    await mount(formProps({ quality: 'Ultra', qualityOptions: ['Ultra'] }));
-    expect(screen.getByRole('button', { name: /16:9.*Ultra.*2K/ })).toBeInTheDocument();
+  it('shows the same catalog values in both languages and submits the selected value verbatim', async () => {
+    const options = ['low', 'medium', 'high', 'xhigh', 'max', '超清 Pro'];
+    const i18n = await mount(formProps({ quality: 'xhigh', qualityOptions: options }));
+    fireEvent.click(screen.getByRole('button', { name: /16:9.*xhigh.*2K/ }));
+    await act(async () => { await i18n.changeLanguage('zh'); });
+    expect(screen.getByText('画质')).toBeInTheDocument();
+    for (const value of options) {
+      expect(screen.getByRole('button', { name: value, pressed: value === 'xhigh' })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole('button', { name: '超清 Pro' }));
+    expect(updateNodeData).toHaveBeenCalledWith('image-16', { quality: '超清 Pro' });
   });
 });

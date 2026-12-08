@@ -3,12 +3,13 @@
 import type { ComponentType } from "react";
 import type { Style } from "@/types/style";
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
 const mutation = vi.hoisted(() => () => ({ mutateAsync: vi.fn(), isPending: false }));
 const createStyleMock = vi.hoisted(() => vi.fn());
@@ -71,6 +72,8 @@ beforeAll(async () => {
           ingest: { visualStyles: { anime: "Anime Style" } },
           common: { refresh: "Refresh", loading: "Loading", save: "Save", cancel: "Cancel" },
           styles: {
+            createStyle: "Create style",
+            namePlaceholder: "Style name",
             labelField: "UI Label",
             labelPlaceholder: "e.g. Anime Style",
             styleDirective: "Style directive",
@@ -106,6 +109,7 @@ async function openStyleDirective(user: ReturnType<typeof userEvent.setup>) {
 
 describe("built-in preset labels in the style editor", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     createStyleMock.mockReset();
     createStyleMock.mockResolvedValue({ ok: true, data: { id: "anime" } });
     styleQueryState.detail = {
@@ -162,6 +166,51 @@ describe("built-in preset labels in the style editor", () => {
       config: Record<string, unknown>;
     };
     expect(payload.config.label).toBe("Cel Shaded");
+  });
+
+  it("shows the backend error and no success toast when a preset save is refused", async () => {
+    const error = "Cannot override preset style 'anime'";
+    createStyleMock.mockRejectedValueOnce(new Error(error));
+    const user = userEvent.setup();
+    renderStyles();
+
+    await user.type(await screen.findByLabelText("UI Label"), " edited");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(toast.error).toHaveBeenCalledWith(error);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("shows the backend error and no success toast when a rename is refused", async () => {
+    const error = "Cannot override preset style 'anime'";
+    createStyleMock.mockRejectedValueOnce(new Error(error));
+    const user = userEvent.setup();
+    renderStyles();
+
+    await user.click(await screen.findByRole("button", { name: "Rename style" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByRole("textbox"), " edited");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(toast.error).toHaveBeenCalledWith(error);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps the create dialog open and shows the backend error when creation fails", async () => {
+    const error = "Invalid preview_path";
+    createStyleMock.mockRejectedValueOnce(new Error(error));
+    const user = userEvent.setup();
+    renderStyles();
+
+    await user.click(screen.getByRole("button", { name: "Create style" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByPlaceholderText("cyberpunk_v1"), "custom");
+    await user.type(dialog.getByPlaceholderText("Style name"), "Custom");
+    await user.click(dialog.getByRole("button", { name: "Create style" }));
+
+    expect(toast.error).toHaveBeenCalledWith(error);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeVisible();
   });
 
   it("leaves a custom style's own label alone", async () => {

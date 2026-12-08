@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { buildCanvasOntologyContext } from "@/features/canvas/ontology/canvasOntology";
-import { SuperChatPanel } from "@/features/superchat/superchat-panel";
+import { SuperChatPanel, serializeFreezoneSkillEditor } from "@/features/superchat/superchat-panel";
 import type { CanvasNode } from "@/features/canvas/domain/canvasNodes";
 import {
   buildCanvasNodeReferenceAttachment,
@@ -11,6 +11,7 @@ import {
   isCanvasNodeReferenceAttachment,
 } from "@/features/freezone/chatNodeReferences";
 import type { ChatAttachment, ChatMessage } from "@/features/superchat/types";
+import * as canvasChatCommands from "@/features/freezone/canvasChatCommands";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { enT } from "@/__tests__/helpers/i18n-fixtures";
 
@@ -18,12 +19,15 @@ const localeState = vi.hoisted(() => ({ language: "zh" }));
 
 const superChatMocks = vi.hoisted(() => ({
   send: vi.fn(async () => true),
-  appendNotification: vi.fn(async () => undefined),
+  appendNotification: vi.fn(() => true),
   messages: [] as ChatMessage[],
   busy: false,
   activeTurnId: null as string | null,
   showToolEvents: false,
   replaceAssistantMessagePart: vi.fn(),
+  hasOlderHistory: false,
+  loadingOlderHistory: false,
+  loadOlderHistory: vi.fn(),
 }));
 
 const eventBusMocks = vi.hoisted(() => ({
@@ -178,7 +182,11 @@ vi.mock("@/lib/api", () => ({
 
 vi.mock("@/features/canvas/hooks/useFreezoneImageModels", () => ({
   useFreezoneImageModels: () => imageModelMocks.result,
-  getFreezoneImageModelsSnapshot: () => imageModelMocks.result,
+}));
+
+vi.mock("@/features/canvas/domain/canvasModelCatalogs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/domain/canvasModelCatalogs")>()),
+  getCanvasImageModelCatalog: () => imageModelMocks.result,
 }));
 
 vi.mock("@/api/projects", () => ({
@@ -208,7 +216,6 @@ vi.mock("@/features/superchat/use-superchat", () => ({
   SUPERCHAT_CANVAS_CONTEXT_REQUEST_EVENT: "superchat/canvas-context-request",
   useSuperChat: () => ({
     abort: vi.fn(),
-    approvals: [],
     activeTurnId: superChatMocks.activeTurnId,
     busy: superChatMocks.busy,
     connected: true,
@@ -218,10 +225,10 @@ vi.mock("@/features/superchat/use-superchat", () => ({
     clearPinned: vi.fn(),
     deleteMessage: vi.fn(),
     deletedIds: new Set<string>(),
-    historyHasMore: false,
-    historyLoadingOlder: false,
+    hasOlderHistory: superChatMocks.hasOlderHistory,
+    loadingOlderHistory: superChatMocks.loadingOlderHistory,
     historyReady: true,
-    loadOlderHistory: vi.fn(),
+    loadOlderHistory: superChatMocks.loadOlderHistory,
     messages: superChatMocks.messages,
     models: [],
     modelsLoading: false,
@@ -229,7 +236,6 @@ vi.mock("@/features/superchat/use-superchat", () => ({
     refreshModels: vi.fn(),
     refreshRelayInstances: vi.fn(),
     relayInstances: [],
-    resolveApproval: vi.fn(),
     selectRelayInstance: vi.fn(),
     appendNotification: superChatMocks.appendNotification,
     send: superChatMocks.send,
@@ -277,10 +283,39 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     superChatMocks.busy = false;
     superChatMocks.activeTurnId = null;
     superChatMocks.showToolEvents = false;
+    superChatMocks.hasOlderHistory = false;
+    superChatMocks.loadingOlderHistory = false;
+    superChatMocks.loadOlderHistory.mockClear();
     eventBusMocks.on.mockClear();
     apiMocks.post.mockClear();
     useCanvasStore.getState().setCanvasData([], []);
     useCanvasStore.getState().setSelectedNode(null);
+  });
+
+  it("loads earlier messages with an English button and disables it while loading", () => {
+    localeState.language = "en";
+    superChatMocks.hasOlderHistory = true;
+    superChatMocks.messages = [{
+      id: "turn-3-user", role: "user", text: "Recent message", timestamp: 6,
+    }];
+    const view = render(<SuperChatPanel variant="freezone" canvasId="canvas-a"
+      workflowStatusEnabled={false} />);
+    const button = screen.getByRole("button", { name: "Load earlier messages" });
+    expect(button).toBeEnabled();
+    superChatMocks.loadOlderHistory.mockClear();
+    fireEvent.click(button);
+    expect(superChatMocks.loadOlderHistory).toHaveBeenCalled();
+
+    superChatMocks.loadingOlderHistory = true;
+    view.rerender(<SuperChatPanel variant="freezone" canvasId="canvas-a"
+      workflowStatusEnabled={false} />);
+    expect(screen.getByRole("button", { name: "Loading earlier messages…" })).toBeDisabled();
+
+    superChatMocks.hasOlderHistory = false;
+    superChatMocks.loadingOlderHistory = false;
+    view.rerender(<SuperChatPanel variant="freezone" canvasId="canvas-a"
+      workflowStatusEnabled={false} />);
+    expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
   });
 
   it("localizes selection, execution mode and Skill controls without changing reference data", async () => {
@@ -344,6 +379,67 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
 
     expect(getFreezoneComposerTextbox()).toBeInTheDocument();
     expect(screen.getByText("想画什么、改哪里，直接告诉虾画")).toBeInTheDocument();
+  });
+
+  it("pastes rich text as plain text, keeping line breaks and dropping source styles (#1016)", async () => {
+    render(
+      <SuperChatPanel variant="freezone" canvasId="canvas-a" currentCanvasSelection={[]}
+        currentCanvasOntologyContext={buildCanvasOntologyContext([], [], { canvasId: "canvas-a", selectedNodeIds: [] })}
+        pendingAttachments={[]} />,
+    );
+    const input = getFreezoneComposerTextbox();
+    act(() => input.focus());
+    // 真实浏览器走 execCommand("insertHTML") 以进入撤销栈（见 e2e/plain-text-paste.e2e.ts）；
+    // jsdom 没有编辑命令，这里模拟它不可用，验证退回直接改 DOM 的路径。
+    vi.mocked(document.execCommand).mockReturnValueOnce(false);
+    fireEvent.paste(input, {
+      clipboardData: {
+        getData: (type: string) =>
+          type === "text/plain"
+            ? "统一入口\r\n聚合模型 OpenRouter"
+            : '<span style="color:#000;background:#fff"><b>统一入口</b></span>',
+      },
+    });
+    expect(input.querySelector("[style], b, span:not([data-freezone-node-id])")).toBeNull();
+    expect(input.textContent).toBe("统一入口\n聚合模型 OpenRouter");
+    fireEvent.click(screen.getByLabelText("发送"));
+    await waitFor(() => expect(superChatMocks.send).toHaveBeenCalledTimes(1));
+    expect((superChatMocks.send.mock.calls[0] as unknown as [string])[0]).toBe("统一入口\n聚合模型 OpenRouter");
+  });
+
+  it("extracts plain text from an HTML-only clipboard and leaves image-only pastes alone (#1016)", () => {
+    render(
+      <SuperChatPanel variant="freezone" canvasId="canvas-a" currentCanvasSelection={[]}
+        currentCanvasOntologyContext={buildCanvasOntologyContext([], [], { canvasId: "canvas-a", selectedNodeIds: [] })}
+        pendingAttachments={[]} />,
+    );
+    const input = getFreezoneComposerTextbox();
+    act(() => input.focus());
+    vi.mocked(document.execCommand).mockReturnValueOnce(false);
+    const htmlOnly = fireEvent.paste(input, {
+      clipboardData: {
+        getData: (type: string) =>
+          type === "text/html"
+            ? '<p style="color:#000;background:#fff">第一行</p><p>第二<b>行</b><br>第三行</p><style>p{}</style>'
+            : "",
+      },
+    });
+    expect(htmlOnly).toBe(false);
+    expect(input.querySelector("[style], b, p, span:not([data-freezone-node-id])")).toBeNull();
+    expect(input.textContent).toBe("第一行\n第二行\n第三行");
+
+    const imageOnly = fireEvent.paste(input, { clipboardData: { getData: () => "" } });
+    expect(imageOnly).toBe(true);
+  });
+
+  it("keeps a trailing newline that belongs to text, but drops the one a trailing block adds", () => {
+    const editor = document.createElement("div");
+    editor.append("A\n");
+    expect(serializeFreezoneSkillEditor(editor)).toBe("A\n");
+    editor.innerHTML = "A<div>B</div>";
+    expect(serializeFreezoneSkillEditor(editor)).toBe("AB");
+    editor.innerHTML = "A<br>";
+    expect(serializeFreezoneSkillEditor(editor)).toBe("A");
   });
 
   it("keeps a node chip and its send reference when typing immediately before it", async () => {
@@ -1168,7 +1264,7 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     await waitFor(() => expect(screen.getByText("已读取画布 Ontology")).toBeInTheDocument());
   });
 
-  it("persists and reports approved canvas command results", async () => {
+  it("reports approved canvas command results", async () => {
     superChatMocks.messages = [
       {
         id: "assistant-a",
@@ -1247,15 +1343,6 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
         }),
       })),
     );
-    expect(apiMocks.post).toHaveBeenCalledWith("api/v1/chat/ui-events", expect.objectContaining({
-      json: expect.objectContaining({
-        turn_id: "turn-a",
-        event: expect.objectContaining({
-          type: "canvas_command_result",
-          bridge_key: "bridge-a",
-        }),
-      }),
-    }));
     expect(superChatMocks.replaceAssistantMessagePart).toHaveBeenCalledWith(
       { messageId: "assistant-a", turnId: "turn-a" },
       expect.stringContaining("canvas_approval:"),
@@ -1336,38 +1423,10 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     fireEvent.change(screen.getByLabelText("图片数量"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "确认执行" }));
 
-    await waitFor(() =>
-      expect(apiMocks.post).toHaveBeenCalledWith("api/v1/chat/ui-events", expect.objectContaining({
-        json: expect.objectContaining({
-          turn_id: "turn-a",
-          event: expect.objectContaining({
-            type: "canvas_command_approval_resolution",
-            bridge_key: "bridge-image",
-            envelopes: [
-              expect.objectContaining({
-                commands: [
-                  {
-                    type: "update_node_data",
-                    node_id: node.id,
-                    data: {
-                      model: "seedream-4.5",
-                      aspectRatio: "9:16",
-                      size: "2K",
-                      count: 2,
-                    },
-                  },
-                  {
-                    type: "run_node_action",
-                    node_id: node.id,
-                    action: "generate_image",
-                  },
-                ],
-              }),
-            ],
-          }),
-        }),
-      })),
-    );
+    await waitFor(() => {
+      expect(useCanvasStore.getState().nodes.find(item => item.id === node.id)?.data)
+        .toMatchObject({ model: "seedream-4.5", aspectRatio: "9:16", size: "2K", count: 2 });
+    });
   });
 
   it("groups video generation parameters like the canvas video node", async () => {
@@ -1481,15 +1540,14 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     expect(screen.queryByLabelText("视频模型")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("视频时长")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认执行" }));
-    await waitFor(() => expect(apiMocks.post).toHaveBeenCalledWith("api/v1/chat/ui-events",
-      expect.objectContaining({ json: expect.objectContaining({ event: expect.objectContaining({
-        bridge_key: "bridge-story",
-        envelopes: [expect.objectContaining({ commands: [{ type: "run_node_action",
-          node_id: node.id, action: "generate_video" }] })],
-      }) }) })));
+    await waitFor(() => {
+      expect(useCanvasStore.getState().nodes.find(item => item.id === node.id)?.data.durationSec)
+        .toBe(17);
+      expect(screen.queryByText("待确认的画布操作")).not.toBeInTheDocument();
+    });
   });
 
-  it("does not restore a persisted canvas command approval after it was confirmed", async () => {
+  it("does not revive a persisted canvas command approval when an assistant message arrives", async () => {
     superChatMocks.messages = [
       {
         id: "user-a",
@@ -1541,10 +1599,9 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
       />,
     );
 
-    expect(await screen.findByText("待确认的画布操作")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "确认执行" }));
-
-    await waitFor(() => expect(screen.queryByText("待确认的画布操作")).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("button", { name: "画布操作已取消" }));
+    expect(screen.getByText("画布操作等待超时，已自动取消。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "确认执行" })).not.toBeInTheDocument();
 
     superChatMocks.messages = [
       superChatMocks.messages[0],
@@ -1708,7 +1765,7 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     });
   });
 
-  it("restores a persisted canvas command approval when no assistant message exists yet", async () => {
+  it("expires a persisted canvas command approval when no assistant message exists yet", async () => {
     superChatMocks.messages = [
       {
         id: "user-a",
@@ -1760,8 +1817,64 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
       />,
     );
 
-    expect(await screen.findByText("待确认的画布操作")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认执行" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "画布操作已取消" }));
+    expect(screen.getByText("画布操作等待超时，已自动取消。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "确认执行" })).not.toBeInTheDocument();
+  });
+
+  it("never applies a history delete approval without received_at in automatic mode", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_800_000_000_000);
+    window.localStorage.setItem("freezone.canvasCommandExecutionMode", "auto_execute");
+    const apply = vi.spyOn(canvasChatCommands, "applyCanvasChatCommandsAsync");
+    const node: CanvasNode = {
+      id: "video-a",
+      type: "videoNode",
+      position: { x: 0, y: 0 },
+      data: { title: "保留的视频" },
+    };
+    useCanvasStore.getState().setCanvasData([node], []);
+    superChatMocks.messages = [{
+      id: "assistant-a",
+      role: "assistant",
+      text: "准备删除视频节点",
+      timestamp: Date.now(),
+      turnId: "turn-a",
+      attachments: [],
+      raw: {
+        ui_events: [{
+          id: 1,
+          type: "canvas_command_approval",
+          turn_id: "turn-a",
+          schema_version: "canvas_command_approval.v1",
+          canvas_id: "canvas-a",
+          bridge_key: "bridge-a",
+          envelopes: [{
+            schema_version: "canvas_chat_commands.v1",
+            canvas_id: "canvas-a",
+            commands: [{ type: "delete_nodes", node_ids: ["video-a"] }],
+          }],
+        }],
+      },
+    }];
+
+    try {
+      render(<SuperChatPanel variant="freezone" canvasId="canvas-a"
+        currentCanvasSelection={[]}
+        currentCanvasOntologyContext={buildCanvasOntologyContext([node], [], {
+          canvasId: "canvas-a", selectedNodeIds: [],
+        })}
+        pendingAttachments={[]}
+      />);
+
+      expect(apply).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("button", { name: "画布操作已取消" }));
+      expect(screen.getByText("画布操作等待超时，已自动取消。")).toBeInTheDocument();
+      expect(apply).not.toHaveBeenCalled();
+      expect(useCanvasStore.getState().nodes.map((item) => item.id)).toEqual(["video-a"]);
+    } finally {
+      apply.mockRestore();
+    }
   });
 
   it("automatically cancels an expired persisted canvas command approval", async () => {
@@ -1821,15 +1934,13 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     });
     await waitFor(() => {
       expect(apiMocks.post).toHaveBeenCalledWith(
-        "api/v1/chat/ui-events",
-        expect.objectContaining({
-          json: expect.objectContaining({
-            event: expect.objectContaining({
-              type: "canvas_command_approval_resolution",
-              decision: "timeout",
-            }),
-          }),
-        }),
+        "api/v1/chat/canvas-command-tool-result",
+        expect.objectContaining({ json: expect.objectContaining({
+          bridge_key: "bridge-a",
+          canvas_apply_status: "cancelled_by_user",
+          cancelled: true,
+          errors: ["画布操作等待超时，已自动取消。"],
+        }) }),
       );
     });
   });
@@ -1997,7 +2108,7 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     });
   });
 
-  it("reports and persists cancelled canvas command approvals", async () => {
+  it("reports cancelled canvas command approvals", async () => {
     superChatMocks.messages = [
       {
         id: "assistant-a",
@@ -2060,16 +2171,6 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
         }),
       })),
     );
-    expect(apiMocks.post).toHaveBeenCalledWith("api/v1/chat/ui-events", expect.objectContaining({
-      json: expect.objectContaining({
-        turn_id: "turn-a",
-        event: expect.objectContaining({
-          type: "canvas_command_result",
-          bridge_key: "bridge-a",
-          cancelled: true,
-        }),
-      }),
-    }));
   });
 
   it("automatically cancels canvas command approvals after the countdown", async () => {
@@ -2132,17 +2233,6 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
         }),
       })),
     );
-    expect(apiMocks.post).toHaveBeenCalledWith("api/v1/chat/ui-events", expect.objectContaining({
-      json: expect.objectContaining({
-        turn_id: "turn-a",
-        event: expect.objectContaining({
-          type: "canvas_command_result",
-          bridge_key: "bridge-a",
-          cancelled: true,
-          cancel_reason: "timeout",
-        }),
-      }),
-    }));
   });
 
   it("shows a countdown before canvas approval buttons", async () => {

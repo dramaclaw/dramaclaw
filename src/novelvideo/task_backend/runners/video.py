@@ -7,6 +7,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from novelvideo.ports import get_video_receipt_store
+from novelvideo.ports.video_receipts import VideoReceiptRef, VideoReceiptUnreadable
+from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.project_context import ProjectContext
 from novelvideo.task_backend.cancel import (
     TaskTimedOut,
@@ -55,6 +58,7 @@ def _append_freezone_video_node_history(
     job_id: str,
     result: dict[str, Any] | None = None,
     error: str | None = None,
+    deduplicate: bool = False,
 ) -> dict[str, Any] | None:
     node_id = str(payload.get("node_id") or "").strip()
     if not node_id:
@@ -94,7 +98,39 @@ def _append_freezone_video_node_history(
         canvas_id=str(payload.get("canvas_id") or "default"),
         node_id=node_id,
         record=record,
+        idempotency_key=record["id"] if deduplicate else None,
     )
+
+
+async def _append_delivered_video_history(receipt_ref: VideoReceiptRef | None, **fields):
+    from novelvideo.freezone.canvas_lock import CanvasLockBusy
+    from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+    if receipt_ref is None:
+        return _append_freezone_video_node_history(**fields)
+    try:
+        for attempt in range(2):
+            try:
+                return await asyncio.to_thread(
+                    _append_freezone_video_node_history, deduplicate=True, **fields
+                )
+            except CanvasLockBusy:
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
+    except asyncio.CancelledError:
+        pass
+    # The mutex itself bounds each acquisition. Release the worker independently
+    # of the task timeout; the home recovery ticket will retry this projection.
+
+    try:
+        receipt = get_video_receipt_store().read(receipt_ref.project, receipt_ref.job_id)
+        task_id = (receipt or {}).get("task_id")
+        provider_task_id = task_id if isinstance(task_id, str) else ""
+    except (VideoReceiptUnreadable, OSError):
+        provider_task_id = ""
+    raise VideoSubmissionUnknown(
+        receipt_ref.job_id, "delivery_history_pending", provider_task_id=provider_task_id
+    ) from None
 
 
 async def _run_single_video_async(
@@ -105,7 +141,8 @@ async def _run_single_video_async(
     beat_num = int(envelope.get("beat_num") or 0)
     payload = envelope.get("payload") or {}
     config = dict(payload.get("config") or {})
-    output_dir = str(payload.get("output_dir") or ctx.output_dir)
+    recovery = envelope.get("__video_resume")
+    output_dir = str(ctx.output_dir if recovery else payload.get("output_dir") or ctx.output_dir)
 
     manager = get_task_manager()
     _log(manager, ctx, envelope, f"开始生成 Beat {beat_num} 视频")
@@ -142,7 +179,22 @@ async def _run_single_video_async(
     single_resolution = config.get("resolution")
     if single_resolution and not is_seedance2_backend:
         gen_kwargs["resolution"] = str(single_resolution)
-    video_gen = create_video_generator(backend=backend_str, **gen_kwargs)
+    receipt_ref = None
+    poll_only = False
+    if recovery:
+        from novelvideo.freezone.video_node import create_freezone_video_generator
+        from novelvideo.freezone.video_submission import single_video_job_id
+
+        job_id = single_video_job_id(recovery["root_task_id"], episode, beat_num)
+        receipt_ref = VideoReceiptRef(ctx, job_id)
+        poll_only = bool(envelope.get("__poll_video_once")) or get_video_receipt_store().exists(
+            ctx, job_id
+        )
+        video_gen = create_freezone_video_generator(
+            backend=backend_str, poll_once=poll_only, accepted_job_receipt=receipt_ref, **gen_kwargs
+        )
+    else:
+        video_gen = create_video_generator(backend=backend_str, **gen_kwargs)
 
     def on_log(msg: str) -> None:
         _log(manager, ctx, envelope, msg)
@@ -161,7 +213,7 @@ async def _run_single_video_async(
         video_duration = 5.0
 
     seedance2_references = []
-    if is_seedance2_backend:
+    if is_seedance2_backend and not poll_only:
         from novelvideo.seedance2_i2v.models import Seedance2I2VMode
         from novelvideo.seedance2_i2v.pipeline import (
             prepare_seedance2_generation_inputs,
@@ -232,9 +284,25 @@ async def _run_single_video_async(
     if is_seedance2_backend:
         generate_kwargs["seedance2_config"] = seedance2_config
 
+    if receipt_ref is not None:
+        generate_kwargs.update(
+            accepted_job_receipt=receipt_ref,
+            video_resume=recovery,
+            allow_new_video_submission=not poll_only and payload.get("video_submission_version") == 1,
+        )
+        if poll_only:
+            generate_kwargs.update(max_polls=1, poll_interval=0, recovery_poll_once=True)
+
     result = await video_gen.generate(**generate_kwargs)
+    if receipt_ref is not None and result.status.value == "processing":
+        from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+        raise VideoSubmissionUnknown(
+            receipt_ref.job_id, "accepted_poll_incomplete",
+            provider_task_id=result.provider_task_id or result.task_id or "",
+        )
     if result.status.value != "done":
-        raise RuntimeError(result.error or "视频生成失败")
+        raise with_upstream_status(RuntimeError(result.error or "视频生成失败"), result)
 
     video_pool_id = None
     try:
@@ -249,6 +317,7 @@ async def _run_single_video_async(
             video_mode=video_mode,
             backend=backend_str,
             prompt=prompt,
+            **({"generation_id": recovery["root_task_id"]} if recovery else {}),
         )
         video_pool_id = entry.id
     except Exception as exc:  # noqa: BLE001
@@ -272,13 +341,7 @@ async def _run_single_video_async(
 
 
 def run_single_video(envelope: dict[str, Any], ctx: ProjectContext) -> dict[str, Any]:
-    return asyncio.run(
-        await_envelope_with_cancel_watch(
-            _run_single_video_async(envelope, ctx),
-            envelope,
-            task_type="single_video",
-        )
-    )
+    return asyncio.run(_run_video_until_stopped(envelope, ctx, _run_single_video_async))
 
 
 register_project_task_runner("single_video", run_single_video)
@@ -518,6 +581,27 @@ def run_compose_episode(
             audio_path = paths.audio(beat_num)
             if not video_path.exists():
                 continue
+            duration_probe = run_checked(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(video_path),
+                ],
+                default_timeout_seconds=30,
+            )
+            try:
+                video_duration = float(duration_probe.stdout.strip())
+            except ValueError as exc:
+                raise RuntimeError("Cannot determine video stream duration") from exc
+            if duration_probe.returncode != 0 or not 0 < video_duration < float("inf"):
+                raise RuntimeError("Cannot determine video stream duration")
             clip_path = tmp_dir / f"beat_{beat_num:04d}.mp4"
             manager.update_progress_for_project(
                 ctx,
@@ -621,7 +705,9 @@ def run_compose_episode(
                         "-shortest",
                     ]
                 )
-            cmd.append(str(clip_path))
+            # Bound padded audio explicitly; -shortest can retain buffered audio
+            # beyond the last video frame on some FFmpeg builds.
+            cmd.extend(["-t", str(video_duration), str(clip_path)])
             result = run_checked(cmd, default_timeout_seconds=30 * 60)
             check_cancel()
             if result.returncode == 0:
@@ -862,6 +948,10 @@ async def _run_freezone_video_gen_async(
 ) -> dict[str, Any]:
     from novelvideo.api.deps import make_static_url_for_context
     from novelvideo.freezone.jobs import ensure_freezone_dirs, run_freezone_video_gen
+    from novelvideo.freezone.video_submission import (
+        VideoSubmissionInProgress,
+        VideoSubmissionUnknown,
+    )
 
     payload = envelope.get("payload") or {}
     job_id = str(payload["job_id"])
@@ -881,7 +971,14 @@ async def _run_freezone_video_gen_async(
 
     trusted_context = envelope.get("__trusted_egress_context")
     video_leaf = run_freezone_video_gen
-    trusted_kwargs: dict[str, Any] = {}
+    submission_kwargs = {
+        "allow_new_video_submission": payload.get("video_submission_version") == 1,
+        "video_resume": envelope.get("__video_resume"),
+        "accepted_job_receipt": VideoReceiptRef(ctx, job_id),
+    }
+    if envelope.get("__poll_video_once"):
+        submission_kwargs["poll_once"] = True
+    trusted_kwargs = submission_kwargs
     if trusted_context is not None and trusted_context.billing_principal.kind in {
         "organization",
         "local",
@@ -896,6 +993,11 @@ async def _run_freezone_video_gen_async(
             "beat_num": int(envelope.get("beat_num") or 0),
             "scope": str(envelope.get("scope") or job_id),
         }
+
+        if trusted_context.billing_principal.kind == "local" and envelope.get(
+            "__video_resume"
+        ):
+            trusted_kwargs.update(submission_kwargs)
 
     try:
         out_path = await video_leaf(
@@ -917,6 +1019,8 @@ async def _run_freezone_video_gen_async(
             request_schema=payload.get("request_schema") or None,
             **trusted_kwargs,
         )
+    except (VideoSubmissionInProgress, VideoSubmissionUnknown):
+        raise
     except Exception as exc:
         user_hint = _omni_video_edit_hint(payload, exc)
         _append_freezone_video_node_history(
@@ -973,7 +1077,9 @@ async def _run_freezone_video_gen_async(
                 exc,
             )
             result["gif_enqueue_error"] = "GIF 转换任务未能启动，请重试转换。"
-    history_record = _append_freezone_video_node_history(
+    recovery = envelope.get("__video_resume")
+    history_record = await _append_delivered_video_history(
+        submission_kwargs["accepted_job_receipt"] if recovery else None,
         ctx=ctx,
         project_dir=project_dir,
         payload=payload,
@@ -985,16 +1091,40 @@ async def _run_freezone_video_gen_async(
     return result
 
 
+async def _run_video_until_stopped(envelope, ctx, runner):
+    run = await_envelope_with_cancel_watch(
+        runner(envelope, ctx), envelope, task_type=envelope["task_type"]
+    )
+    signal = envelope.get("__local_recovery_stop")
+    if signal is None:
+        return await run
+
+    from novelvideo.freezone.video_submission import VideoSubmissionUnknown
+
+    worker = asyncio.create_task(run)
+    try:
+        done, _ = await asyncio.wait(
+            (worker, asyncio.wrap_future(signal)), return_when=asyncio.FIRST_COMPLETED
+        )
+        if worker in done:
+            return await worker
+        if envelope["task_type"] == "single_video":
+            from novelvideo.freezone.video_submission import single_video_job_id
+
+            job_id = single_video_job_id(envelope["__run_task_id"], envelope["episode"], envelope["beat_num"])
+        else:
+            job_id = envelope["payload"]["job_id"]
+        raise VideoSubmissionUnknown(job_id, "recovery_interrupted")
+    finally:
+        if not worker.done():
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+
 def run_freezone_video_gen(
     envelope: dict[str, Any], ctx: ProjectContext
 ) -> dict[str, Any]:
-    return asyncio.run(
-        await_envelope_with_cancel_watch(
-            _run_freezone_video_gen_async(envelope, ctx),
-            envelope,
-            task_type="freezone_video_gen",
-        )
-    )
+    return asyncio.run(_run_video_until_stopped(envelope, ctx, _run_freezone_video_gen_async))
 
 
 register_project_task_runner(

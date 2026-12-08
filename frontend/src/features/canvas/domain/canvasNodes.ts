@@ -69,6 +69,8 @@ export type ImageSize = (typeof IMAGE_SIZES)[number];
 export type ImageQuality = string;
 
 export interface NodeDisplayData {
+  generationOwner?: 'server' | null;
+  generationRunId?: string | null;
   displayName?: string;
   /**
    * The workflow runner has scheduled this node action. This is deliberately
@@ -188,6 +190,7 @@ export interface DepthCaptureState {
 }
 
 export interface VideoNodeData extends NodeDisplayData {
+  videoReceiptPendingJobId?: string | null;
   videoUrl: string | null;
   previewImageUrl?: string | null;
   /**
@@ -294,7 +297,7 @@ export interface VideoNodeData extends NodeDisplayData {
   upscaleSourceUrl?: string;
   /** 目标清晰度档位。 */
   upscaleResolution?: '1080p' | '2k' | '4k';
-  upscaleEnhancementModel?: 'standard' | 'topaz';
+  upscaleEnhancementModel?: 'standard' | 'topaz' | 'claymore';
   upscaleModelPendingInitialization?: boolean;
   /** 降噪强度。 */
   upscaleDenoise?: 'none' | '1x' | '2x';
@@ -436,7 +439,10 @@ export type TextNodeMode =
   // textToMusic: 历史命名,实为「克隆音频」(语音克隆 TTS),派生语音音频节点。
   | 'textToMusic'
   // textToMusicGen: 「文字生成音乐」,派生 audioKind='music' 的音频节点(走 /freezone/audio/music)。
-  | 'textToMusicGen';
+  | 'textToMusicGen'
+  // textToVoiceDesign: 「文生音色」,派生语音音频节点并直接打开「描述生成新音色」,
+  // 文本节点正文作为音色描述的引用。
+  | 'textToVoiceDesign';
 
 export interface TextAnnotationNodeData extends NodeDisplayData {
   content: string;
@@ -682,6 +688,8 @@ export interface AudioNodeData extends NodeDisplayData {
    * - 'music'：文字生成音乐(/freezone/audio/eleven-music),用 text 作为音乐描述 prompt。
    */
   audioKind?: 'speech' | 'music';
+  /** 由「文生音色」派生：面板默认打开「描述生成新音色」，上游文本作为音色描述引用。 */
+  voiceDesignOpen?: boolean;
   /**
    * speech 模式的音色来源：
    * - preset：系统音色，直接文生语音，不需要参考音频。
@@ -690,6 +698,8 @@ export interface AudioNodeData extends NodeDisplayData {
   speechMode?: 'preset' | 'clone';
   presetVoice?: string;
   presetModel?: string;
+  /** Project-scoped catalog ID for reference-audio speech, not the upstream model name. */
+  cloneModelId?: string;
   /** New/converted nodes use explicit voice selection; absent on historical canvas nodes. */
   voicePolicyConfirmed?: boolean;
   /** music 模式：生成长度(毫秒),范围 3000–600000,缺省按后端默认 30000。 */
@@ -699,6 +709,8 @@ export interface AudioNodeData extends NodeDisplayData {
   /** music 模式：是否严格遵守音乐段落时长策略(respect_sections_durations),缺省 true。 */
   respectSectionsDurations?: boolean;
   // operations panel (TTS) ---------------------------------------------------
+  /** Recipe production brief; never used as literal speech on compilation failure. */
+  prompt?: string;
   /** 要合成的纯文本。新字段，未来主用。 */
   text?: string;
   /** 旧字段：分段编辑器留下的 segments；保留只为兼容老节点数据。 */

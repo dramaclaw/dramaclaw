@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 import logging
 import os
+from pathlib import Path
 import time
 from typing import Any, Mapping
 import uuid
@@ -16,7 +17,7 @@ from novelvideo.egress_context import (
     TrustedRunnerEnvelope,
 )
 from novelvideo.model_gateway_runtime import model_gateway_scope_for_runner
-from novelvideo.ports import get_usage_meter
+from novelvideo.ports import get_usage_meter, get_video_receipt_store
 from novelvideo.ports.authz import AdmissionContext
 from novelvideo.ports.usage import (
     FeatureCreditSettlementConflict,
@@ -24,6 +25,7 @@ from novelvideo.ports.usage import (
     FeatureSettlementResolutionRejected,
     VerifiedTaskSettlementIdentity,
 )
+from novelvideo.ports.video_receipts import video_receipts_are_node_local
 from novelvideo.project_context import require_project_home_node
 from novelvideo.shared.billing_errors import (
     INSUFFICIENT_CREDITS_MESSAGE,
@@ -32,6 +34,7 @@ from novelvideo.shared.billing_errors import (
     insufficient_credits_payload,
     is_insufficient_credits_error,
 )
+from novelvideo.shared.failure_signals import exception_failure_signal
 from novelvideo.task_backend.consumer import VerifiedTaskDelivery
 from novelvideo.task_backend.envelope import (
     InvalidTaskEnvelope,
@@ -48,7 +51,7 @@ from novelvideo.task_backend.registry import (
 )
 from novelvideo.task_backend.projection import PROJECTION_REQUIREMENTS, read_projection
 from novelvideo.task_backend.subprocesses import project_task_subprocess_context
-from novelvideo.task_state import project_task_run_context
+from novelvideo.task_state import TaskState, project_task_run_context
 from novelvideo.utils.document_parsers import count_billable_text_chars
 
 logger = logging.getLogger(__name__)
@@ -60,6 +63,7 @@ class SettlementIntentResult:
 
     accepted: bool
     retryable: bool
+    completed: bool = False
 
 
 _PROJECT_TASK_RESOURCE_KINDS = {
@@ -275,6 +279,17 @@ def _without_settlement_handles(metadata: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def signed_billing_feature_key(payload: Any) -> str:
+    """Extract the feature key carried by the signed task payload."""
+    payload = payload if type(payload) is dict else {}
+    billing = payload.get("billing")
+    return (
+        str(billing.get("feature_key") or "").strip()
+        if type(billing) is dict and type(billing.get("feature_key")) is str
+        else ""
+    )
+
+
 async def _resolve_feature_reservation_id(
     delivery: VerifiedTaskDelivery,
     *,
@@ -283,13 +298,6 @@ async def _resolve_feature_reservation_id(
     beat_num: Any,
     scope: Any,
 ) -> FeatureSettlementResolution:
-    payload = delivery.payload if type(delivery.payload) is dict else {}
-    billing = payload.get("billing")
-    signed_feature_key = (
-        str(billing.get("feature_key") or "").strip()
-        if type(billing) is dict and type(billing.get("feature_key")) is str
-        else ""
-    )
     identity = VerifiedTaskSettlementIdentity(
         root_task_id=delivery.admission.root_task_id,
         project_id=delivery.project_id,
@@ -298,7 +306,7 @@ async def _resolve_feature_reservation_id(
         episode=episode,
         beat_num=beat_num if type(beat_num) is int else None,
         scope=scope if type(scope) is str else None,
-        feature_key=signed_feature_key,
+        feature_key=signed_billing_feature_key(delivery.payload),
     )
     resolution = await get_usage_meter().resolve_feature_credit_reservation(identity)
     if resolution.outcome == "resolved":
@@ -388,20 +396,22 @@ async def _confirm_feature_credit_reservation(
     reservation_id: str,
     *,
     metadata: dict[str, Any] | None = None,
-) -> bool:
+) -> str | None:
     if not reservation_id:
-        return False
+        return None
     try:
         settlement = await get_usage_meter().settle_feature_credit_reservation(
             reservation_id,
             action="confirm",
             metadata=metadata,
         )
-        return (
+        if (
             isinstance(settlement, dict)
             and settlement.get("status") in {"pending", "completed"}
             and settlement.get("action") in {None, "confirm"}
-        )
+            and settlement.get("reservation_id", reservation_id) == reservation_id
+        ):
+            return settlement["status"]
     except FeatureCreditSettlementConflict as exc:
         logger.warning(
             "feature_credit_settlement_conflict",
@@ -420,7 +430,7 @@ async def _confirm_feature_credit_reservation(
                 "error_id": uuid.uuid4().hex,
             },
         )
-    return False
+    return None
 
 
 async def _refund_feature_credit_reservation(
@@ -474,7 +484,7 @@ async def refund_undelivered_feature_credit_reservation(
     if not reservation_id:
         return SettlementIntentResult(accepted=True, retryable=False)
     try:
-        await get_usage_meter().settle_cancelled_feature_credit_reservation(
+        response = await get_usage_meter().settle_cancelled_feature_credit_reservation(
             reservation_id,
             metadata=metadata,
         )
@@ -497,7 +507,43 @@ async def refund_undelivered_feature_credit_reservation(
             },
         )
         return SettlementIntentResult(accepted=False, retryable=True)
-    return SettlementIntentResult(accepted=True, retryable=False)
+    completed = bool(isinstance(response, dict) and response.get("status") == "completed"
+                     and response.get("action", response.get("decision", "refund")) == "refund"
+                     and response.get("reservation_id", reservation_id) == reservation_id)
+    return SettlementIntentResult(accepted=True, retryable=False, completed=completed)
+
+
+async def release_interrupted_inline_task_reservation(task: TaskState) -> None:
+    """Refund an interrupted inline task whose owner cannot settle it anymore."""
+    feature_key = (task.metadata or {}).get("billing_feature_key")
+    identity = VerifiedTaskSettlementIdentity(
+        root_task_id=task.task_id,
+        project_id=task.project_id,
+        requester_user_id=task.requester_user_id,
+        task_type=task.task_type,
+        episode=task.episode,
+        beat_num=task.beat_num if type(task.beat_num) is int else None,
+        scope=task.scope if type(task.scope) is str else None,
+        feature_key=feature_key if type(feature_key) is str else "",
+    )
+    try:
+        resolution = await get_usage_meter().resolve_feature_credit_reservation(identity)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "feature_credit_settlement_adapter_failure",
+            extra={
+                "settlement_action": "refund",
+                "safe_error_type": type(exc).__name__,
+                "error_id": uuid.uuid4().hex,
+            },
+        )
+        return
+    if resolution.outcome == "resolved":
+        await refund_undelivered_feature_credit_reservation(
+            resolution.reservation_id, metadata={"source": "task_owner_exited"},
+        )
+    elif resolution.outcome != "not_applicable":
+        logger.warning("interrupted inline task reservation resolution rejected")
 
 
 _refund_undelivered_feature_credit_reservation = (
@@ -753,6 +799,8 @@ def run_project_task_core_sync(
     *,
     run_task_id: str,
     metadata: dict[str, Any] | None = None,
+    local_recovery_stop=None,
+    poll_video_once: bool = False,
 ) -> dict[str, Any]:
     if type(delivery) is not VerifiedTaskDelivery:
         raise InvalidTaskEnvelope() from None
@@ -796,6 +844,23 @@ def run_project_task_core_sync(
         }
     )
     run_metadata = _without_settlement_handles(dict(metadata or {}))
+    recovery = None
+    if task_type in {"freezone_video_gen", "single_video"}:
+        from novelvideo.freezone.video_reconciliation import (
+            video_resume_digest,
+            video_resume_spec,
+        )
+
+        recovery = video_resume_spec(delivery)
+        if recovery is not None:
+            if video_receipts_are_node_local(get_video_receipt_store()):
+                require_project_home_node(ctx, operation="run state-backed video")
+            envelope["__video_resume"] = recovery
+            if poll_video_once:
+                envelope["__poll_video_once"] = True
+            if local_recovery_stop is not None:
+                envelope["__local_recovery_stop"] = local_recovery_stop
+            run_metadata["video_recovery_digest"] = video_resume_digest(recovery)
     try:
         feature_settlement_resolution = asyncio.run(
             _resolve_feature_reservation_id(
@@ -877,7 +942,26 @@ def run_project_task_core_sync(
         )
         return {"failed": True, "error_code": error_code}
     feature_reservation_id = feature_settlement_resolution.reservation_id
-    trusted_billing_metadata = feature_settlement_resolution.trusted_billing_metadata()
+    trusted_billing_metadata: dict[str, Any] = (
+        feature_settlement_resolution.trusted_billing_metadata()
+    )
+    payload = delivery.payload if type(delivery.payload) is dict else {}
+    billing = payload.get("billing")
+    result_billing_version = (
+        billing.get("result_billing_version") if type(billing) is dict else None
+    )
+    # Reconstruct the output-pricing handshake from the verified request and
+    # authoritative EE policy. Unsigned delivery hints cannot authorize money
+    # movement; a durable enqueue reservation keeps legacy EE on its old path.
+    if (
+        task_type == "freezone_text_generate"
+        and type(result_billing_version) is int
+        and result_billing_version == 2
+        and feature_settlement_resolution.outcome == "not_applicable"
+        and feature_settlement_resolution.feature_key == "freezone.text_generate"
+        and feature_settlement_resolution.model_call_credit_policy == "feature_included"
+    ):
+        trusted_billing_metadata["result_billing_version_ack"] = 2
     if trusted_billing_metadata:
         envelope["billing_metadata"] = trusted_billing_metadata
     timeout_seconds = _project_task_timeout_seconds()
@@ -887,6 +971,11 @@ def run_project_task_core_sync(
 
     _clear_project_task_metrics_context()
 
+    refund_before_execution = (
+        refund_undelivered_feature_credit_reservation
+        if recovery is not None
+        else _refund_feature_credit_reservation
+    )
     if asyncio.run(
         is_cancel_requested(
             project_id=str(envelope["project_id"]),
@@ -897,12 +986,30 @@ def run_project_task_core_sync(
             scope=scope,
         )
     ):
-        asyncio.run(
-            _refund_feature_credit_reservation(
+        if recovery is not None:
+            current = manager.get_task_for_project(
+                ctx, task_type, episode, beat_num=beat_num, scope=scope
+            )
+            if (
+                current is None
+                or current.task_id != run_task_id
+                or current.status == "completed"
+            ):
+                return {"skipped": True}
+            if (current.metadata or {}).get(
+                "settlement_status"
+            ) == "awaiting_reconciliation":
+                return {"pending": True, "operation_status": "submission_unknown"}
+        settlement = asyncio.run(
+            refund_before_execution(
                 feature_reservation_id,
                 metadata={"source": "task_cancelled_before_start"},
             )
         )
+        if recovery is not None and not settlement.accepted:
+            # A dispatch may have been registered before this worker ever saw
+            # its receipt. Preserve the original order while the ledger resolves it.
+            return {"pending": True, "operation_status": "submission_unknown"}
         manager.update_progress_for_project(
             ctx,
             task_type,
@@ -944,6 +1051,11 @@ def run_project_task_core_sync(
                 scope=scope,
                 expected_task_id=run_task_id,
                 metadata=run_metadata,
+                **(
+                    {"immutable_metadata_keys": ("video_recovery_digest",)}
+                    if recovery is not None
+                    else {}
+                ),
             )
             if not execution_started:
                 logger.info(
@@ -953,8 +1065,18 @@ def run_project_task_core_sync(
                     task_type,
                     run_task_id,
                 )
+                if recovery is not None:
+                    recorded = manager.get_task_for_project(
+                        ctx, task_type, episode, beat_num=beat_num, scope=scope
+                    )
+                    if (
+                        recorded is None
+                        or recorded.task_id != run_task_id
+                        or recorded.status != "cancelled"
+                    ):
+                        return {"skipped": True}
                 asyncio.run(
-                    _refund_feature_credit_reservation(
+                    refund_before_execution(
                         feature_reservation_id,
                         metadata={
                             "source": "task_cancelled_before_execution",
@@ -1016,6 +1138,71 @@ def run_project_task_core_sync(
                     AgentProductSettlementPending,
                 )
 
+                from novelvideo.freezone.video_submission import (
+                    VideoSubmissionInProgress,
+                    VideoSubmissionUnknown,
+                )
+
+                if isinstance(exc, VideoSubmissionInProgress):
+                    # The owning worker publishes the authoritative task outcome.
+                    return {"pending": True, "operation_status": "worker_active"}
+                if isinstance(exc, VideoSubmissionUnknown):
+                    review = exc.review_metadata()
+                    if task_type == "single_video":
+                        review["source"] = "single_video_submission_unknown"
+                    pending = {
+                        "error_code": exc.code,
+                        "operation_id": exc.operation_id,
+                        "operation_status": review["operation_status"],
+                        "reason": exc.reason,
+                        **(
+                            {"provider_task_id": exc.provider_task_id}
+                            if exc.provider_task_id
+                            else {}
+                        ),
+                        "settlement_status": "awaiting_reconciliation",
+                    }
+                    manager.update_progress_for_project(
+                        ctx,
+                        task_type,
+                        episode,
+                        beat_num=beat_num,
+                        scope=scope,
+                        status="running",
+                        current_task="正在核对视频生成结果，无需重复提交",
+                        metadata={**run_metadata, **pending},
+                        expected_task_id=run_task_id,
+                    )
+                    meter = get_usage_meter()
+                    for reservation_id, method in (
+                        (
+                            feature_reservation_id,
+                            meter.mark_feature_credit_settlement_for_review,
+                        ),
+                        (
+                            exc.reservation_id,
+                            meter.mark_model_call_credit_settlement_for_review,
+                        ),
+                    ):
+                        if reservation_id:
+                            try:
+                                asyncio.run(method(reservation_id, metadata=review))
+                            except Exception:
+                                logger.exception(
+                                    "video settlement review deferred operation_id=%s",
+                                    exc.operation_id,
+                                )
+                    asyncio.run(
+                        _emit_project_task_metrics(
+                            ctx,
+                            task_type,
+                            episode=episode,
+                            beat_num=beat_num,
+                            scope=scope,
+                            outcome="pending",
+                        )
+                    )
+                    return {"pending": True, **pending}
                 if isinstance(exc, AgentProductSettlementPending):
                     from novelvideo.chat import evidence_metrics
 
@@ -1198,7 +1385,11 @@ def run_project_task_core_sync(
                     beat_num=beat_num,
                     scope=scope,
                     error=error,
-                    metadata={**run_metadata, **failure_payload},
+                    metadata={
+                        **run_metadata,
+                        **failure_payload,
+                        **exception_failure_signal(exc),
+                    },
                     expected_task_id=run_task_id,
                 )
                 asyncio.run(
@@ -1215,6 +1406,16 @@ def run_project_task_core_sync(
                     return {"failed": True, **failure_payload}
                 raise
 
+            if recovery is not None:
+                run_metadata.update(
+                    operation_status="delivered",
+                    error_code=None,
+                    settlement_status=(
+                        "awaiting_confirmation"
+                        if feature_reservation_id
+                        else "not_applicable"
+                    ),
+                )
             completion_error: BaseException | None = None
             completion_message = "完成"
             if task_type == "freezone_agent_recipe_result" and isinstance(result, dict):
@@ -1250,6 +1451,16 @@ def run_project_task_core_sync(
                     },
                 )
             )
+            if credit_confirmed and recovery is not None:
+                manager.update_task_metadata_for_project(
+                    ctx,
+                    task_type,
+                    episode,
+                    scope=scope,
+                    beat_num=beat_num,
+                    expected_task_id=run_task_id,
+                    metadata={"settlement_status": "confirmation_recorded"},
+                )
             if credit_confirmed and task_type in {
                 "freezone_agent_recipe_result",
                 "freezone_agent_workflow_result",
@@ -1264,6 +1475,7 @@ def run_project_task_core_sync(
                         expected_task_id=run_task_id,
                         metadata={
                             "feature_credit_confirmed_reservation_id": feature_reservation_id,
+                            "feature_credit_confirm_state": credit_confirmed,
                         },
                     )
                 except Exception:
@@ -1284,3 +1496,20 @@ def run_project_task_core_sync(
         return result or {"ok": True}
     finally:
         _clear_project_task_metrics_context()
+        canvas_id = delivery.payload.get("canvas_id")
+        if canvas_id and getattr(ctx, "is_home_node", False) and task_type.startswith("freezone_"):
+            from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+            from novelvideo.freezone.workflow_recovery import wake_for_task
+            from novelvideo.task_identity import project_task_state_key
+
+            try:
+                task = manager.get_task_for_project(ctx, task_type, episode, beat_num, scope)
+                if task is not None and task.task_id == run_task_id and task.status in {"completed", "failed", "cancelled"}:
+                    wake_for_task(
+                        Path(ctx.state_dir), canvas_id=str(canvas_id),
+                        task_key=project_task_state_key(task_type, ctx.project_id, episode, beat_num, scope),
+                        operation_id=str(delivery.payload.get("product_operation_id") or ""),
+                    )
+            except Exception as exc:
+                # Wakeup is optional. The durable recovery queue will retry.
+                log_workflow_error("task_recovery_wakeup", exc)

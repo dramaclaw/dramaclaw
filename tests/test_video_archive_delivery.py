@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from support.video_receipts import receipt_file, receipt_ref
+
 pytestmark = pytest.mark.m09
 
 
@@ -561,6 +563,9 @@ async def test_result_url_download_is_streamed_verified_and_atomic(
 ) -> None:
     from novelvideo.utils import media_download
 
+    from novelvideo.generators import video_generator
+
+    monkeypatch.setattr(video_generator, "_STATUS_MAX_BYTES", 8)
     chunks = [b"first-", b"second-", b"third"]
     payload = b"".join(chunks)
     monkeypatch.setattr(
@@ -624,3 +629,195 @@ async def test_result_url_download_rejects_malformed_data_url(
     assert captured.value.retryable is False
     assert not output.exists()
     assert [path for path in tmp_path.iterdir() if path.name.endswith(".part")] == []
+
+
+@pytest.mark.asyncio
+async def test_newapi_replacement_resumes_the_accepted_freezone_job(monkeypatch, tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from novelvideo.generators import video_generator as module
+
+    first = module.NewApiVideoGenerator(
+        api_key="test-key", endpoint="https://gateway.example/v1", model="video-model"
+    )
+    replacement = module.NewApiVideoGenerator(
+        api_key="test-key", endpoint="https://gateway.example/v1", model="video-model"
+    )
+    submit = AsyncMock(return_value={"id": "provider-task"})
+    for generator in (first, replacement):
+        monkeypatch.setattr(generator, "_post_json", submit)
+    monkeypatch.setattr(first, "_get_json", AsyncMock(side_effect=asyncio.CancelledError))
+    poll = AsyncMock(return_value={
+        "data": {"status": "success", "archive": _archive_payload("success", retryable=False)}
+    })
+    monkeypatch.setattr(replacement, "_get_json", poll)
+    monkeypatch.setattr(module, "get_video_result_delivery", _ArchiveDelivery)
+    reserve = AsyncMock(return_value="original-reservation")
+    confirm = AsyncMock()
+    monkeypatch.setattr(module, "_reserve_video_model_call", reserve)
+    monkeypatch.setattr(module, "_confirm_video_model_call", confirm)
+
+    output = tmp_path / "video.mp4"
+    kwargs = dict(image_path=None, prompt="Red cup", output_path=str(output),
+                  accepted_job_receipt=receipt_ref(tmp_path, "accepted"),
+                  poll_interval=0, max_polls=1)
+    with pytest.raises(module.VideoSubmissionUnknown, match="accepted_poll_incomplete"):
+        await first.generate(**kwargs)
+
+    result = await replacement.generate(**kwargs)
+
+    assert result.status is module.VideoGenStatus.DONE
+    assert output.read_bytes() == b"archived-video"
+    submit.assert_awaited_once()
+    poll.assert_awaited_once_with("https://gateway.example/v1/video/generations/provider-task")
+    reserve.assert_awaited_once()
+    confirm.assert_awaited_once()
+    assert confirm.await_args.kwargs["reservation_id"] == "original-reservation"
+
+
+async def _accept_freezone_job_then_lose_the_worker(monkeypatch, module, receipt, output):
+    """Submit one job, write its receipt, and die while polling."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    first = module.NewApiVideoGenerator(
+        api_key="test-key", endpoint="https://gateway.example/v1", model="video-model"
+    )
+    monkeypatch.setattr(first, "_post_json", AsyncMock(return_value={"id": "provider-task"}))
+    monkeypatch.setattr(first, "_get_json", AsyncMock(side_effect=asyncio.CancelledError))
+    monkeypatch.setattr(
+        module, "_reserve_video_model_call", AsyncMock(return_value="original-reservation")
+    )
+    with pytest.raises(module.VideoSubmissionUnknown, match="accepted_poll_incomplete"):
+        await first.generate(image_path=None, prompt="Red cup", output_path=str(output),
+                             accepted_job_receipt=receipt, poll_interval=0, max_polls=1)
+    assert receipt_file(receipt).exists()
+
+
+async def _redeliver_freezone_job(monkeypatch, module, receipt, output, *, api_key):
+    from unittest.mock import AsyncMock
+
+    replacement = module.NewApiVideoGenerator(
+        api_key=api_key, endpoint="https://gateway.example/v1", model="video-model"
+    )
+    submit = AsyncMock(return_value={"id": "second-provider-task"})
+    poll = AsyncMock(return_value={"data": {"status": "success"}})
+    reserve = AsyncMock(return_value="second-reservation")
+    refund = AsyncMock()
+    monkeypatch.setattr(replacement, "_post_json", submit)
+    monkeypatch.setattr(replacement, "_get_json", poll)
+    monkeypatch.setattr(module, "_reserve_video_model_call", reserve)
+    monkeypatch.setattr(module, "_refund_video_model_call", refund)
+    with pytest.raises(module.VideoSubmissionUnknown) as pending:
+        await replacement.generate(
+            image_path=None,
+            prompt="Red cup",
+            output_path=str(output),
+            accepted_job_receipt=receipt,
+            poll_interval=0,
+            max_polls=1,
+        )
+    submit.assert_not_awaited()
+    poll.assert_not_awaited()
+    reserve.assert_not_awaited()
+    refund.assert_not_awaited()
+    assert receipt_file(receipt).exists()
+    assert not output.exists()
+    return pending.value
+
+
+@pytest.mark.asyncio
+async def test_newapi_redelivery_preserves_credits_when_receipt_route_changed(
+    monkeypatch, tmp_path
+):
+    from novelvideo.generators import video_generator as module
+
+    receipt = receipt_ref(tmp_path, "accepted")
+    output = tmp_path / "video.mp4"
+    await _accept_freezone_job_then_lose_the_worker(monkeypatch, module, receipt, output)
+
+    pending = await _redeliver_freezone_job(
+        monkeypatch, module, receipt, output, api_key="another-account-key"
+    )
+    assert pending.reason == "route_changed"
+    assert pending.reservation_id == ""
+
+
+@pytest.mark.parametrize(
+    ("corrupt", "released"),
+    [
+        pytest.param(lambda data: "{not json", [], id="invalid-json"),
+        pytest.param(lambda data: "[]", [], id="not-an-object"),
+        pytest.param(lambda data: {"route": data["route"]}, [], id="only-route"),
+        pytest.param(
+            lambda data: {k: v for k, v in data.items() if k != "task_id"},
+            ["original-reservation"],
+            id="missing-task-id",
+        ),
+        pytest.param(
+            lambda data: {**data, "task_id": ""}, ["original-reservation"], id="empty-task-id"
+        ),
+        pytest.param(
+            lambda data: {k: v for k, v in data.items() if k != "route"},
+            ["original-reservation"],
+            id="missing-route",
+        ),
+        pytest.param(
+            lambda data: {k: v for k, v in data.items() if k != "reservation_id"},
+            [],
+            id="missing-reservation",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_newapi_redelivery_preserves_evidence_when_receipt_is_corrupt(
+    monkeypatch, tmp_path, corrupt, released
+):
+    import json
+
+    from novelvideo.generators import video_generator as module
+
+    receipt = receipt_ref(tmp_path, "accepted")
+    output = tmp_path / "video.mp4"
+    await _accept_freezone_job_then_lose_the_worker(monkeypatch, module, receipt, output)
+    content = corrupt(json.loads(receipt_file(receipt).read_text()))
+    receipt_file(receipt).write_text(content if isinstance(content, str) else json.dumps(content))
+
+    pending = await _redeliver_freezone_job(
+        monkeypatch, module, receipt, output, api_key="test-key"
+    )
+    assert pending.reason in {"unreadable_receipt", "invalid_receipt", "route_changed"}
+    assert pending.reservation_id == (
+        released[0] if released and pending.reason != "route_changed" else ""
+    )
+
+
+@pytest.mark.asyncio
+async def test_freezone_video_lost_response_stops_duplicate_submit_and_preserves_credit(
+    monkeypatch, tmp_path
+):
+    from unittest.mock import AsyncMock
+    from novelvideo.generators import video_generator as module
+
+    generator = module.NewApiVideoGenerator(
+        api_key="test", endpoint="https://gateway.invalid/v1", model="video-model"
+    )
+    submit = AsyncMock(side_effect=TimeoutError("response lost"))
+    reserve = AsyncMock(return_value="reservation")
+    refund = AsyncMock()
+    monkeypatch.setattr(generator, "_post_json", submit)
+    monkeypatch.setattr(module, "_reserve_video_model_call", reserve)
+    monkeypatch.setattr(module, "_refund_video_model_call", refund)
+    kwargs = dict(
+        image_path=None,
+        prompt="cup",
+        output_path=str(tmp_path / "cup.mp4"),
+        accepted_job_receipt=receipt_ref(tmp_path, "job"),
+    )
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="VIDEO_SUBMISSION_UNKNOWN"):
+            await generator.generate(**kwargs)
+    submit.assert_awaited_once()
+    reserve.assert_awaited_once()
+    refund.assert_not_awaited()

@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -31,9 +31,15 @@ PRODUCT_TASK_TYPES = {
     "workflow_generate": "freezone_agent_workflow_generate",
     "recipe_generate": "freezone_agent_recipe_generate",
 }
+
+
+def agent_product_price_key(kind: str) -> str:
+    return f"freezone.agent.{kind}"
+
+
 AGENT_PRODUCT_PRICE_REFERENCE = tuple(
     {
-        "key": f"freezone.agent.{kind}",
+        "key": agent_product_price_key(kind),
         "label": label,
         "billing": "admin_configured",
         "reference_display": "由管理员配置，可显式设为免费",
@@ -46,6 +52,11 @@ AGENT_PRODUCT_PRICE_REFERENCE = tuple(
         ("recipe_generate", "Recipe 定义生成"),
     )
 )
+# Kinds whose product only an Agent turn produces: the server records their
+# model evidence when it observes the turn's result tool call, so no evidence
+# means the Agent did no work. Result kinds wait on an external provider and
+# may have incurred cost without such evidence.
+AGENT_TURN_PRODUCT_KINDS = frozenset({"workflow_generate", "recipe_generate"})
 PENDING_STATUSES = {"admitting", "reserved", "running", "accepted", "submitted"}
 TERMINAL_STATUSES = {"delivered", "failed", "cancelled"}
 OPERATION_ID_RE = re.compile(r"^agent_product_[a-zA-Z0-9_-]{1,96}$")
@@ -87,6 +98,32 @@ def is_recipe_compile_receipt(
         and isinstance(content, str)
         and bool(content.strip())
     )
+
+
+def workflow_result_attempt_required(operation_id: str) -> dict[str, Any]:
+    """Tell workflow callers how to recover from an undelivered terminal operation."""
+    code = "workflow_result_generation_attempt_required"
+    return {
+        "ok": False,
+        "status": code,
+        "code": code,
+        "error": "The workflow_result operation is already terminal.",
+        "message": (
+            "Call freezone_begin_agent_product_generation with a new "
+            "generation_session_id, then submit the draft with its new operation_id."
+        ),
+        "operation_id": operation_id,
+        "retryable": False,
+        "next_action": "begin_workflow_result_generation",
+    }
+
+
+class AgentProductOperationTerminal(ValueError):
+    """Model evidence cannot be added to a terminal operation."""
+
+    def __init__(self, status: str) -> None:
+        self.status = status
+        super().__init__("agent product operation is already terminal")
 
 
 class AgentProductSettlementPending(RuntimeError):
@@ -286,17 +323,39 @@ def create_agent_product_operation(
 
 
 def read_agent_product_operation(
-    *, project_dir: Path, operation_id: str
+    *,
+    project_dir: Path,
+    operation_id: str,
+    connection: sqlite3.Connection | None = None,
 ) -> dict[str, Any] | None:
     clean_id = str(operation_id or "").strip()
     if not OPERATION_ID_RE.match(clean_id):
         raise ValueError("invalid agent product operation id")
-    with _connect(project_dir) as conn:
+    with (nullcontext(connection) if connection is not None else _connect(project_dir)) as conn:
         row = conn.execute(
             "SELECT * FROM freezone_agent_product_operations WHERE operation_id = ?",
             (clean_id,),
         ).fetchone()
     return _payload(row) if row is not None else None
+
+
+def list_undelivered_agent_product_operations(
+    *, project_dir: Path, operation_ids: list[str]
+) -> list[dict[str, Any]]:
+    """Return those of the given operations that ended failed or cancelled."""
+    ids = sorted({str(item or "").strip() for item in operation_ids} - {""})
+    operations: list[dict[str, Any]] = []
+    with _connect(project_dir) as conn:
+        for offset in range(0, len(ids), 500):
+            batch = ids[offset : offset + 500]
+            rows = conn.execute(
+                "SELECT * FROM freezone_agent_product_operations "
+                "WHERE status IN ('failed', 'cancelled') "
+                f"AND operation_id IN ({','.join('?' for _ in batch)})",
+                batch,
+            ).fetchall()
+            operations.extend(_payload(row) for row in rows)
+    return operations
 
 
 def list_agent_product_operations_for_session(
@@ -401,10 +460,11 @@ def bind_agent_product_model_execution(
             raise ValueError("agent product operation not found")
         payload = _payload(current)
         if payload["status"] in TERMINAL_STATUSES:
-            raise ValueError("agent product operation is already terminal")
+            raise AgentProductOperationTerminal(payload["status"])
         existing = payload["model_evidence"]
         if existing:
-            if existing != evidence:
+            # A replay observes the same execution at a different time.
+            if existing != {**evidence, "executed_at": existing.get("executed_at")}:
                 raise ValueError(
                     "agent product operation is bound to another model execution"
                 )
@@ -512,12 +572,28 @@ def finish_agent_product_operation(
     result_ref: dict[str, Any] | None = None,
     server_recipe_compile: bool = False,
     server_recipe_direct_audio: bool = False,
+    keep_pending_if_model_executed: bool = False,
+    workflow_attempt: dict[str, str] | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> dict[str, Any]:
+    """Write an operation outcome in one transaction.
+
+    With ``keep_pending_if_model_executed``, a cancelled/failed outcome is not
+    written when the operation already holds model execution evidence; the
+    operation stays pending and ``AgentProductSettlementPending`` is raised so
+    the caller keeps the reservation for reconciliation. The check runs inside
+    the write transaction, so evidence recorded after the caller's own read is
+    still seen.
+
+    Workflow draft delivery may supply its authenticated tool attempt and share
+    the caller's transaction with the draft insert.
+    """
     status = str(outcome or "").strip()
     if status not in PENDING_STATUSES | TERMINAL_STATUSES:
         raise ValueError("invalid agent product operation outcome")
-    with _connect(project_dir) as conn:
-        conn.execute("BEGIN IMMEDIATE")
+    with (nullcontext(connection) if connection is not None else _connect(project_dir)) as conn:
+        if connection is None:
+            conn.execute("BEGIN IMMEDIATE")
         current = conn.execute(
             "SELECT * FROM freezone_agent_product_operations WHERE operation_id = ?",
             (operation_id,),
@@ -550,6 +626,30 @@ def finish_agent_product_operation(
                 )
             return payload
         evidence = payload["model_evidence"]
+        if workflow_attempt is not None:
+            if (
+                payload["product_kind"] != "workflow_result"
+                or status != "delivered"
+                or result.get("kind") != "workflow_draft"
+            ):
+                raise ValueError("workflow tool attempt requires workflow draft delivery")
+            call_id = workflow_attempt["id"]
+            turn_id = workflow_attempt["turn_id"]
+            evidence = {
+                "model_call_id": f"agent-turn:{turn_id}:workflow-tool:{call_id}",
+                "tool_call_id": call_id,
+                "turn_id": turn_id,
+                "executed_at": time.time(),
+                "source": "hosted_workflow_tool",
+            }
+        if (
+            keep_pending_if_model_executed
+            and status in {"cancelled", "failed"}
+            and evidence.get("model_call_id")
+        ):
+            raise AgentProductSettlementPending(
+                operation_id=operation_id, status=payload["status"]
+            )
         if status == "delivered":
             if (
                 not recipe_delivery
@@ -599,6 +699,88 @@ def finish_agent_product_operation(
     return _payload(row)
 
 
+def workflow_operation_matches(ctx, run, action, operation) -> bool:
+    if not operation or operation.get("project_id") != ctx.project_id:
+        return False
+    ref = operation.get("result_ref") or {}
+    metadata = operation.get("metadata") or {}
+    return (
+        operation.get("operation_id") == action.get("product_operation_id")
+        and operation.get("canvas_id") == run["canvas_id"]
+        and operation.get("product_kind") == "recipe_result"
+        and operation.get("task_type") == PRODUCT_TASK_TYPES["recipe_result"]
+        and (not operation.get("artifact_id") or operation["artifact_id"] == action["node_id"])
+        and (not metadata.get("workflow_run_id") or metadata["workflow_run_id"] == run["run_id"])
+        and (not ref.get("workflow_run_id") or ref["workflow_run_id"] == run["run_id"])
+        and (not ref.get("node_id") or ref["node_id"] == action["node_id"])
+    )
+
+
+def matched_product_task(ctx, operation, task) -> bool:
+    return bool(
+        operation and task and operation.get("project_id") == ctx.project_id
+        and operation.get("task_id") and getattr(task, "task_id", None) == operation["task_id"]
+        and getattr(task, "project_id", ctx.project_id) in ("", ctx.project_id)
+        and getattr(task, "scope", operation["operation_id"]) in (None, "", operation["operation_id"])
+        and getattr(task, "task_type", operation["task_type"]) == operation["task_type"]
+    )
+
+
+async def product_reservation(ctx, operation, task, manager) -> str | None:
+    """Return a verified reservation, an authoritative no-charge decision, or None to retry."""
+    from novelvideo.freezone.workflow_diagnostics import log_workflow_error
+    from novelvideo.ports import get_usage_meter
+    from novelvideo.ports.usage import VerifiedTaskSettlementIdentity
+
+    meta = task.metadata or {}
+    saved = meta.get("feature_credit_reservation_id") or meta.get("feature_credit_charge_id")
+    if saved:
+        return str(saved)
+    if meta.get("feature_credit_applicability") == "not_applicable":
+        return ""
+    try:
+        resolution = await get_usage_meter().resolve_feature_credit_reservation(
+            VerifiedTaskSettlementIdentity(
+                root_task_id=operation.get("root_task_id") or task.task_id, project_id=ctx.project_id,
+                requester_user_id=getattr(task, "requester_user_id", ""),
+                task_type=operation["task_type"], episode=getattr(task, "episode", 0),
+                beat_num=getattr(task, "beat_num", None), scope=operation["operation_id"],
+                feature_key=meta.get("billing_feature_key") or "",
+            )
+        )
+        if resolution.outcome == "not_applicable":
+            return ""
+        if resolution.outcome == "resolved" and resolution.reservation_id and manager.update_task_metadata_for_project(
+            ctx, operation["task_type"], 0, scope=operation["operation_id"], expected_task_id=task.task_id,
+            metadata={"feature_credit_reservation_id":resolution.reservation_id},
+        ):
+            return resolution.reservation_id
+        raise ValueError("reservation ownership is unresolved")
+    except Exception as exc:
+        log_workflow_error("resolve_product_reservation", exc, include_message=False)
+        return None
+
+
+def product_settlement_complete(operation, task) -> bool:
+    metadata = task.metadata or {}
+    reservation = metadata.get("feature_credit_reservation_id") or metadata.get("feature_credit_charge_id")
+    if operation["status"] == "delivered":
+        ref = operation.get("result_ref") or {}
+        return bool(ref.get("id") and ref.get("kind") and task.status == "completed" and (
+            (reservation and metadata.get("feature_credit_confirmed_reservation_id") == reservation
+             and metadata.get("feature_credit_confirm_state") == "completed")
+            or (not reservation and metadata.get("feature_credit_applicability") == "not_applicable"
+                and metadata.get("settlement_status") in {"reconciled", "not_applicable"})
+        ))
+    expected_state = operation["status"]
+    return bool(expected_state in {"failed", "cancelled"} and task.status == expected_state and (
+        (reservation and metadata.get("feature_credit_refunded_reservation_id") == reservation
+         and metadata.get("settlement_status") == "refunded")
+        or (not reservation and metadata.get("feature_credit_applicability") == "not_applicable"
+            and metadata.get("settlement_status") == "not_applicable")
+    ))
+
+
 async def terminalize_undelivered_agent_product_task(
     *, ctx: Any, operation: dict[str, Any]
 ) -> None:
@@ -618,18 +800,16 @@ async def terminalize_undelivered_agent_product_task(
         return
     manager = get_task_manager()
     task = manager.get_task_for_project(ctx, task_type, 0, scope=operation_id)
-    if (
-        task is None
-        or task.task_id != expected_task_id
-        or task.status in {"completed", "failed", "cancelled"}
-    ):
+    if not matched_product_task(ctx, operation, task) or product_settlement_complete(operation, task):
         return
     metadata = task.metadata if isinstance(task.metadata, dict) else {}
-    reservation_id = str(
-        metadata.get("feature_credit_reservation_id")
-        or metadata.get("feature_credit_charge_id")
-        or ""
-    ).strip()
+    if task.status == "completed" or metadata.get("settlement_status") == "refund_conflict":
+        return  # Conflicting terminal receipts require manual resolution.
+    if task.status in {"failed", "cancelled"} and task.status != outcome:
+        return
+    reservation_id = await product_reservation(ctx, operation, task, manager)
+    if reservation_id is None:
+        return
     settlement_status = "not_applicable"
     if reservation_id:
         settlement = await refund_undelivered_feature_credit_reservation(
@@ -642,14 +822,35 @@ async def terminalize_undelivered_agent_product_task(
         )
         settlement_status = (
             "refunded"
-            if settlement.accepted
-            else "refund_pending" if settlement.retryable else "refund_conflict"
+            if settlement.completed
+            else "refund_pending" if settlement.accepted or settlement.retryable else "refund_conflict"
         )
     task_metadata = {
         "operation_status": outcome,
         "settlement_status": settlement_status,
         "error_code": None,
     }
+    if not reservation_id:
+        task_metadata["feature_credit_applicability"] = "not_applicable"
+    if settlement_status == "refunded":
+        task_metadata["feature_credit_refunded_reservation_id"] = reservation_id
+    if task.status in {"failed", "cancelled"}:
+        manager.update_task_metadata_for_project(
+            ctx, task_type, 0, scope=operation_id, metadata=task_metadata, expected_task_id=expected_task_id,
+        )
+        return
+    if settlement_status == "refund_pending":
+        # Closing the task would end the retries: this function skips closed
+        # tasks. Leave it open so the next call attempts the refund again.
+        manager.update_task_metadata_for_project(
+            ctx,
+            task_type,
+            0,
+            scope=operation_id,
+            metadata=task_metadata,
+            expected_task_id=expected_task_id,
+        )
+        return
     if outcome == "cancelled":
         manager.update_progress_for_project(
             ctx,

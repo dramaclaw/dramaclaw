@@ -14,14 +14,16 @@
 - worker 死亡不影响结果获取
 """
 
+import asyncio
 import json
 import logging
 import os
 import sqlite3
 import threading
+import time
 import uuid
 from collections.abc import Iterable
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -47,10 +49,19 @@ from novelvideo.task_identity import (
     task_scope_from_key,
     task_state_key,
 )
+from novelvideo.task_owner import owner_alive
 
 logger = logging.getLogger(__name__)
 
 ACTIVE_PROJECT_TASK_STATUSES = {"submitting", "queued", "running"}
+# These tasks wait for the generation tasks they submit, without occupying their lanes.
+LANE_EXEMPT_TASK_TYPES = frozenset({
+    "freezone_agent_workflow_result",
+    "freezone_agent_recipe_result",
+    "freezone_agent_workflow_generate",
+    "freezone_agent_recipe_generate",
+    "freezone_workflow_drive",
+})
 TASK_READ_BATCH_SIZE = 200
 # Exclude potentially large log payloads for workflow reconciliation.
 TASK_SNAPSHOT_COLUMNS = (
@@ -159,15 +170,6 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-# inline 后端的 worker 与 API 同进程:早于本进程启动仍标记 ACTIVE 的
-# inline 任务必然已中断(见 _sweep_interrupted_inline_tasks_once)。
-_PROCESS_STARTED_AT = utc_now_iso()
-if "." not in _PROCESS_STARTED_AT:
-    # isoformat 在整秒时省略小数位;同秒内 "...:56Z" 字典序大于 "...:56.4Z",
-    # 会把启动后同秒更新的活任务误判为过期,补齐小数位消除该反转。
-    _PROCESS_STARTED_AT = _PROCESS_STARTED_AT.replace("Z", ".000000Z")
-
-
 def parse_task_timestamp(value: str | None) -> datetime | None:
     text = str(value or "").strip()
     if not text:
@@ -268,10 +270,11 @@ class TaskStateManager:
 
     MAX_LOGS = 100  # 保留最近 100 条日志
     COMPLETED_TTL = 3600  # 完成后保留 1 小时
+    SWEEP_INTERVAL_SECONDS = 2.0
 
     def __init__(self) -> None:
-        # 僵尸清扫按库只跑一次(见 _sweep_interrupted_inline_tasks_once)
-        self._swept_dbs: set[str] = set()
+        # 每个库独立节流，持续回收在本进程存活期间退出的 owner。
+        self._last_sweep_at: dict[str, float] = {}
         self._sweep_db_locks: dict[str, threading.Lock] = {}
         self._sweep_lock = threading.Lock()
     STARTING_TIMEOUT = _env_int(
@@ -399,7 +402,7 @@ class TaskStateManager:
         # journal-mode transition or execute DDL.
         configure_sqlite_connection(conn, set_journal_mode=False)
         if not skip_auto_sweep:
-            self._sweep_interrupted_inline_tasks_once(conn, db_path)
+            self._sweep_stale_tasks_throttled(conn, db_path)
         try:
             yield conn
             conn.commit()
@@ -687,7 +690,7 @@ class TaskStateManager:
                 if project_lane_limit is _PROJECT_LANE_LIMIT_UNSET
                 else project_lane_limit
             )
-            if limit is not None:
+            if task_type not in LANE_EXEMPT_TASK_TYPES and limit is not None:
                 active = self._count_active_project_tasks_on_connection(
                     conn,
                     project_id=ctx.project_id,
@@ -702,7 +705,7 @@ class TaskStateManager:
                     )
 
             user_limit = project_user_lane_active_limit(normalized_queue_kind)
-            if user_limit is not None:
+            if task_type not in LANE_EXEMPT_TASK_TYPES and user_limit is not None:
                 user_active = self._count_active_project_tasks_on_connection(
                     conn,
                     project_id=ctx.project_id,
@@ -757,6 +760,7 @@ class TaskStateManager:
         scope: str | None = None,
         expected_task_id: str,
         metadata: dict | None = None,
+        immutable_metadata_keys: tuple[str, ...] = (),
     ) -> bool:
         """Atomically move one queued task into ``running``.
 
@@ -782,7 +786,19 @@ class TaskStateManager:
             state = self._row_to_state(row)
             if state.task_id != expected_task_id:
                 return False
+            # Bind verified replay identity before any worker can dispatch. The
+            # same SQLite transaction fences first deliveries and stale replays.
+            identity = {key: metadata[key] for key in immutable_metadata_keys}
+            previous = state.metadata or {}
+            if any(
+                key in previous and previous[key] != value
+                for key, value in identity.items()
+            ):
+                return False
             if state.status == "running":
+                if any(key not in previous for key in identity):
+                    state.metadata = self._merge_task_metadata(previous, identity)
+                    self._save_on_connection(conn, task_key, state, None)
                 return True
             if state.status not in {"submitting", "queued"}:
                 return False
@@ -904,15 +920,20 @@ class TaskStateManager:
         predicates = ["project_id = ?"]
         params: list[str] = [project_id]
         if queue_kind is not None:
+            queue_kind = normalize_queue_kind(queue_kind)
             predicates.append("queue_kind = ?")
-            params.append(normalize_queue_kind(queue_kind))
-            # These tasks only wait for externally produced delivery receipts.
-            # Counting them as generation slots makes a workflow block itself
-            # before the node that produces those receipts can start.
+            params.append(queue_kind)
+            excluded = ",".join("?" for _ in LANE_EXEMPT_TASK_TYPES)
+            predicates.append(f"task_type NOT IN ({excluded})")
+            params.extend(LANE_EXEMPT_TASK_TYPES)
+        if queue_kind == "video":
+            # A parked provider order remains visible and deduplicated, while
+            # the finite project/user lane can serve another submission.
             predicates.append(
-                "task_type NOT IN ('freezone_agent_workflow_result', "
-                "'freezone_agent_recipe_result', 'freezone_agent_workflow_generate', "
-                "'freezone_agent_recipe_generate')"
+                "(CASE WHEN task_type IN ('freezone_video_gen','single_video') AND status = 'running' "
+                "AND json_valid(result_json) THEN COALESCE("
+                "json_extract(result_json, '$.task_metadata.error_code'), '') "
+                "ELSE '' END != 'VIDEO_SUBMISSION_UNKNOWN')"
             )
         if requester_user_id is not None:
             predicates.append("requester_user_id = ?")
@@ -1396,83 +1417,201 @@ class TaskStateManager:
             return None
         return self._row_to_state(row)
 
-    # celery/EE worker 独立于本进程,判不了「早于进程启动即已中断」,只能按
+    # celery/EE worker 不持有 inline owner 锁，只能按
     # TTL 收:40min = task_time_limit 35min(EE celery_app.py 的 celery 配置)
     # + 5min 余量。超过它仍未更新的在途行,worker 已被硬超时杀掉。
     CELERY_STALE_TTL = 40 * 60
 
+    @staticmethod
+    def _preserve_stale_video_submission(conn, row, now: str) -> bool:
+        if row["task_type"] not in {"freezone_video_gen", "single_video"} or row["status"] != "running":
+            return False
+        result = json.loads(row["result_json"])
+        metadata = result.get("task_metadata") if isinstance(result, dict) else None
+        if not isinstance(metadata, dict):
+            return False
+        if metadata.get("settlement_status") == "awaiting_reconciliation":
+            return True
+        if not metadata.get("video_recovery_digest"):
+            return False
+        job_id = project_task_scope_from_key(
+            row["task_key"],
+            task_type=row["task_type"],
+            project_id=row["project_id"],
+            episode=row["episode"],
+            beat_num=row["beat_num"],
+        )
+        if row["task_type"] == "single_video" and row["beat_num"] is not None:
+            from novelvideo.freezone.video_submission import single_video_job_id
+
+            job_id = single_video_job_id(row["task_id"], row["episode"], row["beat_num"])
+        if not job_id or Path(job_id).name != job_id:
+            return False
+        from types import SimpleNamespace
+
+        from novelvideo.ports import get_video_receipt_store
+
+        db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
+        scope = SimpleNamespace(
+            project_id=row["project_id"], state_dir=Path(db_file).parent
+        )
+        try:
+            if not get_video_receipt_store().exists(scope, job_id):
+                return False
+        except Exception as exc:
+            logger.warning(
+                "Deferring stale video task: receipt lookup failed for job_id=%s task_key=%s (%s)",
+                job_id, row["task_key"], type(exc).__name__,
+            )
+            return True
+        # The worker died after creating a durable dispatch intent and before
+        # publishing its wait state. Retain the order for the reconciliation owner.
+        conn.execute(
+            "UPDATE task_states SET updated_at = ?, current_task = ?, "
+            "result_json = json_set(result_json, '$.task_metadata.error_code', ?, "
+            "'$.task_metadata.operation_status', ?, '$.task_metadata.operation_id', ?, "
+            "'$.task_metadata.settlement_status', ?, '$.task_metadata.current_task_message', NULL) "
+            "WHERE task_key = ? AND task_id = ? AND status = 'running' AND updated_at = ?",
+            (
+                now,
+                "正在核对视频生成结果，无需重复提交",
+                "VIDEO_SUBMISSION_UNKNOWN",
+                "submission_unknown",
+                job_id,
+                "awaiting_reconciliation",
+                row["task_key"],
+                row["task_id"],
+                row["updated_at"],
+            ),
+        )
+        return True
+
     def _sweep_stale_tasks_on_connection(self, conn) -> int | None:
         """把不可能仍在执行的 ACTIVE 任务落为 failed(僵尸回收),两条轴:
 
-        - inline:worker 随 API 进程消亡,早于本进程启动的必然已中断;
+        - inline:owner 进程的文件锁已释放，任务必然已中断;
         - celery/EE:worker 独立于本进程,按 CELERY_STALE_TTL 判(见其注释)。
 
         两条轴按 backend 标记互斥,彼此不外溢。
-        时间戳按字符串比较:两侧均为 utc_now_iso 产物且保证含小数位。
+        celery 时间戳按字符串比较，两侧均为 UTC 且保证含小数位。
         """
         now = utc_now_iso()
         celery_stale_before = (
             datetime.now(timezone.utc) - timedelta(seconds=self.CELERY_STALE_TTL)
         ).isoformat().replace("+00:00", "Z")
         if "." not in celery_stale_before:
-            # 同 _PROCESS_STARTED_AT 的补位:整秒时 isoformat 省略小数位,
+            # 整秒时 isoformat 省略小数位，补齐后才能按字符串比较，
             # "...:56Z" 字典序大于 "...:56.4Z",会多扫掉同秒内的活任务。
             celery_stale_before = celery_stale_before.replace("Z", ".000000Z")
         try:
-            inline_result = conn.execute(
-                "UPDATE task_states SET status = 'failed', "
-                "error = COALESCE(NULLIF(error, ''), ?), "
-                "completed_at = ?, updated_at = ?, expires_at = ? "
-                "WHERE status IN ('submitting', 'queued', 'running') "
-                "AND updated_at < ? "
+            inline_rows = conn.execute(
+                "SELECT *, "
+                "json_extract(result_json, '$.task_metadata.owner') AS owner "
+                "FROM task_states WHERE status IN ('submitting', 'queued', 'running') "
                 "AND json_valid(result_json) "
-                "AND json_extract(result_json, '$.task_metadata.backend') = 'inline'",
-                (
-                    "服务重启,任务已中断,请重新发起",
-                    now,
-                    now,
-                    compute_expiry(self.COMPLETED_TTL),
-                    _PROCESS_STARTED_AT,
-                ),
-            )
-            celery_result = conn.execute(
-                "UPDATE task_states SET status = 'failed', "
-                "error = COALESCE(NULLIF(error, ''), ?), "
-                "completed_at = ?, updated_at = ?, expires_at = ? "
+                "AND json_extract(result_json, '$.task_metadata.backend') = 'inline'"
+            ).fetchall()
+            claimed_inline_rows = []
+            for row in inline_rows:
+                try:
+                    owner = json.loads(row["owner"])
+                except (TypeError, ValueError):
+                    owner = None
+                if owner_alive(
+                    owner
+                ) is not False or self._preserve_stale_video_submission(conn, row, now):
+                    continue
+                result = conn.execute(
+                    "UPDATE task_states SET status = 'failed', "
+                    "error = COALESCE(NULLIF(error, ''), ?), "
+                    "completed_at = ?, updated_at = ?, expires_at = ? "
+                    "WHERE task_key = ? AND task_id = ? "
+                    "AND updated_at = ? AND status IN ('submitting', 'queued', 'running')",
+                    (
+                        "执行该任务的服务进程已退出,任务已中断,请重新发起",
+                        now,
+                        now,
+                        compute_expiry(self.COMPLETED_TTL),
+                        row["task_key"],
+                        row["task_id"],
+                        row["updated_at"],
+                    ),
+                )
+                if result.rowcount == 1:
+                    claimed_inline_rows.append(row)
+            celery_rows = conn.execute(
+                "SELECT task_key, task_id, task_type, status, updated_at, result_json, project_id, episode, beat_num FROM task_states "
                 "WHERE status IN ('submitting', 'queued', 'running') "
                 "AND updated_at < ? "
                 "AND json_valid(result_json) "
                 "AND json_extract(result_json, '$.task_metadata.backend') = 'celery'",
-                (
-                    "任务超时未更新,worker 已中断,请重新发起",
-                    now,
-                    now,
-                    compute_expiry(self.COMPLETED_TTL),
-                    celery_stale_before,
-                ),
-            )
-            conn.commit()
+                (celery_stale_before,),
+            ).fetchall()
+            celery_changed = 0
+            for row in celery_rows:
+                if self._preserve_stale_video_submission(conn, row, now):
+                    continue
+                result = conn.execute(
+                    "UPDATE task_states SET status = 'failed', "
+                    "error = COALESCE(NULLIF(error, ''), ?), "
+                    "completed_at = ?, updated_at = ?, expires_at = ? "
+                    "WHERE task_key = ? AND task_id = ? "
+                    "AND status IN ('submitting', 'queued', 'running') "
+                    "AND updated_at < ? "
+                    "AND json_valid(result_json) "
+                    "AND json_extract(result_json, '$.task_metadata.backend') = 'celery'",
+                    (
+                        "任务超时未更新,worker 已中断,请重新发起",
+                        now,
+                        now,
+                        compute_expiry(self.COMPLETED_TTL),
+                        row["task_key"],
+                        row["task_id"],
+                        celery_stale_before,
+                    ),
+                )
+                celery_changed += result.rowcount
+            if conn.in_transaction:
+                conn.commit()
         except sqlite3.OperationalError as exc:
             conn.rollback()
             logger.warning("stale task sweep skipped: %s", exc)
             return None
-        return inline_result.rowcount + celery_result.rowcount
+        if claimed_inline_rows:
+            from novelvideo.task_backend.run_core import release_interrupted_inline_task_reservation
 
-    def _sweep_interrupted_inline_tasks_once(self, conn, db_path: Path) -> None:
-        """普通连接首次打开每个 DB 时运行清扫，失败则留给下次连接重试。"""
+            async def release_claimed_reservations():
+                for row in claimed_inline_rows:
+                    await release_interrupted_inline_task_reservation(self._row_to_state(row))
+
+            thread = threading.Thread(target=lambda: asyncio.run(release_claimed_reservations()))
+            thread.start()
+            thread.join()
+        return len(claimed_inline_rows) + celery_changed
+
+    def _sweep_stale_tasks_throttled(self, conn, db_path: Path) -> None:
+        """普通连接按库定期清扫，失败则留给下次连接立即重试。"""
         key = str(db_path.resolve())
         with self._sweep_lock:
-            if key in self._swept_dbs:
+            last_sweep = self._last_sweep_at.get(key)
+            if (
+                last_sweep is not None
+                and time.monotonic() - last_sweep < self.SWEEP_INTERVAL_SECONDS
+            ):
                 return
             db_lock = self._sweep_db_locks.setdefault(key, threading.Lock())
         with db_lock:
             with self._sweep_lock:
-                if key in self._swept_dbs:
+                last_sweep = self._last_sweep_at.get(key)
+                if (
+                    last_sweep is not None
+                    and time.monotonic() - last_sweep < self.SWEEP_INTERVAL_SECONDS
+                ):
                     return
             changed = self._sweep_stale_tasks_on_connection(conn)
             if changed is not None:
                 with self._sweep_lock:
-                    self._swept_dbs.add(key)
+                    self._last_sweep_at[key] = time.monotonic()
 
     def sweep_stale_tasks_for_project(self, ctx: ProjectContext) -> int | None:
         """显式、可重复地清扫项目 DB 中已失联的在途任务。"""
@@ -1621,7 +1760,7 @@ class TaskStateManager:
     def count_active_tasks_for_project(self, ctx: ProjectContext) -> int:
         try:
             with self._connect_context(ctx) as conn:
-                    return self._count_active_project_tasks_on_connection(
+                return self._count_active_project_tasks_on_connection(
                     conn,
                     project_id=ctx.project_id,
                 )
@@ -1822,6 +1961,42 @@ class TaskStateManager:
                 expires_at,
             ),
         )
+
+
+def read_task_failure_details(manager, ctx: ProjectContext, task_keys: list[str]) -> dict:
+    """Read only the fields consumed by workflow failure summaries."""
+    if type(manager) is not TaskStateManager:
+        # Extension backends own their storage and the existing batch-read contract.
+        tasks = manager.get_tasks_for_project(ctx, task_keys, include_logs=False)
+        return {
+            key: {"error": task.error, "metadata": task.metadata} for key, task in tasks.items()
+        }
+
+    require_project_home_node(ctx, operation="read project task failure details")
+    path = get_project_task_db_path_for_context(ctx)
+    if not path.is_file():
+        return {}
+    details = {}
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='task_states'").fetchone():
+            return {}
+        for offset in range(0, len(task_keys), TASK_READ_BATCH_SIZE):
+            batch = task_keys[offset:offset + TASK_READ_BATCH_SIZE]
+            placeholders = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"""SELECT task_key, error, expires_at,
+                           json_extract(result_json, '$.task_metadata')
+                      FROM task_states
+                     WHERE project_id = ? AND task_key IN ({placeholders})""",
+                [ctx.project_id, *batch],
+            )
+            for key, error, expires, metadata in rows:
+                if not manager._is_expired(expires):
+                    details[key] = {
+                        "error": error,
+                        "metadata": json.loads(metadata) if metadata else {},
+                    }
+    return details
 
 
 # 全局单例

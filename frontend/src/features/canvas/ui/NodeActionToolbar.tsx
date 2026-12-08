@@ -121,11 +121,8 @@ import { useCanvasProjectionStatus } from "@/features/freezone/projectionStatusS
 import { preloadMatteWorker } from "@/features/canvas/application/matteClient";
 import { matteImage } from "@/features/canvas/application/matteImage";
 import { downloadAudioAs } from "@/features/canvas/application/audioDownload";
-import {
-  createVideoUpscaleResultNode,
-  VIDEO_UPSCALE_RESOLUTIONS,
-  VIDEO_UPSCALE_RESOLUTION_LABEL,
-} from "@/features/canvas/application/videoUpscale";
+import { VIDEO_UPSCALE_RESOLUTIONS, VIDEO_UPSCALE_RESOLUTION_LABEL } from "@/features/canvas/domain/videoUpscaleResolutions";
+import { createVideoUpscaleResultNode } from "@/features/canvas/application/videoUpscale";
 import type { FreezoneVideoUpscaleResolution } from "@/api/ops";
 import { getNodeToolPlugins } from "@/features/canvas/tools";
 import type { ToolIconKey } from "@/features/canvas/tools";
@@ -2887,6 +2884,21 @@ export const NodeActionToolbar = memo(
                     >
                       <Unlink2 className="h-3.5 w-3.5" />
                       {t("nodeToolbar.ungroup")}
+                    </UiChipButton>
+                  )}
+                  {isUngroupableGroup && (
+                    // 删除整组：组框连同里面的节点一起删，可 Ctrl+Z 撤销。
+                    <UiChipButton
+                      key="group-delete"
+                      className={`${TOOLBAR_TEXT_BUTTON_CLASS} hover:!border-red-400/60 hover:!bg-red-500/20 hover:!text-red-200`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        closeDownloadMenu();
+                        useCanvasStore.getState().deleteNodes([nodeId]);
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("nodeToolbar.deleteGroup")}
                     </UiChipButton>
                   )}
                 </>

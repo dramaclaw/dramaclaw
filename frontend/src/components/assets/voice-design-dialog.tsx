@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { useCompositionSafeText } from "@/hooks/use-composition-safe-text";
 import { formatAudioClock } from "@/components/ui/audio-preview-player";
 import {
   Select,
@@ -42,6 +44,7 @@ import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
 import { VoiceDesignRetentionHint } from "@/components/assets/voice-design-history";
 import { VoicePreview } from "@/components/assets/voice-design-preview";
 import { queryKeys } from "@/lib/query-keys";
+import { isCeRuntime } from "@/lib/runtime-config";
 import { matchesVoiceDesignModel } from "@/types/voice-design";
 import type {
   ExpectedVoiceSlot,
@@ -149,6 +152,19 @@ type Props = {
   target: VoiceDesignTarget;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 精简模式（画布音频节点快捷入口）：把说明性文字收进占位符或隐藏，只留必要输入。 */
+  compact?: boolean;
+  /** 内嵌模式：不开弹窗，直接渲染在宿主面板里（画布音频节点的「声线生成」页签）。 */
+  inline?: boolean;
+  /** 生成状态变化时通知宿主（画布节点据此在卡片里显示进度）。 */
+  onGeneratingChange?: (generating: boolean) => void;
+  /**
+   * 引用进音色描述的外部文本（画布上游文本节点）：不写进输入框，生成时拼在用户
+   * 输入之前，长度校验按拼接后计算。
+   */
+  referenceDescription?: string;
+  /** 描述输入框左上角的引用标记（如上游文本 chip），有引用时由宿主渲染。 */
+  descriptionAddon?: React.ReactNode;
 };
 export function VoiceDesignDialog(props: Props) {
   return (
@@ -169,6 +185,7 @@ function useVoiceDesignSession({
   target,
   open,
   onOpenChange,
+  referenceDescription,
 }: Props) {
   const qc = useQueryClient();
   const id = useId();
@@ -380,7 +397,10 @@ function useVoiceDesignSession({
     draft.generation.kind === "submitting" ||
     draft.generation.kind === "tracking";
   const uncertain = draft.generation.kind === "unresolved" || draft.generation.kind === "unknown";
-  const descriptionLength = Array.from(session.description.trim()).length;
+  const fullDescription = [referenceDescription?.trim(), session.description.trim()]
+    .filter(Boolean)
+    .join("\n");
+  const descriptionLength = Array.from(fullDescription).length;
   const previewLength = Array.from(session.previewText.trim()).length;
   const valid =
     descriptionLength > 0 &&
@@ -423,7 +443,7 @@ function useVoiceDesignSession({
       catalog_id: quote.data.model.catalog_id,
       config_digest: quote.data.model.config_digest,
       surface,
-      description: session.description.trim(),
+      description: fullDescription,
       preview_text: session.previewText.trim(),
       language: "zh",
     }, quote.data.model);
@@ -654,9 +674,32 @@ function useVoiceDesignSession({
     refreshTarget,
   };
 }
+function VoiceDraftField({
+  value, onCommit, multiline, ...props
+}: {
+  value: string;
+  onCommit: (next: string) => void;
+  multiline?: boolean;
+  id: string;
+  placeholder?: string;
+  className?: string;
+  disabled?: boolean;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
+}) {
+  const field = useCompositionSafeText(value, onCommit);
+  const Control = multiline ? Textarea : Input;
+  return <Control {...props} {...field} />;
+}
+
 function VoiceDesignSession(props: Props) {
   const { t } = useTranslation();
-  const { target, open, onOpenChange } = props;
+  const { target, open, onOpenChange, compact = false, inline = false } = props;
+  const Footer = inline ? InlineFooter : DialogFooter;
+  // 画布里（内嵌或画布弹窗）统一用画布的扁平输入样式。
+  const flat = inline || compact;
+  const labelClass = flat ? INLINE_LABEL_CLASS : undefined;
+  const fieldClass = flat ? INLINE_FIELD_CLASS : undefined;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [restartId, setRestartId] = useState<string | null>(null);
   const {
@@ -693,21 +736,25 @@ function VoiceDesignSession(props: Props) {
     refreshTarget,
   } = useVoiceDesignSession(props);
   const feedback = (message: string) => t(message, { defaultValue: message });
+  const onGeneratingChange = useRef(props.onGeneratingChange);
+  onGeneratingChange.current = props.onGeneratingChange;
+  useEffect(() => {
+    onGeneratingChange.current?.(generating);
+  }, [generating]);
+  useEffect(() => () => onGeneratingChange.current?.(false), []);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden bg-[var(--ui-surface-modal)] sm:max-w-xl"
-        overlayClassName="backdrop-blur-none supports-backdrop-filter:backdrop-blur-none"
-      >
-        <DialogHeader className="shrink-0">
-          <DialogTitle>{t("voiceDesign.title")}</DialogTitle>
-          <DialogDescription>
-            {t("voiceDesign.target", { target: target.label })}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="ui-scrollbar min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto pr-1">
+    <VoiceDesignShell
+      inline={inline}
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("voiceDesign.title")}
+      description={t("voiceDesign.target", { target: target.label })}
+      hideDescription={compact}
+      flat={flat}
+    >
+        <div className={inline ? "min-w-0 space-y-3" : "ui-scrollbar min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto pr-1"}>
           <div className="space-y-2">
-            <Label htmlFor={`${id}-model`}>{t("voiceDesign.model")}</Label>
+            <Label className={labelClass} htmlFor={`${id}-model`}>{t("voiceDesign.model")}</Label>
             <Select
               value={session.selectedCatalogId}
               disabled={selectionLocked || !models.data?.models.length}
@@ -718,7 +765,9 @@ function VoiceDesignSession(props: Props) {
               <SelectTrigger
                 id={`${id}-model`}
                 aria-label={t("voiceDesign.model")}
-                className="h-8 w-full rounded-[8px] border-white/10 bg-[var(--ui-surface-field)] px-3 text-xs font-normal shadow-none hover:bg-white/[0.04] dark:bg-[var(--ui-surface-field)]"
+                className={flat
+                  ? "h-9 w-full rounded-[10px] border-white/[0.08] bg-transparent px-3 text-[13px] font-normal shadow-none hover:border-white/[0.12] hover:bg-transparent dark:bg-transparent dark:hover:bg-transparent"
+                  : "h-8 w-full rounded-[8px] border-white/10 bg-[var(--ui-surface-field)] px-3 text-xs font-normal shadow-none hover:bg-white/[0.04] dark:bg-[var(--ui-surface-field)]"}
               >
                 <SelectValue>
                   {selectedModel?.label ??
@@ -735,13 +784,19 @@ function VoiceDesignSession(props: Props) {
               <SelectContent
                 align="start"
                 alignItemWithTrigger={false}
-                className="rounded-md border border-white/10 bg-popover p-1 shadow-xl shadow-black/20 ring-0"
+                // 可能嵌在 z-[100] 的音色选择弹窗里，菜单挂在 body 上，要压过弹窗遮罩才能点选。
+                positionerClassName="z-[110]"
+                className={flat
+                  ? "rounded-[10px] border border-white/10 bg-[#202024] p-1 text-text-dark shadow-[0_14px_34px_rgba(0,0,0,0.5)] ring-0"
+                  : "rounded-md border border-white/10 bg-popover p-1 shadow-xl shadow-black/20 ring-0"}
               >
                 {models.data?.models.map((model) => (
                   <SelectItem
                     key={model.catalog_id}
                     value={model.catalog_id}
-                    className="min-h-8 gap-2 rounded-sm px-2 py-1.5 text-xs focus:bg-white/8 focus:text-current"
+                    className={flat
+                      ? "min-h-8 gap-2 rounded-md px-2 py-1.5 text-[13px] focus:bg-white/[0.08] focus:text-current"
+                      : "min-h-8 gap-2 rounded-sm px-2 py-1.5 text-xs focus:bg-white/8 focus:text-current"}
                   >
                     {model.label}
                   </SelectItem>
@@ -750,7 +805,7 @@ function VoiceDesignSession(props: Props) {
             </Select>
             {models.isError ? (
               <p role="alert">{feedback(knownMessage(models.error))}</p>
-            ) : !selectedModel ? (
+            ) : compact ? null : !selectedModel ? (
               <p role="status">
                 {t(
                   models.isPending
@@ -766,65 +821,78 @@ function VoiceDesignSession(props: Props) {
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <Label htmlFor={`${id}-description`}>
+              <Label className={labelClass} htmlFor={`${id}-description`}>
                 {t("voiceDesign.description")}
               </Label>
               <span className="text-xs text-muted-foreground">
                 {descriptionLength}/500
               </span>
             </div>
-            <Textarea
+            <div className="relative">
+            {props.descriptionAddon && (
+              <div className="absolute left-2 top-2 z-10 flex items-center gap-1.5">
+                {props.descriptionAddon}
+              </div>
+            )}
+            <VoiceDraftField multiline
+              className={cn(fieldClass, props.descriptionAddon && "pt-11")}
               id={`${id}-description`}
               value={session.description}
-              onChange={(e) => patchInputs({ description: e.target.value })}
+              onCommit={(description) => patchInputs({ description })}
+              placeholder={compact ? t("voiceDesign.descriptionHint") : undefined}
               aria-describedby={`${id}-description-help`}
-              aria-invalid={descriptionLength === 0 || descriptionLength > 500}
+              aria-invalid={compact ? descriptionLength > 500 : descriptionLength === 0 || descriptionLength > 500}
             />
+            </div>
             <p
               id={`${id}-description-help`}
-              className="text-xs text-muted-foreground"
+              className={compact ? "sr-only" : "text-xs text-muted-foreground"}
             >
               {t("voiceDesign.descriptionHint")}
             </p>
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <Label htmlFor={`${id}-preview`}>
+              <Label className={labelClass} htmlFor={`${id}-preview`}>
                 {t("voiceDesign.previewText")}
               </Label>
               <span className="text-xs text-muted-foreground">
                 {previewLength}/60
               </span>
             </div>
-            <Textarea
+            <VoiceDraftField multiline
+              className={fieldClass}
               id={`${id}-preview`}
               value={session.previewText}
-              onChange={(e) => patchInputs({ previewText: e.target.value })}
+              onCommit={(previewText) => patchInputs({ previewText })}
+              placeholder={compact ? t("voiceDesign.previewHint") : undefined}
               aria-describedby={`${id}-preview-help`}
-              aria-invalid={previewLength < 15 || previewLength > 60}
+              aria-invalid={compact ? previewLength > 0 && (previewLength < 15 || previewLength > 60) : previewLength < 15 || previewLength > 60}
             />
             <p
               id={`${id}-preview-help`}
-              className="text-xs text-muted-foreground"
+              className={compact ? "sr-only" : "text-xs text-muted-foreground"}
             >
               {t("voiceDesign.previewHint")}
             </p>
           </div>
           {target.kind === "account" && (
             <div className="space-y-2">
-              <Label htmlFor={`${id}-name`}>{t("voiceDesign.name")}</Label>
-              <Input
+              <Label className={labelClass} htmlFor={`${id}-name`}>{t("voiceDesign.name")}</Label>
+              <VoiceDraftField
+                className={fieldClass}
                 id={`${id}-name`}
                 value={session.name}
                 disabled={saving}
-                onChange={(e) => {
-                  patchInputs({ name: e.target.value });
+                onCommit={(name) => {
+                  patchInputs({ name });
                   patch({ save: { kind: "idle" } });
                 }}
               />
             </div>
           )}
-          {generating && <p role="status">{t("voiceDesign.generating")}</p>}
+          {generating && !inline && <p role="status">{t("voiceDesign.generating")}</p>}
+          {(!compact || history.isError || history.data?.candidates.some((item) => Date.parse(item.expires_at) > now)) && (
           <section aria-label={t("voiceDesign.historyTitle")} className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-medium">{t("voiceDesign.historyTitle")}</h3>
@@ -835,7 +903,7 @@ function VoiceDesignSession(props: Props) {
                 </Button>
               )}
             </div>
-            <VoiceDesignRetentionHint seconds={history.data?.retention_seconds} />
+            {!compact && <VoiceDesignRetentionHint seconds={history.data?.retention_seconds} />}
             {history.isError ? <p role="alert" className="text-xs">{feedback(knownMessage(history.error))}</p> : (
               <div className="ui-scrollbar max-h-40 space-y-1 overflow-y-auto">
                 {history.data?.candidates.filter((item) => Date.parse(item.expires_at) > now).slice(0, 5).map((item) => (
@@ -862,11 +930,12 @@ function VoiceDesignSession(props: Props) {
               </div>
             )}
           </section>
+          )}
           {draft.ready && (
             <div className="min-w-0 space-y-2 rounded-lg border p-3">
               <p className="font-medium">{t("voiceDesign.result")}</p>
-              <ModelDetails model={draft.ready.model} prefix="result" />
-              <p className="break-words text-xs text-muted-foreground">{t("voiceDesign.originalDescription", { description: draft.ready.description })}</p>
+              {!compact && <ModelDetails model={draft.ready.model} prefix="result" />}
+              {!compact && <p className="break-words text-xs text-muted-foreground">{t("voiceDesign.originalDescription", { description: draft.ready.description })}</p>}
               <VoicePreview
                 key={draft.ready.candidate_id}
                 ready={draft.ready}
@@ -878,16 +947,18 @@ function VoiceDesignSession(props: Props) {
                   seconds: draft.ready.duration_seconds.toFixed(1),
                 })}
               </p>
-              {draft.ready.duration_seconds > 5 && (
+              {!compact && draft.ready.duration_seconds > 5 && (
                 <p className="text-xs text-muted-foreground">
                   {t("voiceDesign.videoHint")}
                 </p>
               )}
-              <p className="break-words text-xs text-muted-foreground">
-                {t("voiceDesign.expires", {
-                  time: new Date(draft.ready.expires_at).toLocaleString(),
-                })}
-              </p>
+              {!compact && (
+                <p className="break-words text-xs text-muted-foreground">
+                  {t("voiceDesign.expires", {
+                    time: new Date(draft.ready.expires_at).toLocaleString(),
+                  })}
+                </p>
+              )}
             </div>
           )}
           {draft.save.kind === "saved" && (
@@ -932,7 +1003,7 @@ function VoiceDesignSession(props: Props) {
               {t("voiceDesign.refreshTarget")}
             </Button>
           )}
-          <p
+          {!(compact && (!selectedModel || !quote.data)) && <p
             className="break-words text-xs text-muted-foreground"
             role="status"
           >
@@ -941,13 +1012,16 @@ function VoiceDesignSession(props: Props) {
               : quote.isError
                 ? feedback(knownMessage(quote.error))
                 : quote.data
-                  ? t("voiceDesign.price", { price: quote.data.display })
+                  ? isCeRuntime()
+                    ? t("voiceDesign.gatewayPrice")
+                    : t("voiceDesign.price", { price: quote.data.display })
                   : t("voiceDesign.quoteLoading")}
-          </p>
+          </p>}
         </div>
-        <DialogFooter className="shrink-0 px-0 pb-0">
+        <Footer className="shrink-0 px-0 pb-0">
           <Button
             variant={draft.ready ? "outline" : "default"}
+            className={flat && draft.ready ? INLINE_OUTLINE_BUTTON_CLASS : undefined}
             disabled={
               !valid ||
               !selectedModel ||
@@ -965,6 +1039,7 @@ function VoiceDesignSession(props: Props) {
           </Button>
           {draft.save.kind !== "saved" && <Button
             variant={draft.ready ? "default" : "outline"}
+            className={flat && !draft.ready ? INLINE_OUTLINE_BUTTON_CLASS : undefined}
             disabled={!canSave}
             onClick={() =>
               target.kind === "character" && !!target.expectedSlot.path
@@ -974,7 +1049,7 @@ function VoiceDesignSession(props: Props) {
           >
             {saving ? t("voiceDesign.saving") : target.saveLabel}
           </Button>}
-        </DialogFooter>
+        </Footer>
         <AlertDialog open={confirm} onOpenChange={setConfirm}>
           <AlertDialogContent className="bg-[var(--ui-surface-modal)] backdrop-blur-none">
             <AlertDialogTitle>{t("voiceDesign.replaceTitle")}</AlertDialogTitle>
@@ -1019,10 +1094,66 @@ function VoiceDesignSession(props: Props) {
             }
           }}
         />
+    </VoiceDesignShell>
+  );
+}
+
+const INLINE_LABEL_CLASS = "text-[12px] font-medium text-text-muted/90";
+// 画布内联时的次要按钮：透明底 + 与输入框一致的细边框，不用弹窗里的深色填充。
+const INLINE_OUTLINE_BUTTON_CLASS =
+  "border-white/[0.08] bg-transparent shadow-none hover:bg-white/[0.06] dark:border-white/[0.08] dark:bg-transparent dark:hover:bg-white/[0.06]";
+const INLINE_FIELD_CLASS =
+  "rounded-[10px] border-white/[0.08] bg-transparent text-[13px] shadow-none placeholder:text-text-muted/70 hover:border-white/[0.12] focus-visible:border-white/20 focus-visible:ring-0 aria-invalid:border-rose-400/50 aria-invalid:ring-0 dark:bg-transparent dark:aria-invalid:ring-0";
+
+function VoiceDesignShell({
+  inline, open, onOpenChange, title, description, hideDescription, flat, children,
+}: {
+  inline: boolean;
+  flat: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  hideDescription: boolean;
+  children: React.ReactNode;
+}) {
+  if (inline)
+    return (
+      <div
+        role="group"
+        aria-label={title}
+        className="nodrag nowheel flex min-w-0 flex-col gap-3"
+        // 画布有 Delete/快捷键监听，表单里的按键不能冒泡到画布。
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {children}
+      </div>
+    );
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className={flat
+          // 与画布里的音色选择弹窗同一套外观，也更宽一些。
+          ? "flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-[var(--ui-border-strong)] bg-[var(--ui-surface-modal)] shadow-[var(--ui-shadow-panel)] ring-0 sm:max-w-[680px]"
+          : "flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden bg-[var(--ui-surface-modal)] sm:max-w-xl"}
+        overlayClassName="backdrop-blur-none supports-backdrop-filter:backdrop-blur-none"
+      >
+        <DialogHeader className="shrink-0">
+          <DialogTitle className={flat ? "text-[15px] font-semibold" : undefined}>{title}</DialogTitle>
+          <DialogDescription className={hideDescription ? "sr-only" : undefined}>
+            {description}
+          </DialogDescription>
+        </DialogHeader>
+        {children}
       </DialogContent>
     </Dialog>
   );
 }
+
+function InlineFooter({ children }: { className?: string; children: React.ReactNode }) {
+  return <div className="flex shrink-0 items-center justify-end gap-2">{children}</div>;
+}
+
 function ModelDetails({
   model,
   prefix,
