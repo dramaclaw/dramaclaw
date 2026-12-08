@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { expect, it } from "vitest";
 import { clearWalkSegment, findClickPath } from "./click-path";
 import { PikoNavigationSchema } from "./map-package-schema";
 import { readFileSync } from "node:fs";
-const nav = PikoNavigationSchema.parse(JSON.parse(readFileSync("node_modules/.cache/piko/world/maps/welcome-courtyard/data/navigation.json", "utf8")));
+const nav = PikoNavigationSchema.parse(JSON.parse(readFileSync(pikoAssetFixturePath("world/maps/welcome-courtyard/data/navigation.json"), "utf8")));
 it("routes around the fountain without crossing collision regions", () => {
   const start = { x: 1250, y: 550 }, target = { x: 900, y: 550 };
   const path = findClickPath(start, target, nav);

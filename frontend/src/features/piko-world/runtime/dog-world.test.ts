@@ -1,3 +1,4 @@
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { DOG_MAPS, DOG_MAP_STOPS } from './dog-world-routes';
@@ -7,8 +8,8 @@ import { isAnimalPositionNavigable } from './courtyard-animals';
 import { pointInPolygon } from './navigation-geometry';
 import { isPetRestVisible } from './pet-rest-visibility';
 const data=Object.fromEntries(DOG_MAPS.map(id=>[id,{
- navigation:PikoNavigationSchema.parse(JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${id}/data/navigation.json`,'utf8'))),
- occluders:JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${id}/data/occlusion.json`,'utf8')).occluders,
+ navigation:PikoNavigationSchema.parse(JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${id}/data/navigation.json`),'utf8'))),
+ occluders:JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${id}/data/occlusion.json`),'utf8')).occluders,
 }])) as DogWorldData;
 it('greets after a dwell and requires cooldown plus a new approach',()=>{
  const dog=createDogWorld(data,()=>0), near=()=>({...dog.state.position});

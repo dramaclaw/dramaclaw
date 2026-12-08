@@ -13,7 +13,7 @@ it("uses the produced resident timeline and identical runtime sheet", () => {
   const root = "../piko-world/art/review/resident-m01-idle-v1/";
   const metadata = JSON.parse(readFileSync(root + "resident-m01-idle.json", "utf8"));
   expect(metadata.timeline).toEqual(RESIDENT_TIMELINE);
-  expect(readFileSync("node_modules/.cache/piko/world/characters/resident-m01-idle-v1/resident-m01-idle-sheet.png"))
+  expect(readFileSync(pikoAssetFixturePath("world/characters/resident-m01-idle-v1/resident-m01-idle-sheet.png")))
     .toEqual(readFileSync(root + "resident-m01-idle-sheet.png"));
 });
 it("holds, breathes, blinks, and wraps seamlessly", () => {

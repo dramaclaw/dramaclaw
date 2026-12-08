@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { Container } from "pixi.js";
 import { expect, it } from "vitest";
@@ -12,7 +13,7 @@ import { pikoSeatAction } from "./seat-actions";
 import { SEATED_FOOT_OFFSET, SEATED_POSE } from "./seated-pose";
 import { mapPerspectiveScale } from "./map-perspective";
 
-const read = (map: string, name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${map}/data/${name}.json`, "utf8"));
+const read = (map: string, name: string) => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${map}/data/${name}.json`), "utf8"));
 
 it.each([
   { map: "welcome-courtyard", id: "welcome-east-bench", surface: { x: 1490, y: 518 } },

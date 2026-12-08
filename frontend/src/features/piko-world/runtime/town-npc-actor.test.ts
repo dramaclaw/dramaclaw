@@ -16,7 +16,7 @@ import { PIKO_PLAYER_IDLE_CYCLE_MS } from "../piko-player";
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it.each(PIKO_TOWN_NPCS)("renders $residentId at a reachable standing position", npc => {
-  const read = (name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${npc.mapId}/data/${name}.json`, "utf8"));
+  const read = (name: string) => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${npc.mapId}/data/${name}.json`), "utf8"));
   const nav = PikoNavigationSchema.parse(read("navigation"));
   const occlusion = PikoOcclusionSchema.parse(read("occlusion"));
   expect(canStand(npc.position, nav)).toBe(true);

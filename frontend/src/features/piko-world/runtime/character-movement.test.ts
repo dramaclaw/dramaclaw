@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { Container } from "pixi.js";
 import { PikoNavigationSchema } from "./map-package-schema";
 import { canStand, facingFor, moveCharacter } from "./character-movement";
 import { RESIDENT_INITIAL_POSITION } from "./resident-actor";
-const nav=PikoNavigationSchema.parse(JSON.parse(readFileSync("node_modules/.cache/piko/world/maps/welcome-courtyard/data/navigation.json","utf8")));
+const nav=PikoNavigationSchema.parse(JSON.parse(readFileSync(pikoAssetFixturePath("world/maps/welcome-courtyard/data/navigation.json"),"utf8")));
 it("preserves real Pixi ObservablePoint coordinates while idle and moving",()=>{
   const actor=new Container();
   actor.position.set(1190,485);

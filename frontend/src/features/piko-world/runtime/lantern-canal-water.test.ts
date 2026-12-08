@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { pointInPolygon } from "./navigation-geometry";
 import { PikoEnvironmentSchema } from "./map-package-schema";
 
 const environment = PikoEnvironmentSchema.parse(JSON.parse(readFileSync(
-  "node_modules/.cache/piko/world/maps/lantern-canal-street/data/environment.json", "utf8")));
+  pikoAssetFixturePath("world/maps/lantern-canal-street/data/environment.json"), "utf8")));
 const water = environment.effects.filter(effect => effect.layer === "water");
 
 it("animates both sides of the bridge and the southeast shallows without painting the bridge or banks", () => {

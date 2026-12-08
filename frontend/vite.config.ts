@@ -78,6 +78,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       {
+        // Asset-authoring checkouts can still hydrate public/piko with --all.
         name: "exclude-piko-from-dist",
         apply: "build",
         async writeBundle({ dir }) {

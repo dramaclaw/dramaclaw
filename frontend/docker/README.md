@@ -36,16 +36,36 @@ origin with its own TLS ingress, routing only `/api/v1/openfilm-preview/` to the
 
 # Piko runtime assets
 
-SaaS, self-hosted, and desktop frontends load Piko assets directly from
-`https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/`. The base URL is defined
-in `src/lib/piko-assets.ts`. Piko World requires network access in every edition.
+SaaS, self-hosted, and desktop frontends default to
+`https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/`. The shared default
+is in `frontend/piko-assets.config.mjs`.
 
-Nginx redirects legacy `GET` and `HEAD` requests under `/piko/` to the CDN,
-preserving relative paths and query strings for pages opened before the upgrade.
+Set `VITE_PIKO_ASSET_BASE` to an HTTPS mirror or release prefix when building
+the frontend. For Docker, pass `--build-arg VITE_PIKO_ASSET_BASE=...`. The image
+adds the configured HTTPS origin to its CSP. The mirror must preserve relative
+paths and serve map data and textures with CORS, and media with byte ranges.
+The same environment variable selects the source for the asset sync command
+and Vitest. An internal mirror works without public internet access.
+
+Publish each future update to a new immutable prefix, such as
+`pikoworld/<release>/`, and update the default base and SHA-256 manifest in
+the same frontend change. Keep older prefixes reachable for existing tabs and
+rollbacks. Treat the initial unversioned prefix as a fixed release. If it ever
+needs an emergency in-place update, purge the changed CDN paths, including map
+manifests and child JSON. These objects can stay cached at the edge for 30 days,
+even when the browser revalidates them.
+
+Nginx sends legacy `GET` and `HEAD` requests under `/piko/` to the initial
+release, preserving paths and query strings. Older tabs served directly by the
+backend via `DRAMACLAW_FRONTEND_DIST` may need a reload after an upgrade, since
+that server does not apply the Nginx redirect.
 
 Git stores the asset manifest in `frontend/scripts/piko-asset-manifest.json`.
-From `frontend/`, `pnpm test` downloads and verifies the fixtures it needs.
-For asset authoring, run `node scripts/sync-piko-assets.mjs --all` to restore the
-full set under the ignored `public/piko/` directory. Set
-`PIKO_ASSET_SOURCE_DIR` to a local copy of the assets to restore without network
-access. Builds use the CDN URLs and do not need to sync assets first.
+Vitest downloads and verifies its fixture subset during setup and CI caches it
+by manifest and sync script. Tests that need additional file contents must
+include the new fixture in `scripts/sync-piko-assets.mjs`.
+
+For asset authoring, run `node scripts/sync-piko-assets.mjs --all` to restore
+the full release under the ignored `public/piko/` directory. Set
+`PIKO_ASSET_SOURCE_DIR` to a local copy to sync without network access.
+Production builds require no asset sync.

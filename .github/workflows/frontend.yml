@@ -64,6 +64,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build (tsc typecheck + vite build)
         run: pnpm build
+      - name: Cache verified Piko test fixtures
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules/.cache/piko
+          key: piko-fixtures-${{ hashFiles('frontend/scripts/piko-asset-manifest.json', 'frontend/scripts/sync-piko-assets.mjs') }}
       - name: Unit tests (vitest)
         run: pnpm test
       - name: Validate rendered Nginx configuration

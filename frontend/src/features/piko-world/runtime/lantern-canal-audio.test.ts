@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
-import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
+import { pikoAssetFixturePath, pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { zoneVolume } from "./environment-audio";
@@ -7,7 +7,7 @@ import { PikoEnvironmentSchema } from "./map-package-schema";
 
 const assetRoot = "world/maps/lantern-canal-street/";
 const environment = PikoEnvironmentSchema.parse(JSON.parse(readFileSync(
-  `node_modules/.cache/piko/${assetRoot}data/environment.json`, "utf8")));
+  pikoAssetFixturePath(`${assetRoot}data/environment.json`), "utf8")));
 
 it("keeps river and shallow surf audible in their own parts of canal street", () => {
   const river = environment.audioZones.find(zone => zone.id === "river")!;

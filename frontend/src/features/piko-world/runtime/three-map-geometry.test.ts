@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from 'node:fs';
 import { Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
@@ -35,7 +36,7 @@ const cases = [
 const point = ([x, y]: number[]) => ({ x, y });
 
 for (const spec of cases) describe(spec.map, () => {
-  const read = (name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${spec.map}/data/${name}.json`, 'utf8'));
+  const read = (name: string) => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${spec.map}/data/${name}.json`), 'utf8'));
   const nav = PikoNavigationSchema.parse(read('navigation'));
   const occluders = PikoOcclusionSchema.parse(read('occlusion')).occluders;
 

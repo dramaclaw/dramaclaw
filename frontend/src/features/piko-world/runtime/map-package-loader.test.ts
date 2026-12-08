@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
+import { pikoAssetUrl } from "@/lib/piko-assets";
+import { resolvePikoAssetBase } from "../../../../piko-assets.config.mjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -32,8 +34,17 @@ afterEach(() => {
 });
 
 describe("Piko World map package loader", () => {
+  it("normalizes a versioned HTTPS mirror and rejects unsafe overrides", () => {
+    expect(resolvePikoAssetBase()).toBe("https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/");
+    expect(resolvePikoAssetBase("https://mirror.example.test:8443/piko/release-2"))
+      .toBe("https://mirror.example.test:8443/piko/release-2/");
+    expect(() => resolvePikoAssetBase("http://mirror.example.test/piko")).toThrow("HTTPS");
+    expect(() => resolvePikoAssetBase("https://mirror.example.test/piko?v=2")).toThrow("HTTPS");
+    expect(() => resolvePikoAssetBase("https://mirror.example.test/piko#")).toThrow("HTTPS");
+  });
+
   it("loads map manifests and relative assets from the CDN", async () => {
-    const packageUrl = "https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/world/maps/welcome-courtyard/";
+    const packageUrl = pikoAssetUrl("world/maps/welcome-courtyard/");
     mockJsonResponse(manifest);
     await loadPikoMapManifest("welcome-courtyard");
     expect(fetch).toHaveBeenCalledWith(`${packageUrl}manifest.json`, expect.anything());

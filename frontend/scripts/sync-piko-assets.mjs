@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { resolvePikoAssetBase } from "../piko-assets.config.mjs";
 
-const baseUrl = "https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/";
 const manifest = JSON.parse(await readFile(new URL("./piko-asset-manifest.json", import.meta.url)));
-const localSource = process.env.PIKO_ASSET_SOURCE_DIR;
-const includeAll = process.argv.includes("--all");
-const root = fileURLToPath(new URL(
-  includeAll ? "../public/piko/" : "../node_modules/.cache/piko/", import.meta.url,
-));
 
 function usedByTests(key) {
   return key.endsWith(".json")
@@ -20,44 +16,70 @@ function usedByTests(key) {
     || /^world\/maps\/welcome-courtyard\/(animals\/.*|effects\/(east-tree-canopy-atlas|west-(garden|grove-rear|hall)-|flying-bird-atlas|thin-cloud).*)\.png$/.test(key);
 }
 
-function verify(key, bytes, expected) {
-  if (bytes.length !== expected.bytes || createHash("sha256").update(bytes).digest("hex") !== expected.sha256) {
-    throw new Error(`Piko asset does not match the release manifest: ${key}`);
+function matchesManifest(bytes, expected) {
+  return bytes.length === expected.bytes
+    && createHash("sha256").update(bytes).digest("hex") === expected.sha256;
+}
+
+async function download(url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      await response.body?.cancel();
+      if (response.status < 500 && response.status !== 429) {
+        throw new Error(`Piko asset request failed (${response.status}): ${url}`, { cause: "permanent" });
+      }
+      throw new Error(`Piko asset request failed (${response.status}): ${url}`);
+    } catch (error) {
+      if (error.cause === "permanent" || attempt >= 2) throw error;
+      await setTimeout(250 * (attempt + 1));
+    }
   }
 }
 
-async function sync([key, expected]) {
-  const destination = path.join(root, key);
-  const existing = await readFile(destination).catch(error => {
-    if (error.code !== "ENOENT") throw error;
-    return null;
-  });
-  if (existing) {
-    verify(key, existing, expected);
-    return;
+export async function syncPikoAssets({ includeAll = false } = {}) {
+  const baseUrl = resolvePikoAssetBase(process.env.VITE_PIKO_ASSET_BASE);
+  const localSource = process.env.PIKO_ASSET_SOURCE_DIR;
+  const root = fileURLToPath(new URL(
+    includeAll ? "../public/piko/" : "../node_modules/.cache/piko/", import.meta.url,
+  ));
+
+  async function sync([key, expected]) {
+    const destination = path.join(root, key);
+    const existing = await readFile(destination).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (existing && matchesManifest(existing, expected)) return;
+    if (existing && includeAll) {
+      throw new Error(`Refusing to replace a changed Piko authoring file: ${key}`);
+    }
+
+    const bytes = localSource
+      ? await readFile(path.join(localSource, key))
+      : await download(new URL(key, baseUrl));
+    if (!matchesManifest(bytes, expected)) {
+      throw new Error(`Piko asset does not match the release manifest: ${key}`);
+    }
+    await mkdir(path.dirname(destination), { recursive: true });
+    const temporary = `${destination}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, bytes);
+      await rename(temporary, destination);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 
-  let bytes;
-  if (localSource) {
-    bytes = await readFile(path.join(localSource, key));
-  } else {
-    const response = await fetch(new URL(key, baseUrl), { signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new Error(`Piko asset request failed (${response.status}): ${key}`);
-    bytes = Buffer.from(await response.arrayBuffer());
+  const assets = Object.entries(manifest).filter(([key]) => includeAll || usedByTests(key));
+  for (let start = 0; start < assets.length; start += 8) {
+    await Promise.all(assets.slice(start, start + 8).map(sync));
   }
-  verify(key, bytes, expected);
-  await mkdir(path.dirname(destination), { recursive: true });
-  const temporary = `${destination}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, bytes);
-    await rename(temporary, destination);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  console.log(`Verified ${assets.length} Piko ${includeAll ? "assets" : "test fixtures"}`);
 }
 
-const assets = Object.entries(manifest).filter(([key]) => includeAll || usedByTests(key));
-for (let start = 0; start < assets.length; start += 8) {
-  await Promise.all(assets.slice(start, start + 8).map(sync));
+const entryPoint = process.argv[1] && await realpath(process.argv[1]).catch(() => null);
+if (entryPoint === fileURLToPath(import.meta.url)) {
+  await syncPikoAssets({ includeAll: process.argv.includes("--all") });
 }
-console.log(`Verified ${assets.length} Piko ${includeAll ? "assets" : "test fixtures"}`);

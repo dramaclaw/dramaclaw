@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
-import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
+import { pikoAssetFixturePath, pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { MAP_EXIT_MARKERS } from "../piko-map-connections";
@@ -10,7 +10,7 @@ import { clearWalkSegment, findClickPath } from "./click-path";
 import { pointInPolygon } from "./navigation-geometry";
 import { createExitGate, enabledMapExits, prepareMapTravel } from "./map-travel";
 
-const read = (map: string, file: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${map}/${file}`, "utf8"));
+const read = (map: string, file: string) => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${map}/${file}`), "utf8"));
 const maps = Object.keys(MAP_EXIT_MARKERS) as PikoMapId[];
 const previewMaps = maps.filter(map => !["town-hall-interior", "welcome-courtyard", "artisan-market", "amber-wilds", "cloudtop-slope", "lantern-canal-street"].includes(map));
 const packages = new Map(maps.map(map => [map, PikoMapPackageSchema.parse({

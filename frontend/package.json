@@ -11,8 +11,8 @@
     "build": "tsc -b && vite build",
     "build:ce": "tsc -b && vite build --mode ce",
     "preview": "vite preview",
-    "test": "node scripts/sync-piko-assets.mjs && vitest run",
-    "test:watch": "node scripts/sync-piko-assets.mjs && vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
