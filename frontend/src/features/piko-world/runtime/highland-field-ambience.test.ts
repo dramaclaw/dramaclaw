@@ -5,7 +5,7 @@ import { zoneVolume } from './environment-audio';
 import { PikoEnvironmentSchema } from './map-package-schema';
 
 const environment = (mapId: 'cloudtop-slope' | 'amber-wilds') => PikoEnvironmentSchema.parse(JSON.parse(
-  readFileSync(`public/piko/world/maps/${mapId}/data/environment.json`, 'utf8')));
+  readFileSync(`node_modules/.cache/piko/world/maps/${mapId}/data/environment.json`, 'utf8')));
 
 it('keeps cloudtop wind and distant birds broad while insect calls stay near sheltered flowers', () => {
   const zones = environment('cloudtop-slope').audioZones;

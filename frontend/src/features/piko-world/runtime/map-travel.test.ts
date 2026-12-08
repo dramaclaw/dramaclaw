@@ -8,7 +8,7 @@ import { canActivateTransport, createExitGate, enabledMapExits, prepareMapTravel
 import { pointInPolygon } from "./navigation-geometry";
 import { MAP_EXIT_MARKERS } from "../piko-map-connections";
 
-const read = (map: string, file: string) => JSON.parse(readFileSync(`public/piko/world/maps/${map}/${file}`, "utf8"));
+const read = (map: string, file: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${map}/${file}`, "utf8"));
 const courtyard = PikoNavigationSchema.parse(read("welcome-courtyard", "data/navigation.json"));
 const market = PikoNavigationSchema.parse(read("artisan-market", "data/navigation.json"));
 afterEach(() => vi.unstubAllGlobals());

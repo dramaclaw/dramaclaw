@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 
-const MAP_TITLE_ROOT = "/piko/world/ui/map-titles";
+import { pikoAssetUrl } from "@/lib/piko-assets";
+const MAP_TITLE_ROOT = pikoAssetUrl("world/ui/map-titles");
 
 export const PIKO_MAP_TRANSITIONS = {
   "town-hall-interior": {

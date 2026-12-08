@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, cleanup } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { PikoMusicDialog } from "./PikoMusicDialog";
 import { playPikoUiSound } from "./piko-audio";
-const state = vi.hoisted(() => ({ playback: { src: "/piko/world/audio/bgm/welcome-courtyard-01.mp3", playing: false, error: false }, mute: vi.fn(), select: vi.fn() }));
+const state = vi.hoisted(() => ({ playback: { src: "https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/world/audio/bgm/welcome-courtyard-01.mp3", playing: false, error: false }, mute: vi.fn(), select: vi.fn() }));
 vi.mock("./piko-bgm", () => ({ usePikoSelection: () => null, usePikoPlayback: () => state.playback, setPikoMusicMuted: state.mute, selectPikoMusic: state.select }));
 vi.mock("./piko-audio", () => ({ playPikoUiSound: vi.fn() }));
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
@@ -51,7 +51,7 @@ it("reveals a current track below the first page on opening and reopening", () =
   const offsets = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
     return this.tagName === "LI" ? Array.from(this.parentElement!.children).indexOf(this) * 50 : 0;
   });
-  state.playback = { src: "/piko/world/audio/bgm/whalesong-skyport.mp3", playing: true, error: false };
+  state.playback = { src: "https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/world/audio/bgm/whalesong-skyport.mp3", playing: true, error: false };
   try {
     const { rerender } = render(<PikoMusicDialog open={false} onOpenChange={vi.fn()} />);
     rerender(<PikoMusicDialog open onOpenChange={vi.fn()} />);
@@ -68,6 +68,6 @@ it("reveals a current track below the first page on opening and reopening", () =
     cleanup(); offsets.mockRestore();
     if (original) Object.defineProperty(HTMLElement.prototype, "scrollTo", original);
     else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
-    state.playback = { src: "/piko/world/audio/bgm/welcome-courtyard-01.mp3", playing: false, error: false };
+    state.playback = { src: "https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/world/audio/bgm/welcome-courtyard-01.mp3", playing: false, error: false };
   }
 });

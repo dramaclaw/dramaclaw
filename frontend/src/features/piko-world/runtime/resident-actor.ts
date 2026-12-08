@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import type { Texture, Ticker } from "pixi.js";
 import { createCharacterActor } from "./character-actor";
 import type { PikoNavigation } from "./map-package-schema";
@@ -7,8 +8,8 @@ import { advanceGait, gaitColumn, crossesFootContact } from "./character-gait";
 import { createGrassFootsteps } from "./footstep-audio";
 import { findClickPath } from "./click-path";
 import { SEATED_FOOT_OFFSET, SEATED_POSE } from "./seated-pose";
-export const RESIDENT_MOTION_SRC = "/piko/world/characters/resident-m01-idle-v1/resident-m01-motion-v8.png";
-export const RESIDENT_IDLE_SRC = "/piko/world/characters/resident-m01-idle-v1/resident-m01-idle-sheet.png";
+export const RESIDENT_MOTION_SRC = pikoAssetUrl("world/characters/resident-m01-idle-v1/resident-m01-motion-v8.png");
+export const RESIDENT_IDLE_SRC = pikoAssetUrl("world/characters/resident-m01-idle-v1/resident-m01-idle-sheet.png");
 // Resident display tuning; shared actor applies it to body and contact shadow.
 export const RESIDENT_WORLD_SCALE = (82 / 48) * 1.15;
 export const RESIDENT_INITIAL_POSITION: Point = { x: 1270, y: 480 };

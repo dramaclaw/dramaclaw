@@ -7,7 +7,7 @@ import { canStand } from './character-movement';
 import { pointInPolygon } from './navigation-geometry';
 import { createBakedActorOcclusion } from './map-occlusion';
 
-const read = (name: string) => JSON.parse(readFileSync(`public/piko/world/maps/artisan-market/data/${name}.json`, 'utf8'));
+const read = (name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/artisan-market/data/${name}.json`, 'utf8'));
 const nav = PikoNavigationSchema.parse(read('navigation'));
 const occluders = PikoOcclusionSchema.parse(read('occlusion')).occluders;
 const west = occluders.filter(o => o.id.startsWith('market-west-'));

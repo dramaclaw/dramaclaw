@@ -7,7 +7,7 @@ it("uses the approved non-uniform timeline unchanged", () => {
   const approved = JSON.parse(readFileSync("../piko-world/art/review/mayor-idle-v1/mayor-idle.json", "utf8"));
   expect(MAYOR_IDLE_TIMELINE).toEqual(approved.timeline);
   expect(MAYOR_IDLE_DURATION).toBe(5280);
-  const runtime = readFileSync("public/piko/world/characters/mayor-idle-v1/mayor-idle-sheet.png");
+  const runtime = readFileSync("node_modules/.cache/piko/world/characters/mayor-idle-v1/mayor-idle-sheet.png");
   const source = readFileSync("../piko-world/art/review/mayor-idle-v1/mayor-idle-sheet.png");
   expect(runtime.equals(source)).toBe(true);
 });

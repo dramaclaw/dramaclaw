@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createPetMotion } from './pet-motion';
 import { COURTYARD_ANIMALS, isAnimalPositionNavigable } from './courtyard-animals';
 import { PikoNavigationSchema } from './map-package-schema';
-const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync('public/piko/world/maps/welcome-courtyard/data/navigation.json', 'utf8')));
+const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync('node_modules/.cache/piko/world/maps/welcome-courtyard/data/navigation.json', 'utf8')));
 it('settles, rests, rises and resumes without moving during a rest transition', () => {
   for (const kind of ['dog', 'cat']) {
     const placement = COURTYARD_ANIMALS.find(p => p.kind === kind)!;
@@ -64,7 +64,7 @@ it('freezes the gait at obstacles and advances it by distance, independent of fr
 it('only rests at explicit visible stops, never behind the north roof', async () => {
   const { DOG_REST_STOPS } = await import('./pet-motion');
   const { isPetRestVisible } = await import('./pet-rest-visibility');
-  const { occluders } = JSON.parse(readFileSync('public/piko/world/maps/welcome-courtyard/data/occlusion.json', 'utf8'));
+  const { occluders } = JSON.parse(readFileSync('node_modules/.cache/piko/world/maps/welcome-courtyard/data/occlusion.json', 'utf8'));
   for (const p of DOG_REST_STOPS) {
     expect(isAnimalPositionNavigable(p, navigation), p.name).toBe(true);
     expect(isPetRestVisible(p, occluders), p.name).toBe(true);

@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import { execSync } from "node:child_process";
+import { rm } from "node:fs/promises";
 import path from "path";
 
 // YYMMDD build-date prefix (UTC), e.g. "260420-". Prepended to every
@@ -76,6 +77,13 @@ export default defineConfig(({ mode }) => {
       TanStackRouterVite(),
       react(),
       tailwindcss(),
+      {
+        name: "exclude-piko-from-dist",
+        apply: "build",
+        async writeBundle({ dir }) {
+          if (dir) await rm(path.join(dir, "piko"), { recursive: true, force: true });
+        },
+      },
       {
         // Emit a tiny manifest the running app polls to detect deploys. The
         // buildId written here is the SAME compile-time constant baked into the

@@ -7,7 +7,7 @@ import { isPositionNavigable } from "./navigation-geometry";
 
 it("keeps every original sheet in its registered transparent four-cell format", () => {
   for (const sheet of Object.values(ANIMAL_SHEETS)) {
-    const png = readFileSync(`public/piko/world/maps/welcome-courtyard/${sheet.src}`);
+    const png = readFileSync(`node_modules/.cache/piko/world/maps/welcome-courtyard/${sheet.src}`);
     expect([png.readUInt32BE(16), png.readUInt32BE(20), png[25]]).toEqual([2048, 2048, 6]);
     expect(sheet.anchors).toHaveLength(4);
     expect(sheet.anchors.every(anchor => anchor.every(value => value > 0 && value < 1024))).toBe(true);
@@ -45,7 +45,7 @@ it("stops the dog for exactly two complete bark cycles, then resumes walking", (
 
 it("keeps all ground habitats and entire roaming segments clear of map collision geometry", () => {
   const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync(
-    "public/piko/world/maps/welcome-courtyard/data/navigation.json", "utf8")));
+    "node_modules/.cache/piko/world/maps/welcome-courtyard/data/navigation.json", "utf8")));
   for (const placement of COURTYARD_ANIMALS.filter(item => item.kind !== "butterfly")) {
     const points = [placement.position, ...(placement.route ?? []), placement.position];
     for (let index = 1; index < points.length; index++) {

@@ -11,7 +11,7 @@ vi.mock("./character-shadow", () => ({ createContactShadow: () => new Texture({ 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync(
-  "public/piko/world/maps/welcome-courtyard/data/navigation.json", "utf8")));
+  "node_modules/.cache/piko/world/maps/welcome-courtyard/data/navigation.json", "utf8")));
 const options = (ticker: Ticker) => ({ ticker, navigation, bakedOccluders: [], size: { width: 2048, height: 1152 },
   resolveAssetUrl: (src: string) => `/map/${src}`, isDisposed: () => false, random: () => 0.5 });
 const atlas = () => new Texture({ source: new TextureSource({ width: 2048, height: 2048 }) });

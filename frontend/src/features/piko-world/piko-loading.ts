@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 export const PIKO_LOADING_MIN_MS = 3_500;
 export const PIKO_LOADING_TIMEOUT_MS = 30_000;
-const ROOT = "/piko/world/loading";
+const ROOT = pikoAssetUrl("world/loading");
 
 export const PIKO_LOADING_SCENES = [
   ["welcome-courtyard", "welcome-courtyard-concept-v1.png"],

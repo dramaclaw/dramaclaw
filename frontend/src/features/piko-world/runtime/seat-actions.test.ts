@@ -12,7 +12,7 @@ import { pikoSeatAction } from "./seat-actions";
 import { SEATED_FOOT_OFFSET, SEATED_POSE } from "./seated-pose";
 import { mapPerspectiveScale } from "./map-perspective";
 
-const read = (map: string, name: string) => JSON.parse(readFileSync(`public/piko/world/maps/${map}/data/${name}.json`, "utf8"));
+const read = (map: string, name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${map}/data/${name}.json`, "utf8"));
 
 it.each([
   { map: "welcome-courtyard", id: "welcome-east-bench", surface: { x: 1490, y: 518 } },

@@ -5,7 +5,7 @@ import { Container } from "pixi.js";
 import { PikoNavigationSchema } from "./map-package-schema";
 import { canStand, facingFor, moveCharacter } from "./character-movement";
 import { RESIDENT_INITIAL_POSITION } from "./resident-actor";
-const nav=PikoNavigationSchema.parse(JSON.parse(readFileSync("public/piko/world/maps/welcome-courtyard/data/navigation.json","utf8")));
+const nav=PikoNavigationSchema.parse(JSON.parse(readFileSync("node_modules/.cache/piko/world/maps/welcome-courtyard/data/navigation.json","utf8")));
 it("preserves real Pixi ObservablePoint coordinates while idle and moving",()=>{
   const actor=new Container();
   actor.position.set(1190,485);

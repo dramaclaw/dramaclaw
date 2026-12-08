@@ -7,7 +7,7 @@ import { createBakedActorOcclusion } from './map-occlusion';
 import { PikoNavigationSchema, PikoOcclusionSchema } from './map-package-schema';
 import { expectCombinedOcclusion, occlusionOverlaps } from './occlusion-test-utils';
 
-const read = (name: string) => JSON.parse(readFileSync(`public/piko/world/maps/artisan-market/data/${name}.json`, 'utf8'));
+const read = (name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/artisan-market/data/${name}.json`, 'utf8'));
 const nav = PikoNavigationSchema.parse(read('navigation'));
 const occluders = PikoOcclusionSchema.parse(read('occlusion')).occluders;
 it('keeps all baked silhouettes free of positive-area overlaps', () => {

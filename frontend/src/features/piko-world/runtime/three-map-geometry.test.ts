@@ -35,7 +35,7 @@ const cases = [
 const point = ([x, y]: number[]) => ({ x, y });
 
 for (const spec of cases) describe(spec.map, () => {
-  const read = (name: string) => JSON.parse(readFileSync(`public/piko/world/maps/${spec.map}/data/${name}.json`, 'utf8'));
+  const read = (name: string) => JSON.parse(readFileSync(`node_modules/.cache/piko/world/maps/${spec.map}/data/${name}.json`, 'utf8'));
   const nav = PikoNavigationSchema.parse(read('navigation'));
   const occluders = PikoOcclusionSchema.parse(read('occlusion')).occluders;
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { retainDogWorldSession } from "./runtime/dog-world-session";
 import { PikoChatTranslation } from "./PikoChatTranslation";
 import { PikoChatTextBubble } from "./PikoChatTextBubble";
@@ -54,21 +55,21 @@ import {
 } from "./piko-world-overlay-motion";
 import { pikoZoneLabel, savePikoCharacter, usePikoWorldConnection, type PikoCharacter } from "./piko-world-client";
 
-const RETURN_CONTROL_SRC = "/piko/world/ui/piko-world-return-icon-v2.png";
-const CHAT_CONTROL_SRC = "/piko/world/ui/piko-world-chat-icon-v2.png";
-const SETTINGS_CONTROL_SRC = "/piko/world/ui/piko-world-settings-icon-v1.png";
+const RETURN_CONTROL_SRC = pikoAssetUrl("world/ui/piko-world-return-icon-v2.png");
+const CHAT_CONTROL_SRC = pikoAssetUrl("world/ui/piko-world-chat-icon-v2.png");
+const SETTINGS_CONTROL_SRC = pikoAssetUrl("world/ui/piko-world-settings-icon-v1.png");
 const RETURN_CONTROL_LABEL_SRC =
-  "/piko/world/ui/control-labels/piko-world-control-label-return-v1.png";
+  pikoAssetUrl("world/ui/control-labels/piko-world-control-label-return-v1.png");
 const CHAT_CONTROL_LABEL_SRC =
-  "/piko/world/ui/control-labels/piko-world-control-label-chat-v1.png";
+  pikoAssetUrl("world/ui/control-labels/piko-world-control-label-chat-v1.png");
 const SETTINGS_CONTROL_LABEL_SRC =
-  "/piko/world/ui/control-labels/piko-world-control-label-settings-v1.png";
-const CLOSE_CONTROL_SRC = "/piko/world/ui/piko-world-close-icon-v1.png";
-const CHAT_PANEL_TOP_SRC = "/piko/world/ui/chat/piko-world-public-chat-panel-top-v3.png";
-const CHAT_PANEL_MIDDLE_SRC = "/piko/world/ui/chat/piko-world-public-chat-panel-middle-v2.png";
-const CHAT_PANEL_BOTTOM_SRC = "/piko/world/ui/chat/piko-world-public-chat-panel-bottom-v2.png";
+  pikoAssetUrl("world/ui/control-labels/piko-world-control-label-settings-v1.png");
+const CLOSE_CONTROL_SRC = pikoAssetUrl("world/ui/piko-world-close-icon-v1.png");
+const CHAT_PANEL_TOP_SRC = pikoAssetUrl("world/ui/chat/piko-world-public-chat-panel-top-v3.png");
+const CHAT_PANEL_MIDDLE_SRC = pikoAssetUrl("world/ui/chat/piko-world-public-chat-panel-middle-v2.png");
+const CHAT_PANEL_BOTTOM_SRC = pikoAssetUrl("world/ui/chat/piko-world-public-chat-panel-bottom-v2.png");
 const DAY_PAGE_BACKGROUND_SRC =
-  "/piko/world/ui/backgrounds/piko-world-page-background-day-v1.png";
+  pikoAssetUrl("world/ui/backgrounds/piko-world-page-background-day-v1.png");
 
 const CHAT_WELCOME_MESSAGES: PikoChatEntry[] = [
   {
@@ -502,18 +503,18 @@ export function PikoWorldShell({ character = null, playerGender, onMusicMapChang
               title={t("pikoWorld.musicToggle")}
               className={`inline-flex size-9 items-center justify-center ${iconStyles.button}`}
               onClick={() => { setMusicOpen(true); setSettingsOpen(false); playPikoUiSound("open"); }}>
-              <img src="/piko/world/ui/piko-world-music-icon-v2.png" alt="" className="size-9 object-contain" draggable={false} />
+              <img src={pikoAssetUrl("world/ui/piko-world-music-icon-v2.png")} alt="" className="size-9 object-contain" draggable={false} />
             </button>
-            <img src="/piko/world/ui/control-labels/piko-world-control-label-music-v2.png" alt="" aria-hidden="true" className="w-[34px] translate-y-0.5 object-contain" draggable={false} />
+            <img src={pikoAssetUrl("world/ui/control-labels/piko-world-control-label-music-v2.png")} alt="" aria-hidden="true" className="w-[34px] translate-y-0.5 object-contain" draggable={false} />
           </div>
           <div className="flex w-9 flex-col items-center gap-0.5">
             <button type="button" id="piko-world-wardrobe" ref={wardrobeButtonRef} aria-label={t("pikoWorld.wardrobe.title")}
               aria-haspopup="dialog" aria-expanded={residentSelectorOpen}
               className={`inline-flex size-9 items-center justify-center ${iconStyles.button}`}
               onClick={() => { setSettingsOpen(false); setChatOpen(false); handleResidentSelectorOpenChange(true); }}>
-              <img src="/piko/world/ui/piko-world-wardrobe-icon-v2.png" alt="" className="size-9 object-contain" draggable={false} />
+              <img src={pikoAssetUrl("world/ui/piko-world-wardrobe-icon-v2.png")} alt="" className="size-9 object-contain" draggable={false} />
             </button>
-            <img src="/piko/world/ui/control-labels/piko-world-control-label-wardrobe-v2.png" alt="" aria-hidden="true" className="w-[34px] translate-y-0.5 object-contain" draggable={false} />
+            <img src={pikoAssetUrl("world/ui/control-labels/piko-world-control-label-wardrobe-v2.png")} alt="" aria-hidden="true" className="w-[34px] translate-y-0.5 object-contain" draggable={false} />
           </div>
           <div className="flex w-9 flex-col items-center gap-0.5">
             <DropdownMenu open={settingsOpen} onOpenChange={open => {

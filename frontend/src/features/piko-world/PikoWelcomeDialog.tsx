@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -15,7 +16,7 @@ export function PikoWelcomeDialog({open,onOpenChange,onComplete}: {
   const stopVoice = () => { if (voice.current) { voice.current.pause(); voice.current.currentTime = 0; } };
   useEffect(() => {
     if (!open) return;
-    const audio = new Audio('/piko/world/audio/mayor-welcome-v1.wav');
+    const audio = new Audio(pikoAssetUrl('world/audio/mayor-welcome-v1.wav'));
     voice.current = audio;
     void audio.play().catch(() => {});
     return () => { audio.pause(); audio.removeAttribute('src'); audio.load(); voice.current = null; };
@@ -23,9 +24,9 @@ export function PikoWelcomeDialog({open,onOpenChange,onComplete}: {
   return <Dialog open={open} onOpenChange={value=>{if(!value){stopVoice();setPage(0);playPikoUiSound("close");}onOpenChange(value);}}>
     <DialogContent className={styles.dialog} overlayClassName="!backdrop-blur-none !bg-black/45"
       showCloseButton={false} finalFocus={()=>document.getElementById("piko-map-control")}>
-      <img className={styles.mayor} src="/piko/world/dialogue/mayor-welcome-v3.png" alt="" draggable={false} />
+      <img className={styles.mayor} src={pikoAssetUrl("world/dialogue/mayor-welcome-v3.png")} alt="" draggable={false} />
       <div className={styles.panel}>
-        <img className={styles.art} src="/piko/world/dialogue/panel-v2-transparent.png" alt="" draggable={false} />
+        <img className={styles.art} src={pikoAssetUrl("world/dialogue/panel-v2-transparent.png")} alt="" draggable={false} />
         <DialogTitle className={styles.name}>{t("pikoWorld.welcomeTitle")}</DialogTitle>
       <DialogDescription className={styles.text} aria-live="polite" tabIndex={0}>
         {t(`pikoWorld.welcomePage${page+1}`)}
@@ -38,7 +39,7 @@ export function PikoWelcomeDialog({open,onOpenChange,onComplete}: {
       </div>
       </div>
       <DialogClose render={<button type="button" className={`${styles.close} ${iconStyles.button}`} aria-label={t("common.close")} />}>
-        <img src="/piko/world/ui/piko-world-close-icon-v1.png" alt="" draggable={false} />
+        <img src={pikoAssetUrl("world/ui/piko-world-close-icon-v1.png")} alt="" draggable={false} />
       </DialogClose>
     </DialogContent>
   </Dialog>;

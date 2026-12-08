@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -75,7 +76,7 @@ export function PikoResidentInteraction({ target, position, fit, onBusyChange, o
         </div>
         <DialogClose render={<button type="button" aria-label={t("common.close")} onClick={() => playPikoUiSound("close")}
           className={`${popupStyles.close} ${iconStyles.button}`} />}>
-          <img src="/piko/world/ui/piko-world-close-icon-v1.png" alt="" draggable={false} />
+          <img src={pikoAssetUrl("world/ui/piko-world-close-icon-v1.png")} alt="" draggable={false} />
         </DialogClose>
       </DialogContent>
     </Dialog>

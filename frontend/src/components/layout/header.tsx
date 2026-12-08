@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -379,7 +380,7 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
               render={<Button id="piko-hub-entry" variant="ghost" size="sm" className={`${entryStyles.trigger} ${entryStyles.pikoTrigger} gap-1.5 px-2 text-xs font-medium`} />}>
               <span className={entryStyles.pikoCapsule} aria-hidden="true">
                 <img
-                  src="/piko/entry/companion-capsule.png"
+                  src={pikoAssetUrl("entry/companion-capsule.png")}
                   alt=""
                   draggable={false}
                   className={entryStyles.pikoCapsuleIcon}

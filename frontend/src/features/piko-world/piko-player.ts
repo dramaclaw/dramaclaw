@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { safeLocalStorageSet } from "@/lib/localStorageQuota";
 import { isValidPikoProfile, normalizePikoProfile } from "./piko-profile";
 
 export type PikoPlayerGender = "male" | "female";
-export const PIKO_MALE_PLAYER_MOTION_SRC = "/piko/world/characters/player-male-motion-v5.png";
-export const PIKO_FEMALE_PLAYER_MOTION_SRC = "/piko/world/characters/player-female-motion-v6.png";
+export const PIKO_MALE_PLAYER_MOTION_SRC = pikoAssetUrl("world/characters/player-male-motion-v5.png");
+export const PIKO_FEMALE_PLAYER_MOTION_SRC = pikoAssetUrl("world/characters/player-female-motion-v6.png");
 export const PIKO_PLAYER_MOTION_COLUMNS = 6;
 export const PIKO_PLAYER_WALK_COLUMNS = [3, 4, 5, 4] as const;
 export const PIKO_PLAYER_SEATED_ART = {
-  male: { base: "/piko/world/characters/player-male-sit-front-v2.png", idle: "/piko/world/characters/player-male-sit-idle-v2.png" },
-  female: { base: "/piko/world/characters/player-female-sit-front-v2.png", idle: "/piko/world/characters/player-female-sit-idle-v2.png" },
+  male: { base: pikoAssetUrl("world/characters/player-male-sit-front-v2.png"), idle: pikoAssetUrl("world/characters/player-male-sit-idle-v2.png") },
+  female: { base: pikoAssetUrl("world/characters/player-female-sit-front-v2.png"), idle: pikoAssetUrl("world/characters/player-female-sit-idle-v2.png") },
 } as const;
 // Shared 2048px maps: a typical 1800px crossing takes about 11.7 seconds.
 export const PIKO_PLAYER_SPEED = 153.9;
@@ -33,11 +34,11 @@ export function pikoPlayerIdleFrameAt(elapsedMs: number, facing?: string): numbe
   return 0;
 }
 export const PIKO_PLAYER_ART = {
-  male: { src: "/piko/world/onboarding/player-male-v2.png", baseline: 1367, top: 99, height: 1476 },
-  female: { src: "/piko/world/onboarding/player-female-v2.png", baseline: 1270, top: 0, height: 1270 },
+  male: { src: pikoAssetUrl("world/onboarding/player-male-v2.png"), baseline: 1367, top: 99, height: 1476 },
+  female: { src: pikoAssetUrl("world/onboarding/player-female-v2.png"), baseline: 1270, top: 0, height: 1270 },
 } as const;
-export const PIKO_ONBOARDING_BACKGROUND = "/piko/world/onboarding/welcome-hillside-v3.png";
-export const PIKO_INTRO_VIDEO = "/piko/world/onboarding/intro-v1.mp4";
+export const PIKO_ONBOARDING_BACKGROUND = pikoAssetUrl("world/onboarding/welcome-hillside-v3.png");
+export const PIKO_INTRO_VIDEO = pikoAssetUrl("world/onboarding/intro-v1.mp4");
 export type PikoPlayer = { version: 1; gender: PikoPlayerGender; nickname: string };
 const key = (owner: string | null) => `dramaclaw.piko-world.player.v1:${JSON.stringify(owner)}`;
 export function readPikoPlayer(owner: string | null): PikoPlayer | null {

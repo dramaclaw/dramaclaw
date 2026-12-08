@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import manifest from "../../../../public/piko/world/maps/welcome-courtyard/manifest.json";
-import navigation from "../../../../public/piko/world/maps/welcome-courtyard/data/navigation.json";
-import { loadPikoMapManifest, loadPikoMapNavigation, loadPikoMapOcclusion, loadPikoMapInteractions } from "./map-package-loader";
-import interactions from "../../../../public/piko/world/maps/welcome-courtyard/data/interactions.json";
-import occlusion from "../../../../public/piko/world/maps/welcome-courtyard/data/occlusion.json";
+import {
+  loadPikoMapManifest,
+  loadPikoMapNavigation,
+  loadPikoMapOcclusion,
+  loadPikoMapInteractions,
+  resolvePikoMapAssetUrl,
+} from "./map-package-loader";
+
+const manifest = readPikoFixtureJson("world/maps/welcome-courtyard/manifest.json");
+const navigation = readPikoFixtureJson("world/maps/welcome-courtyard/data/navigation.json");
+const interactions = readPikoFixtureJson("world/maps/welcome-courtyard/data/interactions.json");
+const occlusion = readPikoFixtureJson("world/maps/welcome-courtyard/data/occlusion.json");
 
 function mockJsonResponse(value: unknown) {
   vi.stubGlobal(
@@ -24,6 +32,21 @@ afterEach(() => {
 });
 
 describe("Piko World map package loader", () => {
+  it("loads map manifests and relative assets from the CDN", async () => {
+    const packageUrl = "https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/world/maps/welcome-courtyard/";
+    mockJsonResponse(manifest);
+    await loadPikoMapManifest("welcome-courtyard");
+    expect(fetch).toHaveBeenCalledWith(`${packageUrl}manifest.json`, expect.anything());
+    expect(resolvePikoMapAssetUrl("welcome-courtyard", "base.png?v=1")).toBe(`${packageUrl}base.png?v=1`);
+  });
+
+  it.each([
+    "../artisan-market/base.png",
+    "https://other.example/dramaclaw/pikoworld/world/maps/welcome-courtyard/base.png",
+  ])("rejects map assets outside the CDN package: %s", (asset) => {
+    expect(() => resolvePikoMapAssetUrl("welcome-courtyard", asset)).toThrow("escaped its package");
+  });
+
   it("validates interaction ownership and forwards cancellation", async () => {
     mockJsonResponse(interactions);
     const { signal } = new AbortController();

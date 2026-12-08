@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { expect, it } from "vitest";
-import environment from "../../../../public/piko/world/maps/artisan-market/data/environment.json";
 import { ARTISAN_MARKET_ANIMALS } from "./courtyard-animals";
 import { DOG_MAPS } from "./dog-world-routes";
 import { zoneVolume } from "./environment-audio";
+import { PikoEnvironmentSchema } from "./map-package-schema";
+
+const environment = PikoEnvironmentSchema.parse(readPikoFixtureJson("world/maps/artisan-market/data/environment.json"));
 
 it("keeps market ambience in the groves while leaving the workbench plaza clear", () => {
   const wind = environment.audioZones.find(zone => zone.id === "leaves")!;

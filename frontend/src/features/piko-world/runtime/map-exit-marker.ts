@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { Container, Rectangle, Sprite, Texture, type Ticker } from "pixi.js";
 import { acquireSharedTexture } from "./shared-texture";
 import type { PikoExitMarkerDefinition } from "../piko-map-connections";
 
-const ATLAS_SRC = "/piko/world/ui/map-exits/golden-arrows-v1.png";
+const ATLAS_SRC = pikoAssetUrl("world/ui/map-exits/golden-arrows-v1.png");
 const ROTATION = { west: 0, north: Math.PI / 2, east: Math.PI, south: -Math.PI / 2 };
 
 /** Ground decal below scenery and people, above the map base. */

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -27,9 +28,7 @@ describe("Piko 游戏中心", () => {
     expect(librarySource.match(/\bid:/g)).toHaveLength(6);
     expect(librarySource).not.toContain('id: "catch"');
     expect(source).not.toContain("PikoCatchGame");
-    expect(
-      existsSync("src/features/piko-mini-game/PikoCatchGame.tsx"),
-    ).toBe(false);
+    expect(existsSync("src/features/piko-mini-game/PikoCatchGame.tsx")).toBe(false);
   });
 
   it("使用确认后的简短中文名称，并保持英文标题齐全", () => {
@@ -83,13 +82,13 @@ describe("Piko 游戏中心", () => {
     ];
     hoverAssets.forEach((assetName) => {
       expect(librarySource).toContain(
-        `videoSrc: "/piko/games/previews/${assetName}-hover.mp4"`,
+        `videoSrc: pikoAssetUrl("games/previews/${assetName}-hover.mp4")`,
       );
       expect(librarySource).toContain(
-        `posterSrc: "/piko/games/posters/${assetName}-hover-frame.jpg"`,
+        `posterSrc: pikoAssetUrl("games/posters/${assetName}-hover-frame.jpg")`,
       );
-      expect(existsSync(`public/piko/games/previews/${assetName}-hover.mp4`)).toBe(true);
-      expect(existsSync(`public/piko/games/posters/${assetName}-hover-frame.jpg`)).toBe(true);
+      expect(Boolean(pikoPublishedAsset(`games/previews/${assetName}-hover.mp4`))).toBe(true);
+      expect(Boolean(pikoPublishedAsset(`games/posters/${assetName}-hover-frame.jpg`))).toBe(true);
     });
     expect(posterCardSource.match(/<video/g)).toHaveLength(1);
     expect(posterCardSource).not.toContain("<img");
@@ -130,7 +129,7 @@ describe("Piko 游戏中心", () => {
   });
 
   it("进入任意小游戏时共享灵感咻咻的背景音乐", () => {
-    expect(source).toContain('const BGM_SOUND_SRC = "/piko/sounds/bgm.mp3"');
+    expect(source).toContain('const BGM_SOUND_SRC = pikoAssetUrl("sounds/bgm.mp3")');
     expect(source).toContain('if (!open || stationView !== "game" || isAudioMuted)');
     expect(source).not.toContain('activeGameId !== "inspiration-station"');
   });

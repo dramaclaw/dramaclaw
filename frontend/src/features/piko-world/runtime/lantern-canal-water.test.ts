@@ -5,7 +5,7 @@ import { pointInPolygon } from "./navigation-geometry";
 import { PikoEnvironmentSchema } from "./map-package-schema";
 
 const environment = PikoEnvironmentSchema.parse(JSON.parse(readFileSync(
-  "public/piko/world/maps/lantern-canal-street/data/environment.json", "utf8")));
+  "node_modules/.cache/piko/world/maps/lantern-canal-street/data/environment.json", "utf8")));
 const water = environment.effects.filter(effect => effect.layer === "water");
 
 it("animates both sides of the bridge and the southeast shallows without painting the bridge or banks", () => {
