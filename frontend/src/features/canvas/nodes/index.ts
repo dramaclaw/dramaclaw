@@ -6,6 +6,7 @@ import type { NodeTypes } from '@xyflow/react';
 
 import { withLodShell } from './LodShellNode';
 import { AudioNode } from './AudioNode';
+import { AudioTaskNode } from './AudioTaskNode';
 import { BeatContextNode } from './BeatContextNode';
 import { GroupNode } from './GroupNode';
 import { ImageEditNode } from './ImageEditNode';
@@ -29,6 +30,9 @@ import { VideoStoryNode } from './VideoStoryNode';
 // 全部经 withLodShell 包装：低缩放档渲染轻量外壳（豁免类型在包装器内部判断，
 // 保持这张表均质）。包装发生在模块加载期，引用稳定，不会造成节点重挂。
 export const nodeTypes: NodeTypes = {
+  audioStemNode: withLodShell('audioStemNode', AudioTaskNode),
+  videoVoiceNode: withLodShell('videoVoiceNode', AudioTaskNode),
+  videoDubNode: withLodShell('videoDubNode', AudioTaskNode),
   vectorSvgNode: DerivedMediaNode,
   animatedGifNode: DerivedMediaNode,
   htmlArtifactNode: HtmlArtifactNode,

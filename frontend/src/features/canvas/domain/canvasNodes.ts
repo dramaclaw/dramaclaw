@@ -26,6 +26,9 @@ export const CANVAS_NODE_TYPES = {
   storyboardGen: 'storyboardGenNode',
   video: 'videoNode',
   audio: 'audioNode',
+  separation: 'audioStemNode',
+  videoVoice: 'videoVoiceNode',
+  dubbing: 'videoDubNode',
   videoStory: 'videoStoryNode',
   videoCompose: 'videoComposeNode',
   videoBreakdown: 'videoBreakdownNode',
@@ -999,7 +1002,18 @@ export interface StyleNodeData extends NodeDisplayData {
   styleTemplateId: string | null;
 }
 
+export interface AudioTaskNodeData extends NodeDisplayData {
+  accountVoice?: { id: string; label: string } | null;
+  instruction?: string;
+  targetLanguage?: string;
+  audioTaskModel?: string;
+  audioTaskKey?: string | null;
+  audioTaskError?: string;
+  audioTaskResults?: {type: 'audio' | 'video' | 'subtitle'; url: string; label: string; format?: string; language?: string}[];
+}
+
 export type CanvasNodeData =
+  | AudioTaskNodeData
   | UploadImageNodeData
   | ExportImageNodeData
   | BeatContextNodeData

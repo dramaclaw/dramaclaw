@@ -84,6 +84,9 @@ export type CanvasOutlineItem = {
 };
 
 const NODE_TYPE_ICON: Record<CanvasNodeType, LucideIcon> = {
+  audioStemNode: AudioLines,
+  videoVoiceNode: AudioLines,
+  videoDubNode: Film,
   vectorSvgNode: ImageIcon,
   animatedGifNode: Film,
   [CANVAS_NODE_TYPES.upload]: Upload,

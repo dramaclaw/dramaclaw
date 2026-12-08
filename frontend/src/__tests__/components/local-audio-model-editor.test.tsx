@@ -38,6 +38,26 @@ async function choose(name: string, choice: string) {
   await userEvent.click(await screen.findByRole("option", { name: choice }));
 }
 
+it("edits task operations individually and requires an explicit selection for a new task profile", async () => {
+  const save = editor({ mediaType: "audio", provider: "doubao_audio", upstreamModel: "seed", label: "Seed",
+    config: { request: {endpoint:"audio/tasks", parameters:[]}, audioTaskOperations:["video","separation"] } });
+  const box = (name: string) => screen.getByRole("checkbox", {name});
+  expect(box("视频配音")).toBeChecked();
+  expect(box("音轨分离")).toBeChecked();
+  expect(box("视频翻配")).not.toBeChecked();
+  await choose("音频用途","语音合成");
+  await choose("音频用途","异步音频处理（配音、翻配、分轨）");
+  expect(box("视频配音")).not.toBeChecked();
+  expect(box("音轨分离")).not.toBeChecked();
+  await userEvent.click(screen.getByRole("button",{name:"应用到配置"}));
+  expect(save).not.toHaveBeenCalled();
+  await userEvent.click(box("视频翻配"));
+  await userEvent.click(screen.getByRole("button",{name:"应用到配置"}));
+  expect(save).toHaveBeenCalledWith("local-design",expect.objectContaining({
+    config: {request:{endpoint:"audio/tasks",parameters:[]}, audioTaskOperations:["dubbing"]},
+  }));
+});
+
 it("loads saved audio capabilities without rewriting them as video", async () => {
   const config = {
     request: { endpoint: "audio/speech", parameters: [] },

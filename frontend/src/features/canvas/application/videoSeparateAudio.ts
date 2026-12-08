@@ -216,7 +216,7 @@ export async function separateVideoAudio(
       silentVideoOutputUrl,
     });
 
-    const audioTitle = `${baseName}_背景音`;
+    const audioTitle = `${baseName}_原声`;
     const silentTitle = `${baseName}_无声`;
 
     const done = useCanvasStore.getState();

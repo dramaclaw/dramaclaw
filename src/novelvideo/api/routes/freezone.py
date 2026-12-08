@@ -546,6 +546,7 @@ from novelvideo.utils.path_resolver import (
     canonical_scene_reverse_master_path,
 )
 from novelvideo.utils.static_urls import project_static_url
+from novelvideo.freezone.audio_tasks import AudioTaskInput, AudioTaskQuoteInput, Operation, TASK_TYPE as AUDIO_CREATION_TASK
 from novelvideo.utils.upload_safety import MAX_PROJECT_UPLOAD_BYTES, create_staged_upload_file
 
 
@@ -12536,6 +12537,109 @@ async def _audio_clone_choices(ctx: ProjectContext) -> list[dict]:
         rank = (requires_voice_id, "seed-audio-1.0" not in ids, key.lower() != "seed-audio-1.0")
         choices.append((rank, choice))
     return [choice for _, choice in sorted(choices, key=lambda item: item[0])]
+
+
+async def _audio_creation_models(ctx, operation):
+    from novelvideo.freezone.audio_tasks import audio_task_models
+    from novelvideo.audio.voice_design_service import (
+        project_audio_catalog,
+        VoiceDesignError,
+    )
+    from novelvideo.shared.runtime_env import uses_local_ce_runtime
+
+    if ctx.owner_type == "organization" and uses_local_ce_runtime():
+        raise HTTPException(403, "Audio model catalog access denied")
+    try:
+        entries, local = await project_audio_catalog(
+            user_id=ctx.requester_user_id, project_id=ctx.project_id
+        )
+    except VoiceDesignError as exc:
+        if exc.code == "voice_design_forbidden":
+            raise HTTPException(403, "Audio model catalog access denied") from exc
+        raise HTTPException(503, "Audio model catalog unavailable") from exc
+    return audio_task_models(entries, local=local, operation=operation)
+
+
+@router.get(
+    "/projects/{project}/freezone/audio/tasks/models", tags=[TAG_FREEZONE_AUDIO]
+)
+async def freezone_audio_creation_models(
+    project: str, operation: Operation, user: dict = Depends(get_api_user)
+):
+    ctx, *_ = await _resolve_freezone_project(project, user, required_role="viewer")
+    return {"ok": True, "data": await _audio_creation_models(ctx, operation)}
+
+
+async def _audio_creation_choice(ctx, body: AudioTaskQuoteInput):
+    choices = await _audio_creation_models(ctx, body.operation)
+    choice = next((entry for entry in choices if entry["id"] == body.model_id), None)
+    if choice is None:
+        raise HTTPException(409, "No accessible model supports this audio operation")
+    return choice
+
+
+async def _audio_creation_billing(project_dir, body: AudioTaskQuoteInput, choice: dict) -> dict:
+    from subprocess import SubprocessError
+
+    from novelvideo.freezone.audio_tasks import audio_task_billing
+
+    try:
+        return await asyncio.to_thread(audio_task_billing, project_dir, body, choice)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, SubprocessError, KeyError) as exc:
+        raise HTTPException(422, "Could not inspect input media for billing") from exc
+
+
+@router.post("/projects/{project}/freezone/audio/tasks/quote", tags=[TAG_FREEZONE_AUDIO])
+async def freezone_audio_creation_quote(
+    project: str, body: AudioTaskQuoteInput, user: dict = Depends(get_api_user)
+):
+    from novelvideo.ports import get_credit_quote
+    from novelvideo.shared.runtime_env import uses_local_ce_runtime
+
+    if uses_local_ce_runtime():
+        raise HTTPException(404, "Credit quotes are not available in CE")
+    ctx, _, _, project_dir, _ = await _resolve_freezone_project(project, user, required_role="viewer")
+    choice = await _audio_creation_choice(ctx, body)
+    billing = await _audio_creation_billing(project_dir, body, choice)
+    quote = await get_credit_quote().generation_credit_quote(
+        kind="feature", model=billing["feature_key"], params=billing, quantity=1,
+        product_surface="freezone", user_id=ctx.requester_user_id,
+    )
+    return {"ok": True, "data": {"cost": quote.total_cost}}
+
+
+@router.post(
+    "/projects/{project}/freezone/audio/tasks",
+    response_model=FreezoneJobAcceptedResponse,
+    tags=[TAG_FREEZONE_AUDIO],
+)
+async def freezone_audio_creation(
+    project: str, body: AudioTaskInput, user: dict = Depends(get_api_user)
+):
+    from novelvideo.shared.runtime_env import uses_local_ce_runtime
+
+    ctx, _, _, project_dir, _ = await _resolve_freezone_project(project, user)
+    choice = await _audio_creation_choice(ctx, body)
+    try:
+        body.validate_inputs()
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    billing = {} if uses_local_ce_runtime() else {
+        "billing": await _audio_creation_billing(project_dir, body, choice)
+    }
+    return await _enqueue_freezone_background_job(
+        ctx=ctx,
+        project_dir=project_dir,
+        task_type=AUDIO_CREATION_TASK,
+        job_id=_new_job_id(),
+        payload={
+            "request": body.model_dump(),
+            "gateway_model": choice["model"],
+            **billing,
+        },
+    )
 
 
 @router.get("/projects/{project}/freezone/audio/models", tags=[TAG_FREEZONE_AUDIO])
