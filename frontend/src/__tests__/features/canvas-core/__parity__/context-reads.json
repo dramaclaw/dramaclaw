@@ -4845,6 +4845,8 @@
             "node_id": "video",
             "node_type": "videoNode",
             "downstream_spawn_types": [
+              "videoVoiceNode",
+              "videoDubNode",
               "textAnnotationNode",
               "videoNode",
               "videoComposeNode",
@@ -5195,6 +5197,8 @@
             "node_id": "audio",
             "node_type": "audioNode",
             "downstream_spawn_types": [
+              "audioStemNode",
+              "videoVoiceNode",
               "videoNode",
               "videoComposeNode"
             ],
@@ -6208,6 +6212,8 @@
         "node_id": "video",
         "node_type": "videoNode",
         "downstream_spawn_types": [
+          "videoVoiceNode",
+          "videoDubNode",
           "textAnnotationNode",
           "videoNode",
           "videoComposeNode",
@@ -7395,6 +7401,8 @@
               "node_id": "video",
               "node_type": "videoNode",
               "downstream_spawn_types": [
+                "videoVoiceNode",
+                "videoDubNode",
                 "textAnnotationNode",
                 "videoNode",
                 "videoComposeNode",
@@ -8251,6 +8259,8 @@
               "node_id": "video",
               "node_type": "videoNode",
               "downstream_spawn_types": [
+                "videoVoiceNode",
+                "videoDubNode",
                 "textAnnotationNode",
                 "videoNode",
                 "videoComposeNode",

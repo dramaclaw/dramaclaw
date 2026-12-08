@@ -136,12 +136,13 @@ def test_registered_task_types_are_the_full_bridge_set() -> None:
     task_types = _registered_task_types()
     # 2026-09-29 新增 `freezone_image_to_blockout`（参考图转白模），
     # 它不声明投影需求，输入随任务 payload 走。
-    assert len(task_types) == 25, task_types
+    assert len(task_types) == 26, task_types
     assert {
         "mainline_sketch_from_context",
         "mainline_frame_from_context",
         "mainline_director_control_sketch",
         "freezone_audio_speech",
+        "freezone_audio_creation",
         "freezone_workflow_confirm",
         "freezone_workflow_drive",
         "freezone_image_vectorize",
