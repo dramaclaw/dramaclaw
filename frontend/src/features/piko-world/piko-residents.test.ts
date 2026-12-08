@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { existsSync } from "node:fs";
+import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,9 +15,9 @@ describe("Piko resident selection", () => {
     expect(new Set(PIKO_RESIDENT_OPTIONS.map((resident) => resident.id)).size).toBe(10);
   });
 
-  it("keeps every resident image available in the public runtime bundle", () => {
+  it("keeps every resident image available among the source assets", () => {
     for (const resident of PIKO_RESIDENT_OPTIONS) {
-      expect(existsSync(`public${resident.src}`), resident.src).toBe(true);
+      expect(Boolean(pikoPublishedAsset(resident.src)), resident.src).toBe(true);
     }
   });
 
@@ -33,7 +33,7 @@ import { PIKO_PLAYABLE_RESIDENTS, isPlayablePikoResident, resolvePlayablePikoRes
 
 it("offers only complete motion atlases for playable residents", () => {
   expect(Object.keys(PIKO_PLAYABLE_RESIDENTS)).toEqual(["m01", "f01"]);
-  for (const src of Object.values(PIKO_PLAYABLE_RESIDENTS)) expect(existsSync(`public${src}`)).toBe(true);
+  for (const src of Object.values(PIKO_PLAYABLE_RESIDENTS)) expect(Boolean(pikoPublishedAsset(src))).toBe(true);
   expect(isPlayablePikoResident("f01")).toBe(true);
   expect(isPlayablePikoResident("f05")).toBe(false);
   expect(resolvePlayablePikoResident("f05")).toBe("m01");

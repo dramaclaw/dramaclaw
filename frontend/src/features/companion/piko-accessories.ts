@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import type { MyBuddyAction } from "@/features/companion/mybuddy-actions";
 
 export type PikoAccessoryId =
@@ -162,7 +163,7 @@ export type PikoAccessoryDisplayId = (typeof PIKO_ACCESSORY_DISPLAY_OPTIONS)[num
 
 export const PIKO_ACCESSORIES = {
   "piko-accessory-niulai": {
-    src: "/piko/accessories/niulai.png",
+    src: pikoAssetUrl("accessories/niulai.png"),
     slot: "front",
     x: -42,
     y: 0,
@@ -170,7 +171,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["count-stars", "watch-meteor", "fish", "blow-bubbles", "flag", "repair"],
   },
   "piko-accessory-golden-hoop-staff": {
-    src: "/piko/accessories/staff-golden-hoop.png",
+    src: pikoAssetUrl("accessories/staff-golden-hoop.png"),
     slot: "hand",
     x: -16,
     y: -4,
@@ -179,7 +180,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
     attachments: [
       {
-        src: "/piko/accessories/plume-wukong.png",
+        src: pikoAssetUrl("accessories/plume-wukong.png"),
         slot: "head",
         x: 13,
         y: -11,
@@ -188,7 +189,7 @@ export const PIKO_ACCESSORIES = {
     ],
   },
   "piko-accessory-little-king": {
-    src: "/piko/accessories/scepter-little-king.png",
+    src: pikoAssetUrl("accessories/scepter-little-king.png"),
     slot: "hand",
     x: -16,
     y: -2,
@@ -196,14 +197,14 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
     attachments: [
       {
-        src: "/piko/accessories/crown-little-king.png",
+        src: pikoAssetUrl("accessories/crown-little-king.png"),
         slot: "head",
         x: 13,
         y: -9,
         size: 30,
       },
       {
-        src: "/piko/accessories/mustache-little-king.png",
+        src: pikoAssetUrl("accessories/mustache-little-king.png"),
         slot: "mouth",
         x: 18,
         y: 16,
@@ -212,7 +213,7 @@ export const PIKO_ACCESSORIES = {
     ],
   },
   "piko-accessory-bubble-balloon": {
-    src: "/piko/accessories/balloon-bubble.png",
+    src: pikoAssetUrl("accessories/balloon-bubble.png"),
     slot: "hand",
     x: -20,
     y: -6,
@@ -220,7 +221,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-cyan-energy-sword": {
-    src: "/piko/accessories/sword-cyan.png",
+    src: pikoAssetUrl("accessories/sword-cyan.png"),
     slot: "hand",
     x: 46,
     y: 5,
@@ -229,7 +230,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["count-stars", "watch-meteor", "fish", "blow-bubbles", "flag", "repair"],
     attachments: [
       {
-        src: "/piko/accessories/pet-boar-yuntianhe.png",
+        src: pikoAssetUrl("accessories/pet-boar-yuntianhe.png"),
         slot: "front",
         x: 64,
         y: 12,
@@ -238,7 +239,7 @@ export const PIKO_ACCESSORIES = {
     ],
   },
   "piko-accessory-mengnan-wand": {
-    src: "/piko/accessories/wand-mengnan.png",
+    src: pikoAssetUrl("accessories/wand-mengnan.png"),
     slot: "hand",
     x: 42,
     y: 1,
@@ -247,7 +248,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["count-stars", "watch-meteor", "fish", "blow-bubbles", "flag", "repair"],
     attachments: [
       {
-        src: "/piko/accessories/headband-mengnan.png",
+        src: pikoAssetUrl("accessories/headband-mengnan.png"),
         slot: "head",
         x: 7,
         y: -6,
@@ -256,7 +257,7 @@ export const PIKO_ACCESSORIES = {
     ],
   },
   "piko-accessory-odin-hammer": {
-    src: "/piko/accessories/hammer-odin.png",
+    src: pikoAssetUrl("accessories/hammer-odin.png"),
     slot: "hand",
     x: 43,
     y: -1,
@@ -265,7 +266,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["count-stars", "watch-meteor", "fish", "blow-bubbles", "flag", "repair"],
   },
   "piko-accessory-fire-tipped-spear": {
-    src: "/piko/accessories/spear-fire-tip.png",
+    src: pikoAssetUrl("accessories/spear-fire-tip.png"),
     slot: "hand",
     x: -19,
     y: -2,
@@ -273,7 +274,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-dumbbell": {
-    src: "/piko/accessories/dumbbell.png",
+    src: pikoAssetUrl("accessories/dumbbell.png"),
     slot: "hand",
     x: -19,
     y: 0,
@@ -282,7 +283,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-thumbs-up": {
-    src: "/piko/accessories/thumbs-up.png",
+    src: pikoAssetUrl("accessories/thumbs-up.png"),
     slot: "hand",
     x: 44,
     y: 7,
@@ -291,7 +292,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["count-stars", "watch-meteor", "fish", "blow-bubbles", "flag", "repair"],
   },
   "piko-accessory-code-ling": {
-    src: "/piko/accessories/code-ling.png",
+    src: pikoAssetUrl("accessories/code-ling.png"),
     slot: "hand",
     x: -16,
     y: 6,
@@ -300,7 +301,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-code-yu": {
-    src: "/piko/accessories/code-yu.png",
+    src: pikoAssetUrl("accessories/code-yu.png"),
     slot: "hand",
     x: -16,
     y: 6,
@@ -309,7 +310,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-code-xia": {
-    src: "/piko/accessories/code-xia.png",
+    src: pikoAssetUrl("accessories/code-xia.png"),
     slot: "hand",
     x: -16,
     y: 6,
@@ -318,7 +319,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-code-ning": {
-    src: "/piko/accessories/code-ning.png",
+    src: pikoAssetUrl("accessories/code-ning.png"),
     slot: "hand",
     x: -16,
     y: 6,
@@ -327,7 +328,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-founder-medal": {
-    src: "/piko/accessories/medal-founder.png",
+    src: pikoAssetUrl("accessories/medal-founder.png"),
     slot: "face",
     x: 2,
     y: -6,
@@ -335,7 +336,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -18,
   },
   "piko-accessory-red-star": {
-    src: "/piko/accessories/red-star-sparkle.png",
+    src: pikoAssetUrl("accessories/red-star-sparkle.png"),
     slot: "face",
     x: 2,
     y: -6,
@@ -343,7 +344,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -18,
   },
   "piko-accessory-dark-knight-mask": {
-    src: "/piko/accessories/mask-dark-knight.png",
+    src: pikoAssetUrl("accessories/mask-dark-knight.png"),
     slot: "face",
     x: 6,
     y: -3,
@@ -351,7 +352,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -18,
   },
   "piko-accessory-azu-mask": {
-    src: "/piko/accessories/mask-azu.png",
+    src: pikoAssetUrl("accessories/mask-azu.png"),
     slot: "face",
     x: 4,
     y: -2,
@@ -359,7 +360,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -18,
   },
   "piko-accessory-red-bow": {
-    src: "/piko/accessories/bow-red.png",
+    src: pikoAssetUrl("accessories/bow-red.png"),
     slot: "face",
     x: 4,
     y: -2,
@@ -367,7 +368,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -18,
   },
   "piko-accessory-minion-goggles": {
-    src: "/piko/accessories/goggles-minion.png",
+    src: pikoAssetUrl("accessories/goggles-minion.png"),
     slot: "face",
     x: 8,
     y: -4,
@@ -375,7 +376,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -12,
   },
   "piko-accessory-diver-goggles": {
-    src: "/piko/accessories/goggles-diver.png",
+    src: pikoAssetUrl("accessories/goggles-diver.png"),
     slot: "face",
     x: 6,
     y: -4,
@@ -383,7 +384,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -10,
   },
   "piko-accessory-gourd": {
-    src: "/piko/accessories/gourd.png",
+    src: pikoAssetUrl("accessories/gourd.png"),
     slot: "face",
     x: 6,
     y: -8,
@@ -391,7 +392,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -12,
   },
   "piko-accessory-judy-carrot": {
-    src: "/piko/accessories/carrot-judy.png",
+    src: pikoAssetUrl("accessories/carrot-judy.png"),
     slot: "face",
     x: 7,
     y: -7,
@@ -399,7 +400,7 @@ export const PIKO_ACCESSORIES = {
     rotate: -14,
   },
   "piko-accessory-pacifier": {
-    src: "/piko/accessories/pacifier.png",
+    src: pikoAssetUrl("accessories/pacifier.png"),
     slot: "mouth",
     x: 21,
     y: 24,
@@ -408,7 +409,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["read-map", "blow-bubbles", "typing"],
   },
   "piko-accessory-wizard-hat": {
-    src: "/piko/accessories/hat-wizard.png",
+    src: pikoAssetUrl("accessories/hat-wizard.png"),
     slot: "head",
     x: 5,
     y: -13,
@@ -416,28 +417,28 @@ export const PIKO_ACCESSORIES = {
     rotate: -10,
   },
   "piko-accessory-bamboo-hat": {
-    src: "/piko/accessories/hat-bamboo.png",
+    src: pikoAssetUrl("accessories/hat-bamboo.png"),
     slot: "head",
     x: 8,
     y: -16,
     size: 42,
   },
   "piko-accessory-asgard-horns": {
-    src: "/piko/accessories/horns-asgard.png",
+    src: pikoAssetUrl("accessories/horns-asgard.png"),
     slot: "head",
     x: 10,
     y: -17,
     size: 38,
   },
   "piko-accessory-gary-snail": {
-    src: "/piko/accessories/snail-gary.png",
+    src: pikoAssetUrl("accessories/snail-gary.png"),
     slot: "head",
     x: 16,
     y: -10,
     size: 26,
   },
   "piko-accessory-captain-shield": {
-    src: "/piko/accessories/shield-captain.png",
+    src: pikoAssetUrl("accessories/shield-captain.png"),
     slot: "body",
     x: -3,
     y: 16,
@@ -446,7 +447,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-luban-compass": {
-    src: "/piko/accessories/luban-compass.png",
+    src: pikoAssetUrl("accessories/luban-compass.png"),
     slot: "body",
     x: -3,
     y: 16,
@@ -455,7 +456,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-luban-talisman": {
-    src: "/piko/accessories/luban-talisman.png",
+    src: pikoAssetUrl("accessories/luban-talisman.png"),
     slot: "body",
     x: -3,
     y: 16,
@@ -464,7 +465,7 @@ export const PIKO_ACCESSORIES = {
     disabledActions: ["sleep", "carry-box", "read-map", "typing"],
   },
   "piko-accessory-red-cape": {
-    src: "/piko/accessories/cape-red.png",
+    src: pikoAssetUrl("accessories/cape-red.png"),
     slot: "back",
     x: -21,
     y: 7,
@@ -472,14 +473,14 @@ export const PIKO_ACCESSORIES = {
     rotate: -6,
   },
   "piko-accessory-ufo-pet": {
-    src: "/piko/accessories/pet-ufo.png",
+    src: pikoAssetUrl("accessories/pet-ufo.png"),
     slot: "back",
     x: -23,
     y: -9,
     size: 32,
   },
   "piko-accessory-ghost-pet": {
-    src: "/piko/accessories/pet-ghost.png",
+    src: pikoAssetUrl("accessories/pet-ghost.png"),
     slot: "back",
     x: -21,
     y: -11,

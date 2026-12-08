@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import type { Texture, Ticker } from "pixi.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createResidentActor } from "./resident-actor";
@@ -266,7 +267,7 @@ it("uses compact player rows while retaining facing on stopping", () => {
 
 it.each([false, true])("reaches a remote position behind a wall only when following it: %s", followsRemote => {
   const host = document.createElement("div"); document.body.append(host);
-  const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync("public/piko/world/maps/amber-wilds/data/navigation.json", "utf8")));
+  const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync(pikoAssetFixturePath("world/maps/amber-wilds/data/navigation.json"), "utf8")));
   // Both ends are standable, but the straight line between them crosses a collider.
   const start = { x: 549, y: 552 }, target = { x: 722, y: 552 };
   expect(canStand(start, navigation) && canStand(target, navigation)).toBe(true);

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Sourced before envsubst. The builder derives this file from the browser URL.
+CSP_PIKO_ASSET_ORIGIN=
+if [ -f /etc/nginx/piko-asset-origin ]; then
+    CSP_PIKO_ASSET_ORIGIN=$(cat /etc/nginx/piko-asset-origin)
+fi
+case "$CSP_PIKO_ASSET_ORIGIN" in
+    *[!A-Za-z0-9.:/\[\]-]*)
+        echo >&2 'Invalid Piko asset origin in frontend image'
+        return 1
+        ;;
+esac
+export CSP_PIKO_ASSET_ORIGIN

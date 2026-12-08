@@ -1,6 +1,5 @@
 # Rendered to /etc/nginx/conf.d/default.conf at container start by the official
-# nginx image's envsubst step. Only backend coordinates and validated payment origins are substituted — see
-# the Dockerfile filter.
+# nginx image's envsubst step. See the Dockerfile for the substitution allowlist.
 
 upstream supertale_backend {
     server ${BACKEND_HOST}:${BACKEND_PORT};
@@ -27,6 +26,12 @@ map $uri $api_frame_options {
 map "${CSP_OPENFILM_PREVIEW_ORIGIN}" $openfilm_autoplay {
     "" "autoplay=()";
     default 'autoplay=(self "${CSP_OPENFILM_PREVIEW_ORIGIN}")';
+}
+
+# Older frontend bundles still request /piko/ from the application origin.
+map "$request_method:$request_uri" $piko_asset_redirect {
+    default "";
+    ~^(?:GET|HEAD):/piko/(?<piko_asset_suffix>.+)$ https://nfg-web-assets.cdnfg.com/dramaclaw/pikoworld/$piko_asset_suffix;
 }
 
 # HTTPS-only hardening, opt-in via the edge scheme. A TLS reverse proxy / ingress
@@ -69,7 +74,7 @@ server {
         # /assets/* 不受影响，仍走下面 1 年 immutable 缓存。
         add_header Cache-Control "no-cache" always;
 
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-JSwUmcl8veJm2cM7kLl5crI2PsYm8NZgFY+2wMazH6M='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://novelvideo-assets-chengdu.oss-cn-chengdu.aliyuncs.com https://nfg-web-assets.cdnfg.com https://nfg-web.oss-cn-chengdu.aliyuncs.com; media-src 'self' blob: https://novelvideo-assets-chengdu.oss-cn-chengdu.aliyuncs.com https://nfg-web-assets.cdnfg.com; font-src 'self' data:; connect-src 'self' https://novelvideo-assets-chengdu.oss-cn-chengdu.aliyuncs.com https://nfg-web-assets.cdnfg.com https://nfg-web.cdnfg.com https://dramaclaw-dl.cdnfg.com https://api.github.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' ${CSP_PAYMENT_FORM_ORIGINS}; object-src 'none'${csp_upgrade}" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-JSwUmcl8veJm2cM7kLl5crI2PsYm8NZgFY+2wMazH6M='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://novelvideo-assets-chengdu.oss-cn-chengdu.aliyuncs.com https://nfg-web-assets.cdnfg.com https://nfg-web.oss-cn-chengdu.aliyuncs.com ${CSP_PIKO_ASSET_ORIGIN}; media-src 'self' blob: https://novelvideo-assets-chengdu.oss-cn-chengdu.aliyuncs.com https://nfg-web-assets.cdnfg.com ${CSP_PIKO_ASSET_ORIGIN}; font-src 'self' data:; connect-src 'self' https://novelvideo-assets-chengdu.oss-cn-chengdu.aliyuncs.com https://nfg-web-assets.cdnfg.com https://nfg-web.cdnfg.com https://dramaclaw-dl.cdnfg.com https://api.github.com ${CSP_PIKO_ASSET_ORIGIN}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' ${CSP_PAYMENT_FORM_ORIGINS}; object-src 'none'${csp_upgrade}" always;
         add_header Strict-Transport-Security $hsts_value always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -106,6 +111,14 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "DENY" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    location ^~ /piko/ {
+        if ($piko_asset_redirect != "") {
+            add_header Cache-Control "no-store" always;
+            return 307 $piko_asset_redirect;
+        }
+        return 404;
     }
 
     # API and static media proxied to the in-cluster backend Service. Same-origin

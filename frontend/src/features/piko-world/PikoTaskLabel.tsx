@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -96,9 +97,9 @@ export function PikoTaskLabel({ task, position, fit, available, onInteract, head
     onKeyDown={event => event.stopPropagation()}
     onClick={event => { event.stopPropagation(); if (visible && !task.opening) { onInteract(); void task.open(); } }}>
     <span className={styles.skin} aria-hidden="true">
-      <img src="/piko/world/ui/task-label/task-label-left-v1.png" alt="" draggable={false} />
-      <img className={styles.middle} src="/piko/world/ui/task-label/task-label-middle-v1.png" alt="" draggable={false} />
-      <img src="/piko/world/ui/task-label/task-label-right-v1.png" alt="" draggable={false} />
+      <img src={pikoAssetUrl("world/ui/task-label/task-label-left-v1.png")} alt="" draggable={false} />
+      <img className={styles.middle} src={pikoAssetUrl("world/ui/task-label/task-label-middle-v1.png")} alt="" draggable={false} />
+      <img src={pikoAssetUrl("world/ui/task-label/task-label-right-v1.png")} alt="" draggable={false} />
     </span>
     <span className={styles.text}>{t(`pikoWorld.taskLabel.${task.status}`)}</span><ChevronRight size={11} aria-hidden="true" />
   </button>;
@@ -180,9 +181,9 @@ export function PikoPublicTaskLabel({ position, fit, available, headOffset = 142
     aria-hidden={!visible}
   >
     <span className={styles.skin} aria-hidden="true">
-      <img src="/piko/world/ui/task-label/task-label-left-v1.png" alt="" draggable={false} />
-      <img className={styles.middle} src="/piko/world/ui/task-label/task-label-middle-v1.png" alt="" draggable={false} />
-      <img src="/piko/world/ui/task-label/task-label-right-v1.png" alt="" draggable={false} />
+      <img src={pikoAssetUrl("world/ui/task-label/task-label-left-v1.png")} alt="" draggable={false} />
+      <img className={styles.middle} src={pikoAssetUrl("world/ui/task-label/task-label-middle-v1.png")} alt="" draggable={false} />
+      <img src={pikoAssetUrl("world/ui/task-label/task-label-right-v1.png")} alt="" draggable={false} />
     </span>
     <span className={styles.text}>{t("pikoWorld.taskLabel.publicRunning")}</span>
   </div>;

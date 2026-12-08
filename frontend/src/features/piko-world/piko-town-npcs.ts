@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import type { PikoResidentId } from "./piko-residents";
 import type { Point } from "./runtime/character-movement";
 
@@ -27,4 +28,4 @@ export const townNpcTextKey = (npc: PikoTownNpc, field: "nickname" | "bio" | "gr
   `pikoWorld.townNpcs.${npc.id}.${field}`;
 
 export const townNpcsForMap = (mapId: string) => PIKO_TOWN_NPCS.filter(npc => npc.mapId === mapId);
-export const townNpcIdleSrc = (npc: PikoTownNpc) => `/piko/world/characters/town-npcs-hd-v1/${npc.residentId}-idle.png`;
+export const townNpcIdleSrc = (npc: PikoTownNpc) => pikoAssetUrl(`world/characters/town-npcs-hd-v1/${npc.residentId}-idle.png`);

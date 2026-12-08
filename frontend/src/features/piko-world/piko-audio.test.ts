@@ -1,3 +1,4 @@
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { afterEach, expect, it, vi } from "vitest";
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 it("is lazy, reuses clips, and prevents click sounds piling up", async () => {
@@ -26,7 +27,7 @@ it("plays the supplied notification asset at a restrained volume", async () => {
   vi.stubGlobal("Audio", class { constructor(src: string) { sources.push(src); return audio; } });
   const { playPikoUiSound } = await import("./piko-audio");
   playPikoUiSound("notification");
-  expect(sources).toEqual(["/piko/world/audio/private-message-notification-v1.mp3"]);
+  expect(sources).toEqual([pikoAssetUrl("world/audio/private-message-notification-v1.mp3")]);
   expect(audio.volume).toBe(0.45);
   expect(audio.play).toHaveBeenCalledTimes(1);
 });

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,11 +12,12 @@ import {
   PikoOcclusionSchema,
 } from "./map-package-schema";
 
-import environment from "../../../../public/piko/world/maps/welcome-courtyard/data/environment.json";
-import interactions from "../../../../public/piko/world/maps/welcome-courtyard/data/interactions.json";
-import manifest from "../../../../public/piko/world/maps/welcome-courtyard/manifest.json";
-import navigation from "../../../../public/piko/world/maps/welcome-courtyard/data/navigation.json";
-import occlusion from "../../../../public/piko/world/maps/welcome-courtyard/data/occlusion.json";
+const environment = readPikoFixtureJson("world/maps/welcome-courtyard/data/environment.json");
+const interactions = readPikoFixtureJson("world/maps/welcome-courtyard/data/interactions.json");
+const manifest = readPikoFixtureJson("world/maps/welcome-courtyard/manifest.json");
+const navigation = readPikoFixtureJson("world/maps/welcome-courtyard/data/navigation.json");
+const occlusion = readPikoFixtureJson("world/maps/welcome-courtyard/data/occlusion.json");
+
 
 describe("Piko World map package contract", () => {
   it("accepts the welcome courtyard package with draft navigation", () => {

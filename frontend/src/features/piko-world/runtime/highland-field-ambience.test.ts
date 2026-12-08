@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { zoneVolume } from './environment-audio';
 import { PikoEnvironmentSchema } from './map-package-schema';
 
 const environment = (mapId: 'cloudtop-slope' | 'amber-wilds') => PikoEnvironmentSchema.parse(JSON.parse(
-  readFileSync(`public/piko/world/maps/${mapId}/data/environment.json`, 'utf8')));
+  readFileSync(pikoAssetFixturePath(`world/maps/${mapId}/data/environment.json`), 'utf8')));
 
 it('keeps cloudtop wind and distant birds broad while insect calls stay near sheltered flowers', () => {
   const zones = environment('cloudtop-slope').audioZones;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import {
   PikoMapManifestSchema,
   PikoNavigationSchema,
@@ -13,7 +14,7 @@ import {
   type PikoOcclusion,
 } from "./map-package-schema";
 
-export const PIKO_WORLD_MAP_ROOT = "/piko/world/maps";
+export const PIKO_WORLD_MAP_ROOT = pikoAssetUrl("world/maps");
 
 function assertRequestedMapId(requestedMapId: string, receivedMapId: string) {
   if (receivedMapId === requestedMapId) return;
@@ -23,16 +24,19 @@ function assertRequestedMapId(requestedMapId: string, receivedMapId: string) {
 }
 
 export function pikoMapPackageUrl(mapId: string): string {
+  if (mapId === "" || mapId === "." || mapId === "..") {
+    throw new Error(`Invalid Piko map package id: ${mapId}`);
+  }
   return `${PIKO_WORLD_MAP_ROOT}/${encodeURIComponent(mapId)}/`;
 }
 
 export function resolvePikoMapAssetUrl(mapId: string, relativePath: string): string {
-  const packageUrl = new URL(pikoMapPackageUrl(mapId), window.location.origin);
+  const packageUrl = new URL(pikoMapPackageUrl(mapId));
   const assetUrl = new URL(relativePath, packageUrl);
-  if (!assetUrl.pathname.startsWith(packageUrl.pathname)) {
+  if (assetUrl.origin !== packageUrl.origin || !assetUrl.pathname.startsWith(packageUrl.pathname)) {
     throw new Error(`Piko map asset escaped its package: ${relativePath}`);
   }
-  return assetUrl.pathname;
+  return assetUrl.href;
 }
 
 export async function loadPikoMapManifest(

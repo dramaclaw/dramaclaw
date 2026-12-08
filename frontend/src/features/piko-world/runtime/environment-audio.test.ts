@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createEnvironmentAudio, zoneVolume } from "./environment-audio";
+import { PikoEnvironmentSchema } from "./map-package-schema";
 const zone = { id: "water", src: "water.ogg", volume: 0.4, fadeDistance: 100,
   region: { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }] } };
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -77,8 +79,8 @@ it("covers separated wind regions without adding overlapping gain", () => {
 });
 
 // Real map placement: insect pockets sit within the four wind regions, away from the plaza.
-it("keeps insect ambience local to all four groves", async () => {
-  const { default: environment } = await import("../../../../public/piko/world/maps/welcome-courtyard/data/environment.json");
+it("keeps insect ambience local to all four groves", () => {
+  const environment = PikoEnvironmentSchema.parse(readPikoFixtureJson("world/maps/welcome-courtyard/data/environment.json"));
   const insects = environment.audioZones.find(zone => zone.id === "insects")!;
   const wind = environment.audioZones.find(zone => zone.id === "leaves")!;
   for (const region of [insects.region, ...(insects.additionalRegions ?? [])]) {

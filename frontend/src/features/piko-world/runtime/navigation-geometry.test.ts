@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { describe, expect, it } from "vitest";
 
-import navigationDocument from "../../../../public/piko/world/maps/welcome-courtyard/data/navigation.json";
-import manifestDocument from "../../../../public/piko/world/maps/welcome-courtyard/manifest.json";
 import { PikoNavigationSchema } from "./map-package-schema";
 import { canStand } from "./character-movement";
 import { navigationIssues } from "./navigation-editor";
 import { isPositionNavigable, pointInPolygon } from "./navigation-geometry";
+
+const navigationDocument = readPikoFixtureJson("world/maps/welcome-courtyard/data/navigation.json");
+const manifestDocument = readPikoFixtureJson("world/maps/welcome-courtyard/manifest.json");
 
 const navigation = PikoNavigationSchema.parse(navigationDocument);
 

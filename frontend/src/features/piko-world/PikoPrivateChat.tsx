@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -16,7 +17,7 @@ import styles from "./piko-private-chat.module.css";
 import popup from "./piko-popup.module.css";
 import icon from "./piko-icon-button.module.css";
 
-const ROOT = "/piko/world/ui/private-chat-request/piko-private-chat-request-";
+const ROOT = pikoAssetUrl("world/ui/private-chat-request/piko-private-chat-request-");
 
 function RequestSkin({ children, state = "open" }: {
   children: React.ReactNode;
@@ -206,7 +207,7 @@ function PrivateConversation({ active, peer, messages, ownCharacterId, ownNickna
         </form>
         <DialogClose render={<button aria-label={t("common.close")}
           className={`${popup.close} ${icon.button}`} />}>
-          <img src="/piko/world/ui/piko-world-close-icon-v1.png" alt="" draggable={false} />
+          <img src={pikoAssetUrl("world/ui/piko-world-close-icon-v1.png")} alt="" draggable={false} />
         </DialogClose>
       </DialogContent>
     </Dialog>

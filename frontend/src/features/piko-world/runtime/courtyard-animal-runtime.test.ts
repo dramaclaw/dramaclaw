@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { Assets, Texture, TextureSource, Ticker } from "pixi.js";
@@ -11,7 +12,7 @@ vi.mock("./character-shadow", () => ({ createContactShadow: () => new Texture({ 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const navigation = PikoNavigationSchema.parse(JSON.parse(readFileSync(
-  "public/piko/world/maps/welcome-courtyard/data/navigation.json", "utf8")));
+  pikoAssetFixturePath("world/maps/welcome-courtyard/data/navigation.json"), "utf8")));
 const options = (ticker: Ticker) => ({ ticker, navigation, bakedOccluders: [], size: { width: 2048, height: 1152 },
   resolveAssetUrl: (src: string) => `/map/${src}`, isDisposed: () => false, random: () => 0.5 });
 const atlas = () => new Texture({ source: new TextureSource({ width: 2048, height: 2048 }) });

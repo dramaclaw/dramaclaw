@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { Texture, TextureSource, type Ticker } from "pixi.js";
@@ -10,7 +11,7 @@ import { gaitColumn } from "./character-gait";
 vi.mock("./character-shadow", () => ({ createContactShadow: () => new Texture({ source: new TextureSource({ width: 24, height: 8 }) }) }));
 
 it.each([["female", PIKO_FEMALE_PLAYER_MOTION_SRC], ["male", PIKO_MALE_PLAYER_MOTION_SRC]] as const)("loads every %s walking phase from its actual compact PNG atlas", (gender, src) => {
-  const png = readFileSync("public" + src);
+  const png = readFileSync(pikoAssetFixturePath(src));
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
   const texture = new Texture({ source: new TextureSource({ width, height }) });
   const actor = createCharacterActor(texture, { add() {}, remove() {} } as unknown as Ticker, () => true, {

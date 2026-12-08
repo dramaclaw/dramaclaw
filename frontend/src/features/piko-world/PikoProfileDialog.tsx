@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import inputStyles from "./piko-input.module.css";
 import popupStyles from "./piko-popup.module.css";
 import iconStyles from "./piko-icon-button.module.css";
@@ -29,9 +30,9 @@ export function PikoProfileDialog({ open, profile, onOpenChange, onSave }: {
       className="dark w-[min(32rem,calc(100vw-6rem))] max-w-[calc(100%-6rem)] gap-0 overflow-visible border-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-lg">
       <PikoThreeSlicePanelSkin
         blendSeams
-        topSrc="/piko/world/ui/profile-edit/piko-world-profile-edit-panel-top-v2.png"
-        middleSrc="/piko/world/ui/profile-edit/piko-world-profile-edit-panel-middle-v2.png"
-        bottomSrc="/piko/world/ui/profile-edit/piko-world-profile-edit-panel-bottom-v2.png" />
+        topSrc={pikoAssetUrl("world/ui/profile-edit/piko-world-profile-edit-panel-top-v2.png")}
+        middleSrc={pikoAssetUrl("world/ui/profile-edit/piko-world-profile-edit-panel-middle-v2.png")}
+        bottomSrc={pikoAssetUrl("world/ui/profile-edit/piko-world-profile-edit-panel-bottom-v2.png")} />
       <form className="relative z-10 max-h-[calc(100dvh-7rem)] overflow-y-auto px-[12%] pb-[22%] pt-[21%] text-primary-foreground"
         onSubmit={event => {
           event.preventDefault();
@@ -69,7 +70,7 @@ export function PikoProfileDialog({ open, profile, onOpenChange, onSave }: {
       </form>
       <DialogClose render={<button type="button" aria-label={t("common.close")}
         className={`${popupStyles.close} ${iconStyles.button}`} />}>
-        <img src="/piko/world/ui/piko-world-close-icon-v1.png" alt="" draggable={false} />
+        <img src={pikoAssetUrl("world/ui/piko-world-close-icon-v1.png")} alt="" draggable={false} />
       </DialogClose>
     </DialogContent>
   </Dialog>;

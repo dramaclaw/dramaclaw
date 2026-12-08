@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { describe, expect, it } from "vitest";
 import { Container, Graphics, Texture } from "pixi.js";
-import data from "../../../../public/piko/world/maps/welcome-courtyard/data/occlusion.json";
-import navigation from "../../../../public/piko/world/maps/welcome-courtyard/data/navigation.json";
 import { PikoNavigationSchema, PikoOccluderSchema, PikoOcclusionSchema } from "./map-package-schema";
 import { createMapOccluder, createBakedActorOcclusion, isBakedOccluder, isResidentHeadOccluded } from "./map-occlusion";
 import { canStand, moveCharacter } from "./character-movement";
 import { pointInPolygon } from "./navigation-geometry";
 import { RESIDENT_WORLD_SCALE } from "./resident-actor";
+
+const data = readPikoFixtureJson("world/maps/welcome-courtyard/data/occlusion.json");
+const navigation = readPikoFixtureJson("world/maps/welcome-courtyard/data/navigation.json");
 
 const occlusion = PikoOcclusionSchema.parse(data);
 const nav = PikoNavigationSchema.parse(navigation);

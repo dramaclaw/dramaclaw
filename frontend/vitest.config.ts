@@ -100,6 +100,7 @@ export default defineConfig({
         test: {
           name: "dom",
           environment: "jsdom",
+          globalSetup: ["./scripts/setup-piko-fixtures.mjs"],
           setupFiles: ["./src/__tests__/setup.ts"],
           exclude: [...excludedTests, ...nodeTests],
         },
