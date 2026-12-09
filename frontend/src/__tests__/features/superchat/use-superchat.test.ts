@@ -7907,6 +7907,45 @@ describe("older chat history pages", () => {
     } finally { hook.unmount(); }
   });
 
+  it("keeps the local user message when partial history brings back the same turn under a different id", async () => {
+    const hook = await setup();
+    try {
+      act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
+      const [localUser] = hook.result.current.messages.slice(-1);
+      const turnId = localUser.turnId!;
+      expect(localUser.id).toBe(`user-${turnId}`);
+      await frame({
+        type: "chat.done", scope, turn_id: turnId,
+        message: { id: "local-turn-assistant", role: "assistant", content: "Local reply" },
+      });
+      expect(hook.result.current.messages).toContainEqual(expect.objectContaining({
+        id: "local-turn-assistant", role: "assistant", turnId,
+      }));
+
+      const [newUser] = turn(4);
+      await frame({
+        type: "scope.changed", scope, history_unavailable: true, busy: false,
+        history: [
+          {
+            id: 57, role: "user", content: localUser.text, turn_id: turnId,
+            ui_events: [{
+              type: "skill_studio.draft", bridge_key: "draft-key",
+              draft: { skill: { id: "draft-skill" }, recipes: [] },
+            }],
+          },
+          newUser,
+        ],
+      });
+
+      const messages = hook.result.current.messages;
+      const usersForTurn = messages.filter(message => message.role === "user" && message.turnId === turnId);
+      expect(usersForTurn).toHaveLength(1);
+      expect(usersForTurn[0]).toBe(localUser);
+      expect(messages).toContainEqual(expect.objectContaining({ id: newUser.id, turnId: newUser.turn_id }));
+      expect(hook.result.current.error).toBe(i18next.t("chatSnapshot.historyUnavailable"));
+    } finally { hook.unmount(); }
+  });
+
   it("preserves cached replies when a store-only snapshot would fill the cache", async () => {
     const hook = await setup();
     try {

@@ -2134,7 +2134,9 @@ export function useSuperChat({
       setError(HISTORY_UNAVAILABLE_NOTICE);
       setMessages((current) => {
         const currentIds = new Set(current.map(message => message.id));
-        const newRows = history.filter(message => !currentIds.has(message.id));
+        const newRows = history.filter(message =>
+          !currentIds.has(message.id) && !hasSameTurnMessage(message, current),
+        );
         if (newRows.length === 0) return current;
         // Store-only rows can crowd existing assistant replies out of the bounded cache.
         skipNextCacheSaveRef.current = true;
