@@ -424,6 +424,26 @@ def _client(monkeypatch, project_dir: Path) -> TestClient:
     return TestClient(app)
 
 
+def _oss_delivery(monkeypatch, rendered: bytes | None = None) -> list[tuple]:
+    """Route variants through OSS image processing, recording each fetch.
+
+    ``rendered=None`` simulates processing being unavailable for this request
+    (write-back lag, an OSS error, a source over the processing limit).
+    """
+
+    from novelvideo.utils import oss_client
+
+    calls: list[tuple] = []
+
+    def fake_fetch(local_path, version_key, size, max_edge):
+        calls.append((Path(local_path), version_key, size, max_edge))
+        return rendered
+
+    monkeypatch.setattr(oss_client, "static_via_oss_enabled", lambda: True)
+    monkeypatch.setattr(oss_client, "fetch_static_image_variant", fake_fetch)
+    return calls
+
+
 def test_media_route_serves_the_variant_when_asked(monkeypatch, tmp_path):
     source = _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
     _warm(tmp_path, source, "thumb")
@@ -593,6 +613,7 @@ def test_a_cold_variant_request_redirects_to_the_stable_original_url(
     """
 
     _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
+    _oss_delivery(monkeypatch, rendered=None)
     client = _client(monkeypatch, tmp_path)
     url = "/projects/demo/media/freezone/_outputs/big.png"
 
@@ -640,6 +661,7 @@ def test_an_untrusted_original_uri_header_cannot_control_the_redirect(
     monkeypatch, tmp_path, forwarded
 ):
     _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
+    _oss_delivery(monkeypatch, rendered=None)
     client = _client(monkeypatch, tmp_path)
     url = "/projects/demo/media/freezone/_outputs/big.png"
 
@@ -692,6 +714,109 @@ def test_a_permanently_declined_variant_serves_the_original_without_redirecting(
     response = client.get(
         "/projects/demo/media/freezone/_outputs/small.png",
         params={"st_thumb": "thumb", "v": str(source.stat().st_mtime_ns)},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 200
+    assert response.content == source.read_bytes()
+
+
+@pytest.mark.parametrize("variant", sorted(thumbnails.VARIANTS))
+def test_oss_delivery_serves_the_variant_rendered_by_oss(monkeypatch, tmp_path, variant):
+    """With OSS delivery a cold variant is rendered by OSS, never decoded here."""
+
+    source = _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
+    calls = _oss_delivery(monkeypatch, rendered=b"RIFF-oss-webp")
+    client = _client(monkeypatch, tmp_path)
+
+    response = client.get(
+        "/projects/demo/media/freezone/_outputs/big.png",
+        params={"st_thumb": variant, "v": "17"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 200
+    assert response.content == b"RIFF-oss-webp"
+    assert response.headers["content-type"] == "image/webp"
+    assert "immutable" in response.headers["cache-control"]
+    stat = source.stat()
+    assert calls == [
+        (source, stat.st_mtime_ns, stat.st_size, thumbnails.VARIANTS[variant])
+    ]
+    assert not (tmp_path / thumbnails.THUMB_ROOT).exists()
+
+
+def test_oss_variant_revalidation_never_calls_oss(monkeypatch, tmp_path):
+    source = _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
+    calls = _oss_delivery(monkeypatch, rendered=b"RIFF-oss-webp")
+    client = _client(monkeypatch, tmp_path)
+    url = "/projects/demo/media/freezone/_outputs/big.png"
+
+    first = client.get(url, params={"st_thumb": "card"})
+    assert first.headers["cache-control"] == "private, no-cache"
+    revalidated = client.get(
+        url,
+        params={"st_thumb": "card"},
+        headers={"If-None-Match": first.headers["etag"]},
+    )
+
+    assert revalidated.status_code == 304
+    assert revalidated.headers["etag"] == first.headers["etag"]
+    assert len(calls) == 1
+
+    # A regenerated source moves the validator, so the stale copy is replaced.
+    _write_png(source, (2000, 1200), color=(10, 200, 40))
+    os.utime(source, ns=(_MTIME_AFTER, _MTIME_AFTER))
+    stale = client.get(
+        url,
+        params={"st_thumb": "card"},
+        headers={"If-None-Match": first.headers["etag"]},
+    )
+    assert stale.status_code == 200
+    assert stale.headers["etag"] != first.headers["etag"]
+    assert len(calls) == 2
+
+
+def test_oss_delivery_prefers_an_already_built_variant(monkeypatch, tmp_path):
+    source = _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
+    _warm(tmp_path, source, "thumb")
+    calls = _oss_delivery(monkeypatch, rendered=b"RIFF-oss-webp")
+    client = _client(monkeypatch, tmp_path)
+
+    response = client.get(
+        "/projects/demo/media/freezone/_outputs/big.png", params={"st_thumb": "thumb"}
+    )
+
+    assert response.status_code == 200
+    assert response.content != b"RIFF-oss-webp"
+    assert calls == []
+
+
+def test_local_storage_builds_a_cold_variant_on_demand(monkeypatch, tmp_path):
+    """Without OSS the source is on local disk, so a cold read builds it."""
+
+    source = _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
+    client = _client(monkeypatch, tmp_path)
+
+    response = client.get(
+        "/projects/demo/media/freezone/_outputs/big.png",
+        params={"st_thumb": "thumb2x"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/webp"
+    with Image.open(thumbnails.fresh_thumbnail(tmp_path, source, "thumb2x")) as built:
+        assert max(built.size) == thumbnails.VARIANTS["thumb2x"]
+
+
+def test_local_storage_serves_a_small_source_as_its_original(monkeypatch, tmp_path):
+    source = _write_png(tmp_path / "freezone" / "_outputs" / "small.png", (300, 200))
+    client = _client(monkeypatch, tmp_path)
+
+    response = client.get(
+        "/projects/demo/media/freezone/_outputs/small.png",
+        params={"st_thumb": "thumb"},
         follow_redirects=False,
     )
 

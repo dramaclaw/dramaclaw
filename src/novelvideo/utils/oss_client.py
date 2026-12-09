@@ -365,6 +365,71 @@ def maybe_presign_static(local_path: str | Path, version_key: int) -> Optional[s
     )
 
 
+def static_via_oss_enabled() -> bool:
+    """Whether project static media is delivered from OSS in this process."""
+
+    from novelvideo import config
+
+    return bool(getattr(config, "STATIC_VIA_OSS", False)) and get_bucket() is not None
+
+
+# OSS image processing rejects sources above 20MB; skip the round-trip for those.
+_IMAGE_PROCESS_MAX_SOURCE_BYTES = 20 * 1024 * 1024
+_IMAGE_PROCESS_WEBP_QUALITY = 80
+
+
+def image_variant_process(max_edge: int) -> str:
+    """The x-oss-process rule for a WebP copy whose longest edge is ``max_edge``.
+
+    ``auto-orient`` matches what the browser shows for EXIF-rotated photos, and
+    ``m_lfit`` never upscales a source that is already smaller.
+    """
+
+    return (
+        f"image/auto-orient,1/resize,l_{int(max_edge)},m_lfit"
+        f"/format,webp/quality,q_{_IMAGE_PROCESS_WEBP_QUALITY}"
+    )
+
+
+def fetch_static_image_variant(
+    local_path: str | Path, version_key: int, size: int, max_edge: int
+) -> Optional[bytes]:
+    """Fetch a downscaled WebP of a project image rendered by OSS.
+
+    Returns ``None`` whenever the caller should fall back to the original:
+    OSS delivery or image processing disabled, the object not yet written back,
+    a source over the processing limit, or any OSS error.
+    """
+
+    from novelvideo import config
+
+    if not getattr(config, "OSS_IMAGE_PROCESS", False):
+        return None
+    if not getattr(config, "STATIC_VIA_OSS", False):
+        return None
+    if int(size) > _IMAGE_PROCESS_MAX_SOURCE_BYTES:
+        return None
+    bucket = get_bucket()
+    if bucket is None:
+        return None
+    key = local_path_to_key(local_path)
+    if key is None:
+        return None
+    if not _static_object_ready(local_path, key, int(version_key)):
+        return None
+    try:
+        result = bucket.get_object(key, process=image_variant_process(max_edge))
+        return result.read()
+    except Exception as exc:
+        logger.warning(
+            "OSS image process failed key=%s max_edge=%s: %s",
+            key,
+            max_edge,
+            type(exc).__name__,
+        )
+        return None
+
+
 def maybe_presign_download(local_path: str | Path) -> Optional[str]:
     from novelvideo import config
 

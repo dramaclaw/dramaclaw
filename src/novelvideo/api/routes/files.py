@@ -5,13 +5,17 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import URL
 
 logger = logging.getLogger("novelvideo.api.files")
 
 from novelvideo.api.auth import get_api_user
 from novelvideo.api.deps import ProjectResolution, resolve_project_scope
+from novelvideo.utils import oss_client
 from novelvideo.utils.thumbnails import (
+    VARIANTS,
+    ensure_thumbnail,
     fresh_thumbnail,
     is_thumbnailable,
     normalize_variant,
@@ -96,6 +100,34 @@ def _redirect_to_original_url(request: Request) -> RedirectResponse:
     )
 
 
+def _oss_variant_response(
+    requested: Path, variant: str, request: Request | None
+) -> Response | None:
+    """Serve a variant rendered by OSS image processing as same-origin bytes.
+
+    The bytes go through us rather than a 302 to a signed URL so the edge cache
+    and the browser can key them on the stable ``/static/projects`` URL; a
+    signed URL changes every expiry window and defeats both. The validator is
+    derived from the source version, so a revalidation never touches OSS.
+    """
+
+    try:
+        stat_result = requested.stat()
+    except OSError:
+        return None
+    etag = f'"oss-{variant}-{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}"'
+    cache_control = _variant_cache_control(request)
+    headers = {"Cache-Control": cache_control, "ETag": etag}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    body = oss_client.fetch_static_image_variant(
+        requested, stat_result.st_mtime_ns, stat_result.st_size, VARIANTS[variant]
+    )
+    if body is None:
+        return None
+    return Response(content=body, media_type="image/webp", headers=headers)
+
+
 def _maybe_thumbnail_response(
     project_dir: Path,
     requested: Path,
@@ -110,12 +142,16 @@ def _maybe_thumbnail_response(
     write-back readiness probe cost more than the transfer, and a freshly
     written variant is not in OSS yet anyway.
 
-    A cold one is a different trade entirely, so it is never built or queued
-    here. A valid image variant miss redirects to the same request URL without
-    any ``st_thumb`` parameter. That keeps the temporary original response off
-    the future variant's cache key and out of the proxy's thumbnail slice path.
-    Thumbnail creation belongs to the generation-history write path; opening an
-    old or cold canvas must never start image decoding work in the API process.
+    A cold one depends on where media lives. With OSS delivery the variant is
+    rendered by OSS image processing, so the API process never decodes an image
+    read back over ossfs. Without OSS the source is on local disk and is built
+    on demand, bounded by the thumbnail module's render slots. Either way, a
+    variant that cannot be produced right now redirects to the same request URL
+    without any ``st_thumb`` parameter. That keeps the temporary original
+    response off the future variant's cache key and out of the proxy's
+    thumbnail slice path.
+
+    Blocking (OSS round-trip or decode) — call it off the event loop.
     """
     if not variant:
         return None
@@ -123,13 +159,21 @@ def _maybe_thumbnail_response(
     if thumb is None:
         if thumbnail_declined(project_dir, requested, variant):
             return None
-        if (
-            request is not None
-            and normalize_variant(variant) is not None
-            and is_thumbnailable(requested)
-        ):
-            return _redirect_to_original_url(request)
-        return None
+        name = normalize_variant(variant)
+        if name is None or not is_thumbnailable(requested):
+            return None
+        if oss_client.static_via_oss_enabled():
+            rendered = _oss_variant_response(requested, name, request)
+            if rendered is not None:
+                return rendered
+        else:
+            thumb = ensure_thumbnail(project_dir, requested, name)
+            if thumb is None and thumbnail_declined(project_dir, requested, name):
+                return None
+        if thumb is None:
+            if request is not None:
+                return _redirect_to_original_url(request)
+            return None
     cache_control = _variant_cache_control(request)
     try:
         stat_result = thumb.stat()
@@ -251,8 +295,8 @@ async def preview_file(
     """
     resolved = await resolve_project_scope(project, user, required_role="viewer", media_read=True)
     requested = _resolve_project_file(resolved, file_path)
-    thumbnail = _maybe_thumbnail_response(
-        resolved.project_dir, requested, st_thumb, request
+    thumbnail = await run_in_threadpool(
+        _maybe_thumbnail_response, resolved.project_dir, requested, st_thumb, request
     )
     if thumbnail is not None:
         return thumbnail
@@ -269,8 +313,8 @@ async def preview_project_media_file(
     """Serve a project media file for non-/api routes such as /static/projects."""
     resolved = await resolve_project_scope(project, user, required_role="viewer", media_read=True)
     requested = _resolve_project_file(resolved, file_path)
-    thumbnail = _maybe_thumbnail_response(
-        resolved.project_dir, requested, st_thumb, request
+    thumbnail = await run_in_threadpool(
+        _maybe_thumbnail_response, resolved.project_dir, requested, st_thumb, request
     )
     if thumbnail is not None:
         return thumbnail
