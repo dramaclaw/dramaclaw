@@ -107,21 +107,29 @@ def _oss_variant_response(
 
     The bytes go through us rather than a 302 to a signed URL so the edge cache
     and the browser can key them on the stable ``/static/projects`` URL; a
-    signed URL changes every expiry window and defeats both. The validator is
-    derived from the source version, so a revalidation never touches OSS.
+    signed URL changes every expiry window and defeats both.
+
+    Both the validator and the rendering are bound to the OSS object proven to
+    hold the local file's current bytes, so a stale object left by ossfs
+    write-back can neither be served under the new version nor revalidated.
     """
 
     try:
         stat_result = requested.stat()
     except OSError:
         return None
-    etag = f'"oss-{variant}-{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}"'
+    source_etag = oss_client.static_image_source_etag(
+        requested, stat_result.st_mtime_ns, stat_result.st_size
+    )
+    if source_etag is None:
+        return None
+    etag = f'"oss-{variant}-{source_etag}"'
     cache_control = _variant_cache_control(request)
     headers = {"Cache-Control": cache_control, "ETag": etag}
     if _etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
     body = oss_client.fetch_static_image_variant(
-        requested, stat_result.st_mtime_ns, stat_result.st_size, VARIANTS[variant]
+        requested, source_etag, VARIANTS[variant]
     )
     if body is None:
         return None
@@ -162,7 +170,7 @@ def _maybe_thumbnail_response(
         name = normalize_variant(variant)
         if name is None or not is_thumbnailable(requested):
             return None
-        if oss_client.static_via_oss_enabled():
+        if oss_client.static_oss_configured():
             rendered = _oss_variant_response(requested, name, request)
             if rendered is not None:
                 return rendered

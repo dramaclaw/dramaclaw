@@ -263,7 +263,13 @@ def _local_md5(local_path: str | Path) -> str:
 
 
 def object_matches_local(key: str, local_path: str | Path) -> bool:
-    """远端对象的内容是否就是本地文件的当前版本。
+    """远端对象的内容是否就是本地文件的当前版本。"""
+
+    return _head_if_matches_local(key, local_path) is not None
+
+
+def _head_if_matches_local(key: str, local_path: str | Path):
+    """返回内容与本地文件当前版本一致的远端对象的 head，否则 None。
 
     ossfs 写回有延迟：本地文件刚被原地覆盖时，OSS 上可能还是旧版本，大小一样、
     Last-Modified 也可能只差一两秒，时间戳判不准。这里直接比内容：优先 OSS 全量
@@ -273,31 +279,31 @@ def object_matches_local(key: str, local_path: str | Path) -> bool:
     """
     bucket = get_bucket()
     if bucket is None:
-        return False
+        return None
     head_object = getattr(bucket, "head_object", None)
     if not callable(head_object):
-        return False
+        return None
     try:
         local_stat = Path(local_path).stat()
         head = head_object(key)
     except Exception as exc:
         logger.debug("OSS head_object failed key=%s: %s", key, exc)
-        return False
+        return None
     remote_size = _head_content_length(head)
     if remote_size is None or remote_size != int(local_stat.st_size):
-        return False
+        return None
     try:
         remote_crc = _head_crc64(head)
         if remote_crc is not None:
             local_crc = _local_crc64(local_path)
-            return local_crc is not None and local_crc == remote_crc
+            return head if local_crc is not None and local_crc == remote_crc else None
         remote_md5 = _head_plain_md5(head)
         if remote_md5 is not None:
-            return _local_md5(local_path) == remote_md5
+            return head if _local_md5(local_path) == remote_md5 else None
     except OSError as exc:
         logger.debug("cannot checksum %s for OSS comparison: %s", local_path, exc)
-        return False
-    return False
+        return None
+    return None
 
 
 def _static_object_ready(local_path: str | Path, key: str, version_key: int) -> bool:
@@ -365,17 +371,28 @@ def maybe_presign_static(local_path: str | Path, version_key: int) -> Optional[s
     )
 
 
-def static_via_oss_enabled() -> bool:
-    """Whether project static media is delivered from OSS in this process."""
+def static_oss_configured() -> bool:
+    """Whether project static media is stored in and delivered from OSS.
+
+    Decided by configuration, not by whether the client came up: a deployment
+    configured for OSS keeps its media on an ossfs mount, so a failed client
+    must not push it onto local image decoding.
+    """
 
     from novelvideo import config
 
-    return bool(getattr(config, "STATIC_VIA_OSS", False)) and get_bucket() is not None
+    return bool(getattr(config, "STATIC_VIA_OSS", False))
 
 
 # OSS image processing rejects sources above 20MB; skip the round-trip for those.
 _IMAGE_PROCESS_MAX_SOURCE_BYTES = 20 * 1024 * 1024
 _IMAGE_PROCESS_WEBP_QUALITY = 80
+
+# (key, mtime_ns, size) -> ETag of the OSS object confirmed to hold that local
+# version. Only positive results are kept; a mismatch is re-checked next time.
+_variant_source_cache: dict[tuple[str, int, int], str] = {}
+_variant_source_cache_lock = threading.Lock()
+_VARIANT_SOURCE_CACHE_MAX = 4096
 
 
 def image_variant_process(max_edge: int) -> str:
@@ -391,34 +408,69 @@ def image_variant_process(max_edge: int) -> str:
     )
 
 
-def fetch_static_image_variant(
-    local_path: str | Path, version_key: int, size: int, max_edge: int
-) -> Optional[bytes]:
-    """Fetch a downscaled WebP of a project image rendered by OSS.
+def static_image_source_etag(
+    local_path: str | Path, version_key: int, size: int
+) -> Optional[str]:
+    """ETag of the OSS object whose content is this local file's current version.
 
-    Returns ``None`` whenever the caller should fall back to the original:
-    OSS delivery or image processing disabled, the object not yet written back,
-    a source over the processing limit, or any OSS error.
+    A variant is cached for a long time under the local version, so it may only
+    be rendered from an object proven to hold exactly those bytes: ossfs
+    write-back can leave an equal-size older object in OSS that a timestamp
+    check accepts. Compared by checksum (see ``object_matches_local``), which
+    reads the local file once per version and process.
+
+    Returns ``None`` whenever the caller should fall back to the original.
     """
 
     from novelvideo import config
 
     if not getattr(config, "OSS_IMAGE_PROCESS", False):
         return None
-    if not getattr(config, "STATIC_VIA_OSS", False):
+    if not static_oss_configured():
         return None
     if int(size) > _IMAGE_PROCESS_MAX_SOURCE_BYTES:
         return None
+    key = local_path_to_key(local_path)
+    if key is None:
+        return None
+    cache_key = (key, int(version_key), int(size))
+    with _variant_source_cache_lock:
+        cached = _variant_source_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    head = _head_if_matches_local(key, local_path)
+    etag = str(getattr(head, "etag", "") or "").strip('"') if head is not None else ""
+    if not etag:
+        return None
+    with _variant_source_cache_lock:
+        if len(_variant_source_cache) >= _VARIANT_SOURCE_CACHE_MAX:
+            _variant_source_cache.clear()
+        _variant_source_cache[cache_key] = etag
+    return etag
+
+
+def fetch_static_image_variant(
+    local_path: str | Path, source_etag: str, max_edge: int
+) -> Optional[bytes]:
+    """Fetch a downscaled WebP rendered by OSS from exactly ``source_etag``.
+
+    ``If-Match`` pins the rendering to the object version that was checked, so
+    an overwrite landing in between fails instead of serving other bytes.
+    Returns ``None`` on any failure so the caller falls back to the original.
+    """
+
     bucket = get_bucket()
     if bucket is None:
         return None
     key = local_path_to_key(local_path)
     if key is None:
         return None
-    if not _static_object_ready(local_path, key, int(version_key)):
-        return None
     try:
-        result = bucket.get_object(key, process=image_variant_process(max_edge))
+        result = bucket.get_object(
+            key,
+            process=image_variant_process(max_edge),
+            headers={"If-Match": f'"{source_etag}"'},
+        )
         return result.read()
     except Exception as exc:
         logger.warning(
@@ -449,3 +501,5 @@ def _reset_for_tests() -> None:
         _presign_cache.clear()
     with _static_ready_cache_lock:
         _static_ready_cache.clear()
+    with _variant_source_cache_lock:
+        _variant_source_cache.clear()
