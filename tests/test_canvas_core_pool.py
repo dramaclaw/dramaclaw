@@ -308,3 +308,46 @@ def test_call_metrics_include_success_and_failure_but_exclude_warm(pool):
     assert (
         metrics.metrics_snapshot()["canvas_core.ping.error.canvas_core_unavailable"] == errors + 1
     )
+
+
+def test_known_ops_match_worker_operations():
+    import re
+
+    from novelvideo.freezone import canvas_core_pool
+
+    worker = Path(__file__).resolve().parents[1] / "frontend/src/features/canvas/server/worker.ts"
+    match = re.search(
+        r"const operations\s*=\s*\[([^\]]*)\]\s*;", worker.read_text(encoding="utf-8")
+    )
+    assert match, "worker operations array not found"
+    operations = set(re.findall(r"'([^']+)'", match[1]))
+    assert "ping" in operations
+    assert isinstance(canvas_core_pool.KNOWN_OPS, frozenset)
+    assert canvas_core_pool.KNOWN_OPS == operations
+
+
+def test_pool_metrics_normalize_unknown_ops(pool):
+    from novelvideo.freezone import agent_canvas_metrics
+
+    observations_before = agent_canvas_metrics.observations_snapshot()
+    counters_before = agent_canvas_metrics.metrics_snapshot()
+    pool.call("ping", {})
+    for index in range(50):
+        assert pool.call(f"unknown-{index}", {}) == {}
+    with pytest.raises(CanvasCoreError) as error:
+        pool.call("fail", {})
+    assert error.value.code == "bad_input"
+
+    observations = agent_canvas_metrics.observations_snapshot()
+    counters = agent_canvas_metrics.metrics_snapshot()
+    for key, growth in {"canvas_core.ping.ms": 1, "canvas_core.other.ms": 51}.items():
+        assert observations.get(key, {}).get("count", 0) == (
+            observations_before.get(key, {}).get("count", 0) + growth
+        )
+    error_key = "canvas_core.other.error.bad_input"
+    assert counters.get(error_key, 0) == counters_before.get(error_key, 0) + 1
+    assert not {
+        key
+        for key in observations.keys() | counters.keys()
+        if "unknown-" in key or "canvas_core.fail." in key
+    }

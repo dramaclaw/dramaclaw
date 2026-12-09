@@ -666,3 +666,326 @@ print(json.dumps(sorted(sys.modules)))
         "novelvideo.task_backend.cancel",
         "novelvideo.task_backend.subprocesses",
     }
+
+
+METRIC_TYPES = {
+    "canvas_core_slots": "gauge",
+    "canvas_core_queue_limit": "gauge",
+    "canvas_core_pending_request_bytes": "gauge",
+    "canvas_core_pending_request_bytes_limit": "gauge",
+    "canvas_core_calls_in_progress": "gauge",
+    "canvas_core_calls_queued": "gauge",
+    "canvas_core_calls_total": "counter",
+    "canvas_core_queue_wait_seconds": "histogram",
+    "canvas_core_execution_seconds": "histogram",
+    "canvas_core_node_workers": "gauge",
+    "canvas_core_node_worker_discards_total": "counter",
+}
+CALL_RESULTS = (
+    "ok", "worker_error", "busy", "timeout", "crashed", "protocol", "unavailable",
+    "version_mismatch", "invalid_request", "internal_error",
+)
+BUCKET_LIMITS = (
+    "0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10",
+    "15", "30", "60", "+Inf",
+)
+
+
+def get_metrics(address):
+    connection = HTTPConnection(*address, timeout=5)
+    try:
+        connection.request("GET", "/metrics")
+        with connection.getresponse() as response:
+            body = response.read().decode("utf-8")
+            return response.status, response.getheader("Content-Type"), body
+    finally:
+        connection.close()
+
+
+def metric_value(samples, name, **labels):
+    return samples[name, tuple(sorted(labels.items()))]
+
+
+def metric_series(samples, name, label):
+    return {
+        dict(labels)[label]: value for (metric, labels), value in samples.items() if metric == name
+    }
+
+
+def parse_metrics(body):
+    import re
+
+    name_pattern = r"[a-zA-Z_:][a-zA-Z0-9_:]*"
+    declaration = re.compile(rf"# (HELP|TYPE) ({name_pattern}) (.+)")
+    sample = re.compile(rf"({name_pattern})(?:\{{(.*)\}})?[ \t]+(\S+)")
+    label_pattern = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="([^"\\]*)"(?:,[ \t]*|$)')
+    expected_labels = {
+        "canvas_core_calls_total": {"result"},
+        "canvas_core_execution_seconds": {"op"},
+    }
+    help_text, types, samples, histograms = {}, {}, {}, {}
+    for line in body.splitlines():
+        if not line:
+            continue
+        if match := declaration.fullmatch(line):
+            directive, family, contents = match.groups()
+            declarations = help_text if directive == "HELP" else types
+            assert family not in declarations, line
+            declarations[family] = contents
+            continue
+
+        match = sample.fullmatch(line)
+        assert match, line
+        name, raw_labels, raw_value = match.groups()
+        raw_labels = raw_labels or ""
+        matches = list(label_pattern.finditer(raw_labels))
+        labels = dict(match.groups() for match in matches)
+        assert "".join(match[0] for match in matches) == raw_labels, line
+        assert len(labels) == len(matches), line
+        key = name, tuple(sorted(labels.items()))
+        assert key not in samples, line
+        samples[key] = float(raw_value)
+
+        family, suffix = name, ""
+        if name not in types:
+            family, _, suffix = name.rpartition("_")
+            assert types.get(family) == "histogram", line
+            assert suffix in {"bucket", "sum", "count"}, line
+        else:
+            assert types[family] in {"gauge", "counter"}, line
+        assert family in help_text, line
+
+        if suffix:
+            limit = labels.pop("le") if suffix == "bucket" else None
+            buckets = histograms.setdefault((family, tuple(sorted(labels.items()))), [])
+            if limit is not None:
+                buckets.append((limit, samples[key]))
+        assert labels.keys() == expected_labels.get(family, set()), line
+
+    assert help_text.keys() == types.keys()
+    for (family, label_pairs), buckets in histograms.items():
+        labels = dict(label_pairs)
+        assert tuple(limit for limit, _ in buckets) == BUCKET_LIMITS
+        counts = [count for _, count in buckets]
+        assert counts == sorted(counts)
+        assert counts[-1] == metric_value(samples, f"{family}_count", **labels)
+        assert metric_value(samples, f"{family}_sum", **labels) >= 0
+    return types, samples
+
+
+def scrape_metrics(address):
+    status, _, body = get_metrics(address)
+    assert status == 200
+    return parse_metrics(body)[1]
+
+
+def wait_for_metric(address, name, expected):
+    deadline = time.monotonic() + 2
+    while True:
+        samples = scrape_metrics(address)
+        actual = metric_value(samples, name)
+        if actual == expected:
+            return samples
+        assert time.monotonic() < deadline, f"{name} remained at {actual}, expected {expected}"
+        time.sleep(0.02)
+
+
+def test_metrics_format(start_server):
+    address = start_server(SLOTS=2, MAX_QUEUED=3, MAX_PENDING_BYTES=4096).server_address
+    assert_error(request(address, "POST", "/metrics"), 404, "not_found", request_id=None)
+
+    status, content_type, body = get_metrics(address)
+    assert status == 200
+    assert content_type == "text/plain; version=0.0.4; charset=utf-8"
+    types, samples = parse_metrics(body)
+    assert types == METRIC_TYPES
+    assert metric_series(samples, "canvas_core_calls_total", "result") == dict.fromkeys(
+        CALL_RESULTS, 0
+    )
+    assert metric_value(samples, "canvas_core_slots") == 2
+    assert metric_value(samples, "canvas_core_queue_limit") == 3
+    assert metric_value(samples, "canvas_core_pending_request_bytes_limit") == 4096
+
+
+def test_metrics_call_results_and_histograms(start_server, start_wait):
+    server = start_server(SLOTS=1, MAX_QUEUED=0)
+    address = server.server_address
+    result(call(address))
+    assert_error(call(address, "fail"), 200, "bad_input")
+    running = start_wait(server, 1500)
+    assert_error(call(address), 429, "canvas_core_busy", request_id=None)
+    result(running.result(timeout=3))
+    assert_error(call(address, "sleep", timeout_ms=300), 504, "canvas_core_timeout")
+    assert_error(call(address, "crash"), 502, "canvas_core_crashed")
+    assert_error(call(address, protocol_version=2), 409, "canvas_core_version_mismatch")
+    body = call_body()
+    del body["op"]
+    assert_error(request(address, "POST", "/v1/call", json.dumps(body)), 400, "invalid_request")
+
+    samples = scrape_metrics(address)
+    expected = dict.fromkeys(CALL_RESULTS, 0)
+    expected.update(
+        ok=2, worker_error=1, busy=1, timeout=1, crashed=1, version_mismatch=1, invalid_request=1
+    )
+    assert metric_series(samples, "canvas_core_calls_total", "result") == expected
+    assert metric_value(samples, "canvas_core_queue_wait_seconds_count") == 5
+    counts = metric_series(samples, "canvas_core_execution_seconds_count", "op")
+    assert counts == {"ping": 1, "other": 4}
+    assert metric_value(samples, "canvas_core_execution_seconds_sum", op="other") >= 1.5
+    bucket = "canvas_core_execution_seconds_bucket"
+    assert metric_value(samples, bucket, op="other", le="1") < metric_value(
+        samples, bucket, op="other", le="2.5"
+    )
+
+
+def test_metrics_gauges_during_and_after_calls(start_server, start_wait):
+    server = start_server(SLOTS=1, MAX_QUEUED=2)
+    address = server.server_address
+    running = start_wait(server, 1500)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        queued = executor.submit(call, address, "wait", {"ms": 10})
+        samples = wait_for_metric(address, "canvas_core_calls_queued", 1)
+        assert metric_value(samples, "canvas_core_calls_in_progress") == 1
+        assert metric_value(samples, "canvas_core_pending_request_bytes") > 0
+        result(running.result(timeout=3))
+        result(queued.result(timeout=3))
+
+    samples = wait_for_metric(address, "canvas_core_pending_request_bytes", 0)
+    assert metric_value(samples, "canvas_core_calls_in_progress") == 0
+    assert metric_value(samples, "canvas_core_calls_queued") == 0
+    assert metric_value(samples, "canvas_core_queue_wait_seconds_sum") > 0.5
+    assert metric_value(samples, "canvas_core_queue_wait_seconds_count") == 2
+
+
+def test_metrics_queue_timeout_has_no_execution_observation(start_server, start_wait):
+    server = start_server(SLOTS=1, MAX_QUEUED=2)
+    address = server.server_address
+    running = start_wait(server, 1500)
+    assert_error(call(address, timeout_ms=300), 504, "canvas_core_timeout")
+    result(running.result(timeout=3))
+
+    samples = scrape_metrics(address)
+    assert metric_value(samples, "canvas_core_calls_total", result="timeout") == 1
+    assert metric_value(samples, "canvas_core_queue_wait_seconds_count") == 2
+    counts = metric_series(samples, "canvas_core_execution_seconds_count", "op")
+    assert sum(counts.values()) == 1
+
+
+def test_metrics_node_workers_and_discards(start_server):
+    server = start_server(SLOTS=2)
+    address = server.server_address
+    workers = "canvas_core_node_workers"
+    discards = "canvas_core_node_worker_discards_total"
+    assert metric_value(scrape_metrics(address), workers) == 0
+
+    server.pool.warm()
+    samples = scrape_metrics(address)
+    assert metric_value(samples, workers) == 2
+    assert metric_value(samples, discards) == 0
+
+    assert_error(call(address, "crash"), 502, "canvas_core_crashed")
+    samples = scrape_metrics(address)
+    assert metric_value(samples, workers) == 1
+    assert metric_value(samples, discards) == 1
+
+    server.pool.warm()
+    samples = scrape_metrics(address)
+    assert metric_value(samples, workers) == 2
+    assert metric_value(samples, discards) == 1
+
+
+def test_metrics_bypasses_full_pool(start_server, start_wait, monkeypatch):
+    server = start_server(SLOTS=1, MAX_QUEUED=0)
+    server.health_fresh_seconds = 0
+    address = server.server_address
+    running = start_wait(server, 2000)
+    exchange = server.pool._exchange
+    exchanges = 0
+
+    def count_exchange(child, op, payload, timeout_seconds):
+        nonlocal exchanges
+        exchanges += 1
+        return exchange(child, op, payload, timeout_seconds)
+
+    monkeypatch.setattr(server.pool, "_exchange", count_exchange)
+    for _ in range(5):
+        started = time.monotonic()
+        status, _, _ = get_metrics(address)
+        assert status == 200
+        assert time.monotonic() - started < 1
+    assert exchanges == 0
+    assert_error(call(address), 429, "canvas_core_busy", request_id=None)
+    result(running.result(timeout=3))
+
+
+def test_metrics_unknown_ops_have_bounded_cardinality(address):
+    from novelvideo.freezone import agent_canvas_metrics
+
+    def metric_sizes(samples):
+        return (
+            len(samples),
+            sum(key.startswith("canvas_core.") for key in agent_canvas_metrics.metrics_snapshot()),
+            sum(
+                key.startswith("canvas_core.")
+                for key in agent_canvas_metrics.observations_snapshot()
+            ),
+        )
+
+    assert result(call(address, "unknown-first")) == {}
+    before = metric_sizes(scrape_metrics(address))
+    for index in range(1000):
+        assert result(call(address, f"unknown-{index}")) == {}
+    samples = scrape_metrics(address)
+    assert metric_sizes(samples) == before
+    assert metric_value(samples, "canvas_core_execution_seconds_count", op="other") == 1001
+
+
+def test_metrics_excludes_health_pings(start_server):
+    server = start_server()
+    server.health_fresh_seconds = 0
+    address = server.server_address
+    for _ in range(3):
+        assert request(address, "GET", "/healthz") == HEALTH_OK
+
+    samples = scrape_metrics(address)
+    assert metric_series(samples, "canvas_core_calls_total", "result") == dict.fromkeys(
+        CALL_RESULTS, 0
+    )
+    assert metric_value(samples, "canvas_core_queue_wait_seconds_count") == 0
+    counts = metric_series(samples, "canvas_core_execution_seconds_count", "op")
+    assert all(count == 0 for count in counts.values())
+
+
+def test_module_process_sigterm_with_active_metrics_scrapes():
+    from http.client import HTTPException
+
+    with running_service(SHUTDOWN_GRACE_MS=200) as (process, address):
+        result(call(address))
+        sent = threading.Event()
+        stop = threading.Event()
+        scraped = threading.Event()
+        body = json.dumps(call_body("wait", {"ms": 3000}))
+
+        def scrape_until_stopped():
+            while not stop.is_set():
+                try:
+                    status, _, _ = get_metrics(address)
+                except (OSError, HTTPException):
+                    continue
+                if status == 200:
+                    scraped.set()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            running = executor.submit(request, address, "POST", "/v1/call", body, sent=sent)
+            scraping = executor.submit(scrape_until_stopped)
+            try:
+                assert sent.wait(3)
+                time.sleep(0.3)
+                scraped_before_terminate = scraped.is_set()
+                process.terminate()
+                assert process.wait(timeout=4.2) == 0
+            finally:
+                stop.set()
+            scraping.result(timeout=6)
+            running.result(timeout=1)
+        assert scraped_before_terminate, "no metrics scrape succeeded before SIGTERM"
