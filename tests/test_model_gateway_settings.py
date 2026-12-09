@@ -1783,52 +1783,33 @@ def test_model_gateway_config_route_masks_effective_key(monkeypatch, tmp_path):
     assert "sk-official-secret" not in response.text
 
 
-def test_ee_model_gateway_config_skips_ce_provisioner_and_settings(
-    monkeypatch,
-    tmp_path,
-):
+@pytest.mark.parametrize(
+    ("edition", "dsn"),
+    [
+        ("ee", ""),
+        ("ee", "postgresql://control-plane"),
+        ("", "postgresql://control-plane"),
+        ("ce", "postgresql://control-plane"),
+    ],
+)
+def test_model_gateway_config_is_unavailable_outside_ce(monkeypatch, tmp_path, edition, dsn):
     _isolate_settings_db(monkeypatch, tmp_path)
-    monkeypatch.setenv("ST_EDITION", "ee")
-    monkeypatch.setenv("ST_CONTROL_PLANE_DSN", "postgresql://control-plane")
-    monkeypatch.setenv("NEWAPI_BASE_URL", "https://ee-gateway.example/v1")
-    monkeypatch.setenv("NEWAPI_API_KEY", "sk-ee-secret")
-    monkeypatch.setattr(model_gateway.app_config, "NEWAPI_API_KEY", "sk-ee-secret")
-    monkeypatch.setattr(
-        model_gateway,
-        "build_provisioner_status",
-        lambda: pytest.fail("EE must not build CE provisioner status"),
-    )
-    monkeypatch.setattr(
-        model_gateway_settings,
-        "_connect",
-        lambda: pytest.fail("EE must not open CE settings.db"),
-    )
+    monkeypatch.setenv("ST_EDITION", edition)
+    monkeypatch.setenv("ST_CONTROL_PLANE_DSN", dsn)
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("Gateway configuration must not be read outside CE")
+
+    monkeypatch.setattr(model_gateway, "build_model_gateway_status", unexpected_read)
+    monkeypatch.setattr(model_gateway, "build_provisioner_status", unexpected_read)
+    monkeypatch.setattr(model_gateway, "_media_relay_status", unexpected_read)
     app = FastAPI()
-    app.include_router(model_gateway.router)
+    app.include_router(model_gateway.router, prefix="/api/v1")
 
-    response = TestClient(app).get("/model-gateway/config")
+    response = TestClient(app).get("/api/v1/model-gateway/config")
 
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["effective"]["baseUrl"] == "https://ee-gateway.example/v1"
-    assert data["provisioner"] == {
-        "enabled": False,
-        "adminBaseUrl": "",
-        "dbConfigured": False,
-        "database": {
-            "configured": False,
-            "available": False,
-            "source": "unavailable",
-        },
-        "adminUsername": "",
-        "relayTokenName": "",
-        "providers": {},
-        "providerChannels": [],
-        "mediaModels": {},
-        "embeddingModel": {},
-        "relayBaseUrl": "",
-    }
-    assert not (tmp_path / "state").exists()
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
 
 
 def test_ce_model_gateway_config_uses_provisioner_builder(monkeypatch, tmp_path):
