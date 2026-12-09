@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -214,13 +215,21 @@ def make_client(client_module):
         yield make
 
 
+def _assert_no_address(message, url):
+    address = urlsplit(url)
+    for part in (url, address.netloc, address.hostname, str(address.port)):
+        assert part not in message
+
+
 def _assert_client_error(error, code, url, reason):
     assert error.code == code
     message = str(error)
-    assert url in message
-    assert URL_ENV in message
+    _assert_no_address(message, url)
     assert "canvas-core service" in message.lower()
     assert re.search(reason, message, re.IGNORECASE), message
+    assert re.search(
+        r"\bnot\b[^.!?]*\brequest\b|\brequest\b[^.!?]*\bnot\b", message, re.IGNORECASE
+    ), message
     assert re.search(r"\b(check|verify|inspect)\b", message, re.IGNORECASE), message
     assert re.search(
         r"\b(ask|contact|operator|admin\w*|maintainer|operates|support)\b",
@@ -257,6 +266,7 @@ def test_remote_pool_reused_replaced_and_switched(
     with pytest.raises(CanvasCoreError) as exc:
         first.call("ping", {})
     assert exc.value.code == "canvas_core_unavailable"
+    _assert_no_address(str(exc.value), first_url)
     assert requests == ports == []
 
     with closing(canvas_core_pool.get_canvas_core_pool()) as replacement:
@@ -288,12 +298,22 @@ def test_remote_pool_reused_replaced_and_switched(
 def test_invalid_remote_url_fails_every_access(isolated_pool, monkeypatch, value, reason):
     monkeypatch.setenv(URL_ENV, value)
 
+    messages = []
     for _ in range(2):
         with pytest.raises(CanvasCoreError) as exc:
             canvas_core_pool.get_canvas_core_pool()
         assert exc.value.code == "canvas_core_unavailable"
-        assert URL_ENV in str(exc.value)
-        assert re.search(reason, str(exc.value).replace(value, ""), re.IGNORECASE)
+        messages.append(str(exc.value))
+
+    messages.append(canvas_core_pool.canvas_core_unavailable_reason())
+    for message in messages:
+        assert isinstance(message, str)
+        assert URL_ENV in message
+        assert value not in message
+        assert re.search(reason, message, re.IGNORECASE)
+        if "@" in value:
+            assert "user:pw" not in message
+            assert "pw@" not in message
 
 
 def test_unavailable_reason_depends_on_selected_mode(monkeypatch, tmp_path, closed_url):
@@ -400,7 +420,7 @@ def worker(request, real_service):
 def test_worker_error_and_result_semantics(worker):
     with pytest.raises(CanvasCoreError) as exc:
         worker.call("fail", {})
-    assert type(exc.value) is canvas_core_pool._WorkerError
+    assert isinstance(exc.value, canvas_core_pool._WorkerError)
     assert exc.value.code == "bad_input"
     assert str(exc.value) == "bad input"
     assert exc.value.details == {}
@@ -409,7 +429,7 @@ def test_worker_error_and_result_semantics(worker):
     details = {"unavailable_actions": [{"index": 1}]}
     with pytest.raises(CanvasCoreError) as exc:
         worker.call("invalid_request_details", {"details": details})
-    assert type(exc.value) is canvas_core_pool._WorkerError
+    assert isinstance(exc.value, canvas_core_pool._WorkerError)
     assert exc.value.code == "invalid_request"
     assert str(exc.value) == "invalid request"
     assert exc.value.details == details
@@ -438,10 +458,11 @@ def test_worker_error_and_result_semantics(worker):
         (502, "canvas_core_protocol"),
         (503, "canvas_core_unavailable"),
         (500, "internal_error"),
-        (400, "invalid_request"),
     ],
 )
-def test_non_200_service_error_preserves_code_and_details(http_stub, make_client, status, code):
+def test_non_200_service_error_preserves_code_and_details(
+    http_stub, make_client, client_module, status, code
+):
     url, requests, ports = http_stub(
         {"ok": False, "error": {"code": code, "message": "service said so", "details": {"k": 1}}},
         status=status,
@@ -450,11 +471,118 @@ def test_non_200_service_error_preserves_code_and_details(http_stub, make_client
     with pytest.raises(CanvasCoreError) as exc:
         make_client(url).call("ping", {})
 
-    assert type(exc.value) is CanvasCoreError
     assert exc.value.code == code
     assert exc.value.details == {"k": 1}
-    assert str(exc.value) == f"service said so (canvas-core service at {url})"
+    message = str(exc.value)
+    assert "service said so" in message
+    assert "canvas-core service" in message
+    _assert_no_address(message, url)
+    assert type(exc.value) is client_module.CanvasCoreServiceError
     assert len(requests) == len(ports) == 1
+
+
+def test_http_400_invalid_request_is_protocol_error(http_stub, make_client, client_module):
+    url, requests, ports = http_stub(
+        {
+            "ok": False,
+            "error": {
+                "code": "invalid_request",
+                "message": "payload must be an object",
+                "details": {"k": 1},
+            },
+        },
+        status=400,
+    )
+
+    with pytest.raises(CanvasCoreError) as exc:
+        make_client(url).call("ping", {})
+
+    _assert_client_error(exc.value, "canvas_core_protocol", url, "payload must be an object")
+    assert exc.value.details == {"k": 1}
+    assert type(exc.value) is client_module.CanvasCoreServiceError
+    assert len(requests) == len(ports) == 1
+
+
+def test_real_service_rejected_envelope_is_protocol_error(real_service, make_client):
+    server, ports = real_service()
+    url = _url(server.server_address)
+
+    with pytest.raises(CanvasCoreError) as exc:
+        # The client serializes the list and the service rejects it before dispatch.
+        make_client(url).call("ping", [])
+
+    _assert_client_error(exc.value, "canvas_core_protocol", url, "Missing or invalid request field")
+    assert len(ports) == 1
+
+
+@requires_node
+def test_http_200_invalid_request_preserves_worker_error(real_service, make_client, client_module):
+    server, ports = real_service()
+    client = make_client(_url(server.server_address))
+    details = {"k": 1}
+
+    with pytest.raises(CanvasCoreError) as exc:
+        client.call("invalid_request_details", {"details": details})
+
+    assert exc.value.code == "invalid_request"
+    assert str(exc.value) == "invalid request"
+    assert exc.value.details == details
+    assert isinstance(exc.value, canvas_core_pool._WorkerError)
+    assert isinstance(exc.value, client_module.CanvasCoreServiceError)
+    assert len(ports) == 1
+
+
+def test_http_200_business_error_preserves_message_with_service_address(http_stub, make_client):
+    def reply(_request):
+        return {"ok": False, "error": {"code": "invalid_request", "message": message}}
+
+    url, _, _ = http_stub(reply)
+    address = urlsplit(url)
+    message = f"node {address.port} on {address.hostname} is invalid"
+
+    with pytest.raises(canvas_core_pool._WorkerError) as exc:
+        make_client(url).call("ping", {})
+
+    assert str(exc.value) == message
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        pytest.param(None, "canvas_core_unavailable", id="refused"),
+        pytest.param(503, "canvas_core_unavailable", id="service-error"),
+        pytest.param(200, "invalid_request", id="business-error"),
+    ],
+)
+def test_failed_remote_call_logs_one_warning(
+    status, code, closed_url, http_stub, make_client, caplog
+):
+    url = closed_url
+    if status is not None:
+        url, _, _ = http_stub(
+            {"ok": False, "error": {"code": code, "message": "service said so", "details": {}}},
+            status=status,
+        )
+    client = make_client(url)
+    call = client.call_value if status == 200 else client.call
+
+    with caplog.at_level(logging.DEBUG, logger=""):
+        with pytest.raises(CanvasCoreError) as exc:
+            call("ping", {})
+
+    records = [
+        record
+        for record in caplog.records
+        if any(part in record.getMessage() for part in ("op=ping", code, url, str(exc.value)))
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    message = records[0].getMessage()
+    assert "op=ping" in message
+    assert f"code={code}" in message
+    assert f"address={url}" in message
+    assert str(exc.value) in message
+    assert all(record.levelno < logging.ERROR for record in caplog.records)
 
 
 def test_request_shape_and_bundle_hash(http_stub, make_client, monkeypatch, tmp_path):
@@ -503,7 +631,16 @@ def test_request_shape_and_bundle_hash(http_stub, make_client, monkeypatch, tmp_
     ids=["busy", "execution-timeout", "crash", "missing-bundle"],
 )
 def test_real_service_errors_are_returned_once(
-    real_service, make_client, start_wait, monkeypatch, tmp_path, scenario, op, timeout, code
+    real_service,
+    make_client,
+    client_module,
+    start_wait,
+    monkeypatch,
+    tmp_path,
+    scenario,
+    op,
+    timeout,
+    code,
 ):
     if scenario == "missing-bundle":
         monkeypatch.setenv(BUNDLE_ENV, str(tmp_path / "missing.mjs"))
@@ -529,8 +666,8 @@ def test_real_service_errors_are_returned_once(
         client.call(op, {}, timeout_seconds=timeout)
 
     # Admission rejects busy requests before decoding the body, so that 429 has a null id.
-    assert type(exc.value) is CanvasCoreError
     assert exc.value.code == code
+    assert type(exc.value) is client_module.CanvasCoreServiceError
     assert len(ports) == before + 1
     if scenario == "busy":
         assert service_result(waiting.result(timeout=5))["count"] == 1
@@ -541,11 +678,12 @@ def test_real_service_errors_are_returned_once(
 # E. Transport and protocol failures.
 
 
-def test_refused_connection_is_unavailable(closed_url, make_client):
+def test_refused_connection_is_unavailable(closed_url, make_client, client_module):
     with pytest.raises(CanvasCoreError) as exc:
         make_client(closed_url).call("ping", {}, timeout_seconds=1)
 
     _assert_client_error(exc.value, "canvas_core_unavailable", closed_url, r"connect|refused")
+    assert type(exc.value) is client_module.CanvasCoreServiceError
 
 
 def test_reset_connection_is_unavailable(raw_stub, make_client):
@@ -606,7 +744,7 @@ def test_silent_connection_times_out_after_grace(raw_stub, make_client, client_m
         ),
     ],
 )
-def test_malformed_response_is_protocol_error(http_stub, make_client, status, body):
+def test_malformed_response_is_protocol_error(http_stub, make_client, client_module, status, body):
     url, requests, ports = http_stub(body, status=status)
 
     with pytest.raises(CanvasCoreError) as exc:
@@ -615,6 +753,7 @@ def test_malformed_response_is_protocol_error(http_stub, make_client, status, bo
     _assert_client_error(
         exc.value, "canvas_core_protocol", url, r"json|response|protocol|status|mismatch"
     )
+    assert type(exc.value) is client_module.CanvasCoreServiceError
     assert len(requests) == len(ports) == 1
 
 
@@ -744,6 +883,19 @@ def test_service_ignores_remote_url(real_service, monkeypatch, closed_url):
 # H. API startup and shutdown.
 
 
+def test_warm_version_mismatch_has_no_address_or_log(http_stub, make_client, client_module, caplog):
+    url, _, _ = http_stub({**HEALTH_OK, "protocol_version": HEALTH_OK["protocol_version"] + 1})
+    client = make_client(url)
+
+    with caplog.at_level(logging.DEBUG, logger=""):
+        with pytest.raises(CanvasCoreError) as exc:
+            client.warm()
+
+    assert caplog.records == []
+    _assert_client_error(exc.value, "canvas_core_version_mismatch", url, r"protocol version")
+    assert type(exc.value) is client_module.CanvasCoreServiceError
+
+
 @pytest.fixture
 def api_startup(isolated_pool, monkeypatch, caplog):
     from novelvideo.api import workflow_reads
@@ -808,7 +960,8 @@ async def test_api_starts_and_warns_once_when_service_is_unreachable(
 
     warnings = _canvas_startup_warnings(caplog)
     assert len(warnings) == 1
-    assert closed_url in warnings[0]
+    assert f"address={closed_url}" in warnings[0]
+    assert "code=canvas_core_unavailable" in warnings[0]
     assert re.search(r"connect|refused|unreachable|unavailable", warnings[0], re.IGNORECASE)
     assert spawns == []
 
@@ -845,8 +998,17 @@ async def test_api_probes_health_in_background_with_browser_executor(
     assert spawns == []
 
 
-async def test_api_invalid_url_warns_once_without_failing_startup(api_startup, caplog):
-    app, spawns = api_startup("http://", "server")
+@pytest.mark.parametrize(
+    "url,logged_url",
+    [
+        pytest.param("http://", "http://", id="missing-host"),
+        pytest.param("http://user:pw@127.0.0.1:1", "http://***@127.0.0.1:1", id="userinfo"),
+    ],
+)
+async def test_api_invalid_url_warns_once_without_failing_startup(
+    api_startup, caplog, url, logged_url
+):
+    app, spawns = api_startup(url, "server")
 
     async with asyncio.timeout(12):
         async with app.router.lifespan_context(app):
@@ -857,6 +1019,9 @@ async def test_api_invalid_url_warns_once_without_failing_startup(api_startup, c
     warnings = _canvas_startup_warnings(caplog)
     assert len(warnings) == 1
     assert URL_ENV in warnings[0]
+    assert logged_url in warnings[0]
+    if "@" in url:
+        assert "pw" not in warnings[0]
     assert spawns == []
 
 

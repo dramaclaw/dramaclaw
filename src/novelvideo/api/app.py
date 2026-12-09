@@ -207,6 +207,10 @@ def _record_resource_request(resource_key: str) -> tuple[int, int]:
         return _RESOURCE_REQUEST_TOTAL, _RESOURCE_REQUEST_COUNTS[resource_key]
 
 
+def _redact_canvas_core_url(url: str) -> str:
+    return re.sub(r"^((?:[^/?#]*://|//)?)[^/?#]*@", r"\1***@", url)
+
+
 async def _warm_canvas_core(pool, *, remote: bool = False) -> None:
     from novelvideo.freezone.canvas_core_pool import CanvasCoreError
 
@@ -214,7 +218,9 @@ async def _warm_canvas_core(pool, *, remote: bool = False) -> None:
         await asyncio.to_thread(pool.warm)
     except CanvasCoreError as exc:
         if remote:
-            logger.warning("canvas_core warm failed code=%s: %s", exc.code, exc)
+            logger.warning(
+                "canvas_core warm failed code=%s address=%s: %s", exc.code, pool.base_url, exc,
+            )
         else:
             logger.warning("canvas_core warm failed code=%s", exc.code)
 
@@ -511,12 +517,14 @@ def create_app() -> FastAPI:
         from novelvideo.freezone.canvas_links import warn_if_public_origin_invalid
 
         warn_if_public_origin_invalid()
-        remote = bool(os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip())
+        service_url = os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip()
+        remote = bool(service_url)
         reason = canvas_core_unavailable_reason()
         if reason:
+            address = f" address={_redact_canvas_core_url(service_url)!r}" if remote else ""
             logger.warning(
                 "canvas_core unavailable: %s Canvas creation and server canvas commands "
-                "will fail until this is fixed.", reason,
+                "will fail until this is fixed.%s", reason, address,
             )
         if (remote and not reason) or (not remote and agent_canvas_executor() == "server"):
             pool = get_canvas_core_pool()

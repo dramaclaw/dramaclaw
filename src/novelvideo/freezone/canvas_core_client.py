@@ -7,6 +7,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import logging
 import socket
 import threading
 import time
@@ -21,11 +22,24 @@ from novelvideo.freezone.canvas_core_pool import CanvasCoreError
 RESPONSE_GRACE_SECONDS = 2
 HEALTH_TIMEOUT_SECONDS = 5
 
+logger = logging.getLogger(__name__)
+
+
+class CanvasCoreServiceError(CanvasCoreError):
+    """A failure in a call to the remote canvas-core service."""
+
+
+class _RemoteWorkerError(canvas_core_pool._WorkerError, CanvasCoreServiceError):
+    """A business error returned by the remote worker."""
+
 
 def normalize_base_url(base_url: str) -> str:
     if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in base_url):
         raise ValueError("URL must not contain whitespace or control characters")
-    url = urlsplit(base_url)
+    try:
+        url = urlsplit(base_url)
+    except ValueError:
+        raise ValueError("invalid host or URL authority") from None
     if url.scheme not in {"http", "https"}:
         raise ValueError("scheme must be http or https")
     if "@" in url.netloc:
@@ -114,17 +128,21 @@ class CanvasCoreClient:
         if self._closed:
             raise CanvasCoreError("canvas_core_unavailable", "Canvas core client is closed")
 
-    def _client_error(self, code: str, description: str, reason: str) -> CanvasCoreError:
-        return CanvasCoreError(
+    def _client_error(
+        self, code: str, description: str, *, details: dict | None = None,
+    ) -> CanvasCoreServiceError:
+        return CanvasCoreServiceError(
             code,
-            f"canvas-core service at {self.base_url} {description} ({reason}). "
-            "This is a problem with the canvas-core service or its address, not with the request. "
-            "Ask whoever operates this deployment to check that the service is running and that "
-            "DRAMACLAW_CANVAS_CORE_URL points to it.",
+            f"The canvas-core service {description}. "
+            "Your request is not the cause. The deployment operator needs to check "
+            "the canvas-core service.",
+            details=details,
         )
 
-    def _protocol_error(self, reason: str) -> CanvasCoreError:
-        return self._client_error("canvas_core_protocol", "returned an invalid response", reason)
+    def _protocol_error(self, reason: str) -> CanvasCoreServiceError:
+        return self._client_error(
+            "canvas_core_protocol", f"returned an invalid response ({reason})",
+        )
 
     def _request(
         self, method: str, path: str, started: float, budget: float, body: bytes | None = None,
@@ -162,10 +180,10 @@ class CanvasCoreClient:
             reason = str(exc) or type(exc).__name__
             if sent and isinstance(exc, TimeoutError):
                 raise self._client_error(
-                    "canvas_core_timeout", f"did not respond within {budget:g} s", reason,
+                    "canvas_core_timeout", f"did not respond within {budget:g} s ({reason})",
                 ) from exc
             raise self._client_error(
-                "canvas_core_unavailable", "is unreachable", f"connection failed: {reason}",
+                "canvas_core_unavailable", f"is unreachable (connection failed: {reason})",
             ) from exc
         except http.client.HTTPException as exc:
             raise self._protocol_error(str(exc) or type(exc).__name__) from exc
@@ -201,11 +219,15 @@ class CanvasCoreClient:
         ):
             raise self._protocol_error(f"invalid response envelope (HTTP {status})")
         code, message = error["code"], error["message"]
+        if status == 400 and request_id is not None:
+            raise self._client_error(
+                "canvas_core_protocol",
+                f"rejected the request envelope ({message})",
+                details=details,
+            )
         if status == 200 and request_id is not None:
-            raise canvas_core_pool._WorkerError(code, message, details=details)
-        raise CanvasCoreError(
-            code, f"{message} (canvas-core service at {self.base_url})", details=details,
-        )
+            raise _RemoteWorkerError(code, message, details=details)
+        raise CanvasCoreServiceError(code, f"canvas-core service error: {message}", details=details)
 
     def call(self, op: str, payload: dict, *, timeout_seconds: float | None = None) -> dict:
         return self._call(op, payload, timeout_seconds=timeout_seconds, any_result=False)
@@ -248,7 +270,10 @@ class CanvasCoreClient:
             return result
         except CanvasCoreError as exc:
             count(f"canvas_core.{op}.error.{exc.code}")
-            canvas_core_pool._log_failure(op, exc)
+            logger.warning(
+                "canvas_core remote op=%s failed code=%s address=%s: %s",
+                op, exc.code, self.base_url, exc,
+            )
             raise
         finally:
             observe(f"canvas_core.{op}.ms", (time.monotonic() - started) * 1000)
@@ -261,9 +286,7 @@ class CanvasCoreClient:
         version = response.get("protocol_version")
         expected = canvas_core_service.PROTOCOL_VERSION
         if type(version) is not int or version != expected:
-            raise CanvasCoreError(
+            raise self._client_error(
                 "canvas_core_version_mismatch",
-                f"canvas-core service at {self.base_url} uses protocol version {version!r} "
-                f"but the client expects {expected}. Check DRAMACLAW_CANVAS_CORE_URL and the "
-                "canvas-core service version.",
+                f"uses protocol version {version!r} but this client expects {expected}",
             )

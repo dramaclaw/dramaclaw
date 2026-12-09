@@ -425,6 +425,59 @@ async def test_create_maps_core_errors_without_writing(
     assert project.events == []
 
 
+@pytest.mark.parametrize(
+    "code,status,detail_code,message_patterns",
+    [
+        ("canvas_core_busy", 503, "canvas_core_busy", ("busy", "retry|again")),
+        ("canvas_core_timeout", 503, "canvas_core_timeout", ("busy", "retry|again")),
+        (
+            "canvas_core_unavailable", 503, "canvas_core_unavailable", ("unavailable", "operator"),
+        ),
+        ("canvas_core_crashed", 503, "canvas_core_crashed", ("unavailable", "operator")),
+        ("canvas_core_protocol", 503, "canvas_core_protocol", ("unavailable", "operator")),
+        (
+            "canvas_core_version_mismatch", 503, "canvas_core_version_mismatch",
+            ("unavailable", "operator"),
+        ),
+        ("internal_error", 503, "internal_error", ("unavailable", "operator")),
+        ("invalid_request", 422, "invalid_canvas_create_request", ()),
+    ],
+)
+async def test_create_maps_remote_core_errors_without_writing(
+    project, monkeypatch, code, status, detail_code, message_patterns
+):
+    import re
+
+    from novelvideo.api.schemas import CanvasCreateRequest
+    from novelvideo.freezone.canvas_core_client import CanvasCoreServiceError
+
+    service_message = "boom at http://canvas-core.invalid:8790"
+
+    class ErrorPool:
+        def call(self, op, payload):
+            raise CanvasCoreServiceError(code, service_message)
+
+    _patch_creation_pool(monkeypatch, ErrorPool())
+    with pytest.raises(HTTPException) as exc:
+        await routes.create_canvas(
+            "proj", CanvasCreateRequest(name="New plan", request_id="req-1"), USER
+        )
+    assert exc.value.status_code == status
+    assert exc.value.detail["code"] == detail_code
+    message = exc.value.detail["message"]
+    assert isinstance(message, str)
+    if status == 503:
+        assert "canvas-core service" in message.lower()
+        for pattern in message_patterns:
+            assert re.search(pattern, message, re.IGNORECASE), message
+        for fragment in ("Node.js", "pnpm", "canvas-core.invalid", "8790"):
+            assert fragment not in message
+    else:
+        assert message == service_message
+    assert canvas_store.list_canvases(project.root) == []
+    assert project.events == []
+
+
 class CreationPool:
     """Return explicit core plans so HTTP tests depend on no Node installation."""
 
