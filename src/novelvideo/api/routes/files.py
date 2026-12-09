@@ -44,11 +44,15 @@ def _variant_cache_control(request: Request | None) -> str:
     Bare URL -> revalidate, and let ``FileResponse``'s ETag/Last-Modified turn
     that into a cheap 304. Variants are stamped with their source's mtime, so
     the validator moves exactly when the source does.
+
+    A shared cache may store a versioned variant because its URL changes when
+    the bytes change. A proxy in front must still authenticate each request
+    before serving a response from its cache.
     """
 
     params = request.query_params if request is not None else {}
     if any(params.get(name) for name in _VERSION_PARAMS):
-        return "private, max-age=31536000, immutable"
+        return "public, max-age=31536000, immutable"
     return "private, no-cache"
 
 

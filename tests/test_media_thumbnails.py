@@ -577,15 +577,21 @@ def test_versioned_variant_url_is_cached_hard(monkeypatch, tmp_path, token):
     source = _write_png(tmp_path / "freezone" / "_outputs" / "big.png", (2000, 1200))
     _warm(tmp_path, source, "thumb")
     client = _client(monkeypatch, tmp_path)
+    url = "/projects/demo/media/freezone/_outputs/big.png"
+    params = {"st_thumb": "thumb", token: "1787194176036036558"}
 
-    response = client.get(
-        "/projects/demo/media/freezone/_outputs/big.png",
-        params={"st_thumb": "thumb", token: "1787194176036036558"},
-    )
+    response = client.get(url, params=params)
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"
-    assert "immutable" in response.headers["cache-control"]
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+    revalidated = client.get(
+        url, params=params, headers={"If-None-Match": response.headers["etag"]}
+    )
+
+    assert revalidated.status_code == 304
+    assert revalidated.headers["cache-control"] == response.headers["cache-control"]
 
 
 def test_a_regenerated_source_is_revalidated_to_the_new_variant(monkeypatch, tmp_path):
@@ -758,7 +764,7 @@ def test_oss_delivery_serves_the_variant_rendered_by_oss(monkeypatch, tmp_path, 
     assert response.status_code == 200
     assert response.content == b"RIFF-oss-webp"
     assert response.headers["content-type"] == "image/webp"
-    assert "immutable" in response.headers["cache-control"]
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
     digest = hashlib.md5(source.read_bytes()).hexdigest()
     assert calls == [(source, digest, thumbnails.VARIANTS[variant])]
     assert response.headers["etag"] == f'"oss-{variant}-{digest}"'
