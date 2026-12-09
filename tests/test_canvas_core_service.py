@@ -305,12 +305,14 @@ def test_busy_by_count_does_not_reach_node(start_server, start_wait):
     assert_error(call(server.server_address), 429, "canvas_core_busy", request_id=None)
     first = result(running.result(timeout=3))
     assert first["count"] == 1
+    wait_for_idle(server.server_address)
     assert result(call(server.server_address)) == {"pid": first["pid"], "count": 2}
 
 
 def test_busy_by_bytes_does_not_reach_node(start_server, start_wait):
     server = start_server(MAX_PENDING_BYTES=300)
     before = result(call(server.server_address))
+    wait_for_idle(server.server_address)
     assert_error(
         call(server.server_address, payload={"text": "x" * 300}),
         429,
@@ -325,6 +327,7 @@ def test_busy_by_bytes_does_not_reach_node(start_server, start_wait):
         request_id=None,
     )
     assert result(running.result(timeout=3)) == {"pid": before["pid"], "count": 2}
+    wait_for_idle(server.server_address)
     assert result(call(server.server_address)) == {"pid": before["pid"], "count": 3}
 
 
@@ -371,6 +374,7 @@ def test_internal_error_returns_json_logs_traceback_and_releases_admission(
         and record.exc_info[2] is not None
         for record in caplog.records
     )
+    wait_for_idle(server.server_address)
     assert result(call(server.server_address))["count"] == 1
 
 
