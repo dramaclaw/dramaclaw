@@ -6959,6 +6959,7 @@
     },
     "upload": {
       "uploadedAlt": "Recurso carregado",
+      "unsupportedHeif": "Imagens HEIC/HEIF ainda não são compatíveis. Envie um arquivo JPEG ou PNG.",
       "hint": "Arraste para aqui ou clique em carregar para adicionar uma imagem ou um vídeo",
       "uploadImage": "Carregar imagem",
       "uploading": "A carregar",
