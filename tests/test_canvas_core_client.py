@@ -697,6 +697,35 @@ def test_request_shape_and_bundle_hash(http_stub, make_client, monkeypatch, tmp_
     assert len(set(ids)) == 3
 
 
+def test_client_metrics_normalize_unknown_ops(http_stub, make_client):
+    from novelvideo.freezone import agent_canvas_metrics
+
+    url, _, _ = http_stub({"ok": True, "result": {}})
+    client = make_client(url)
+
+    def snapshots():
+        return [
+            {key: value for key, value in snapshot.items() if key.startswith("canvas_core.")}
+            for snapshot in (
+                agent_canvas_metrics.metrics_snapshot(),
+                agent_canvas_metrics.observations_snapshot(),
+            )
+        ]
+
+    before = snapshots()
+    assert client.call("unknown-first", {}) == {}
+    keys_after_first_call = [snapshot.keys() for snapshot in snapshots()]
+    for index in range(1000):
+        assert client.call(f"unknown-{index}", {}) == {}
+
+    after = snapshots()
+    assert [snapshot.keys() for snapshot in after] == keys_after_first_call
+    for previous, current in zip(before, after, strict=True):
+        assert not any(
+            "unknown-" in key and value != previous.get(key) for key, value in current.items()
+        )
+
+
 @requires_node
 @pytest.mark.parametrize(
     "scenario,op,timeout,code",

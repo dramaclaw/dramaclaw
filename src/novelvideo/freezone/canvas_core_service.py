@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Mapping
 from concurrent.futures import Future, wait
 from dataclasses import dataclass
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+from itertools import accumulate
 import json
 import logging
 import os
@@ -29,6 +31,7 @@ from novelvideo.freezone.canvas_core_pool import (
 
 PROTOCOL_VERSION = 1
 REQUEST_READ_TIMEOUT_SECONDS = 10
+LISTEN_BACKLOG = 128
 HEALTH_FRESH_SECONDS = 30
 HEALTH_PING_TIMEOUT_SECONDS = 2
 MAX_TIMEOUT_MS = 600000
@@ -44,6 +47,90 @@ _POOL_STATUSES = {
     "canvas_core_protocol": 502,
     "canvas_core_unavailable": 503,
 }
+_ERROR_RESULTS = {
+    "canvas_core_busy": "busy",
+    "canvas_core_timeout": "timeout",
+    "canvas_core_crashed": "crashed",
+    "canvas_core_protocol": "protocol",
+    "canvas_core_unavailable": "unavailable",
+    "canvas_core_version_mismatch": "version_mismatch",
+    "invalid_request": "invalid_request",
+    "internal_error": "internal_error",
+}
+_METRICS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
+_BUCKET_LIMITS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60)
+_BUCKET_LABELS = (*(f"{limit:g}" for limit in _BUCKET_LIMITS), "+Inf")
+
+
+def _metric_header(name: str, kind: str, description: str) -> str:
+    return f"# HELP {name} {description}\n# TYPE {name} {kind}\n"
+
+
+def _scalar_metric(name: str, kind: str, description: str, value: int) -> str:
+    return _metric_header(name, kind, description) + f"{name} {value}\n"
+
+
+class _Histogram:
+    def __init__(self) -> None:
+        self._buckets = [0] * len(_BUCKET_LABELS)
+        self._sum = 0.0
+
+    def observe(self, seconds: float) -> None:
+        self._buckets[bisect_left(_BUCKET_LIMITS, seconds)] += 1
+        self._sum += seconds
+
+    def render(self, name: str, op: str | None = None) -> list[str]:
+        labels = "" if op is None else f'{{op="{op}"}}'
+        bucket_prefix = "" if op is None else f'op="{op}",'
+        counts = list(accumulate(self._buckets))
+        return [
+            *(
+                f'{name}_bucket{{{bucket_prefix}le="{limit}"}} {count}\n'
+                for limit, count in zip(_BUCKET_LABELS, counts)
+            ),
+            f"{name}_sum{labels} {self._sum}\n",
+            f"{name}_count{labels} {counts[-1]}\n",
+        ]
+
+
+class _CallMetrics:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._results = dict.fromkeys(("ok", "worker_error", *_ERROR_RESULTS.values()), 0)
+        self._queue_wait = _Histogram()
+        self._execution: dict[str, _Histogram] = {}
+
+    def record_result(self, status: int, response: dict) -> None:
+        if status == 200:
+            result = "ok" if response["ok"] else "worker_error"
+        else:
+            result = _ERROR_RESULTS.get(response["error"]["code"], "internal_error")
+        with self._lock:
+            self._results[result] += 1
+
+    def observe(self, op: str, queue_wait: float, execution: float | None) -> None:
+        with self._lock:
+            self._queue_wait.observe(queue_wait)
+            if execution is not None:
+                if op not in self._execution:
+                    self._execution[op] = _Histogram()
+                self._execution[op].observe(execution)
+
+    def render(self) -> str:
+        calls = "canvas_core_calls_total"
+        queue_wait = "canvas_core_queue_wait_seconds"
+        execution = "canvas_core_execution_seconds"
+        with self._lock:
+            lines = [_metric_header(calls, "counter", "Finished canvas core calls by result.")]
+            lines.extend(
+                f'{calls}{{result="{result}"}} {count}\n' for result, count in self._results.items()
+            )
+            lines.append(_metric_header(queue_wait, "histogram", "Time to acquire a worker slot."))
+            lines.extend(self._queue_wait.render(queue_wait))
+            lines.append(_metric_header(execution, "histogram", "Time exchanging with a worker."))
+            for op, histogram in self._execution.items():
+                lines.extend(histogram.render(execution, op))
+        return "".join(lines)
 
 
 @dataclass(frozen=True)
@@ -112,6 +199,7 @@ def bundle_sha256(path: str | Path) -> str | None:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = LISTEN_BACKLOG
 
     def __init__(self, config: Config, bundle_path: Path) -> None:
         self.bundle_sha256 = bundle_sha256(bundle_path)
@@ -120,9 +208,16 @@ class _Server(ThreadingHTTPServer):
         self.health_fresh_seconds = HEALTH_FRESH_SECONDS
         self.health_ping_timeout_seconds = HEALTH_PING_TIMEOUT_SECONDS
         self._shutdown_grace_seconds = config.shutdown_grace_ms / 1000
+        self.call_metrics = _CallMetrics()
+        self._health_check = threading.local()
         self.pool = CanvasCorePool(
-            bundle_path, size=config.slots, call_timeout_seconds=self.default_timeout_seconds
+            bundle_path,
+            size=config.slots,
+            call_timeout_seconds=self.default_timeout_seconds,
+            observer=self._observe_call,
         )
+        self._slots = config.slots
+        self._max_queued = config.max_queued
         self._max_in_flight = config.slots + config.max_queued
         self._max_pending_bytes = config.max_pending_bytes
         self._condition = threading.Condition()
@@ -133,6 +228,38 @@ class _Server(ThreadingHTTPServer):
         self._health_ping: Future[None] | None = None
         self._closing = False
         super().__init__((config.host, config.port), _Handler)
+
+    def _observe_call(self, op: str, queue_wait: float, execution: float | None) -> None:
+        if not getattr(self._health_check, "active", False):
+            self.call_metrics.observe(op, queue_wait, execution)
+
+    def render_metrics(self) -> bytes:
+        stats = self.pool.stats()
+        with self._condition:
+            pending_bytes = self._pending_bytes
+        gauges = (
+            ("slots", "Configured Node worker slots.", self._slots),
+            ("queue_limit", "Configured limit on queued calls.", self._max_queued),
+            ("pending_request_bytes", "Pending admitted request bytes.", pending_bytes),
+            ("pending_request_bytes_limit", "Pending request byte limit.", self._max_pending_bytes),
+            ("calls_in_progress", "Worker slots currently checked out.", stats.in_use),
+            ("calls_queued", "Calls waiting for a worker slot.", stats.waiting),
+        )
+        metrics = [
+            _scalar_metric(f"canvas_core_{name}", "gauge", description, value)
+            for name, description, value in gauges
+        ]
+        metrics.append(self.call_metrics.render())
+        metrics.append(
+            _scalar_metric("canvas_core_node_workers", "gauge", "Live Node workers.", stats.workers)
+        )
+        metrics.append(
+            _scalar_metric(
+                "canvas_core_node_worker_discards_total", "counter", "Discarded Node workers.",
+                stats.discards,
+            )
+        )
+        return "".join(metrics).encode("utf-8")
 
     def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
         request = super().get_request()
@@ -201,6 +328,7 @@ class _Server(ThreadingHTTPServer):
                 self._health_ping = ping = Future()
 
         if leader:
+            self._health_check.active = True
             try:
                 self.call_value("ping", {}, self.health_ping_timeout_seconds)
             except Exception as exc:
@@ -208,6 +336,7 @@ class _Server(ThreadingHTTPServer):
             else:
                 ping.set_result(None)
             finally:
+                self._health_check.active = False
                 with self._condition:
                     self._health_ping = None
         else:
@@ -309,10 +438,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, response: dict) -> None:
         body = json.dumps(response).encode("utf-8")
+        if self.command == "POST" and self.path == "/v1/call":
+            self.server.call_metrics.record_result(status, response)
+        self._send_body(status, body, "application/json")
+
+    def _send_body(self, status: int, body: bytes, content_type: str) -> None:
         try:
             self.connection.settimeout(_SHUTDOWN_RESPONSE_SECONDS)
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if self.command != "HEAD":
@@ -322,6 +456,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _respond(self) -> None:
         try:
+            if self.command == "GET" and self.path == "/metrics":
+                self._send_body(200, self.server.render_metrics(), _METRICS_CONTENT_TYPE)
+                return
             status, response = self._dispatch()
             self._send_json(status, response)
         except _RequestReadAborted:

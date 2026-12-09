@@ -273,6 +273,7 @@ class CanvasCoreClient:
         self, op: str, payload: dict, *, timeout_seconds: float | None, any_result: bool,
     ) -> Any:
         started = time.monotonic()
+        label = canvas_core_pool.metric_op_label(op)
         try:
             self._check_open()
             budget = self.call_timeout_seconds if timeout_seconds is None else timeout_seconds
@@ -303,7 +304,7 @@ class CanvasCoreClient:
                 raise self._protocol_error("result must be an object")
             return result
         except CanvasCoreError as exc:
-            count(f"canvas_core.{op}.error.{exc.code}")
+            count(f"canvas_core.{label}.error.{exc.code}")
             level = logging.WARNING if exc.code == "invalid_request" else logging.ERROR
             cause = f" cause={str(exc.__cause__)!r}" if exc.__cause__ is not None else ""
             logger.log(
@@ -312,7 +313,7 @@ class CanvasCoreClient:
             )
             raise
         finally:
-            observe(f"canvas_core.{op}.ms", (time.monotonic() - started) * 1000)
+            observe(f"canvas_core.{label}.ms", (time.monotonic() - started) * 1000)
 
     def warm(self) -> None:
         started = time.monotonic()

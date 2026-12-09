@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -26,6 +28,50 @@ if TYPE_CHECKING:
     from novelvideo.freezone.canvas_core_client import CanvasCoreClient
 
 logger = logging.getLogger(__name__)
+
+# Mirrors the operations array in worker.ts and bounds metric cardinality.
+KNOWN_OPS: frozenset[str] = frozenset(
+    {
+        "plan_canvas_creation",
+        "describe_canvases",
+        "recipe_compile_request",
+        "recipe_compile_result",
+        "ping",
+        "story_attach",
+        "plan_workflow",
+        "apply_commands",
+        "answer_context",
+        "image_generation_request",
+        "image_generation_patch",
+        "video_generation_request",
+        "video_generation_patch",
+        "audio_generation_request",
+        "audio_generation_patch",
+        "text_generation_request",
+        "text_generation_patch",
+        "generation_error_describe",
+        "image_tool_request",
+        "image_tool_patch",
+        "image_tool_place",
+        "audio_translate_request",
+        "audio_translate_patch",
+        "world_generation_request",
+        "world_generation_patch",
+        "world_generation_upstream",
+    }
+)
+
+
+def metric_op_label(op: str) -> str:
+    return op if op in KNOWN_OPS else "other"
+
+
+@dataclass(frozen=True)
+class _PoolStats:
+    in_use: int
+    waiting: int
+    workers: int
+    discards: int
 
 
 class CanvasCoreError(RuntimeError):
@@ -82,6 +128,7 @@ class CanvasCorePool:
         call_timeout_seconds: float = 15,
         max_old_space_mb: int = 512,
         max_calls_per_child: int = 500,
+        observer: Callable[[str, float, float | None], None] | None = None,
     ):
         if min(size, call_timeout_seconds, max_old_space_mb, max_calls_per_child) <= 0:
             raise ValueError("canvas core pool limits must be positive")
@@ -90,11 +137,23 @@ class CanvasCorePool:
         self.call_timeout_seconds = call_timeout_seconds
         self.max_old_space_mb = max_old_space_mb
         self.max_calls_per_child = max_calls_per_child
+        self._observer = observer
         self._condition = threading.Condition()
         self._idle: list[_Child] = []
         self._children: set[_Child] = set()
         self._total = 0
+        self._waiting = 0
+        self._discards = 0
         self._closed = False
+
+    def stats(self) -> _PoolStats:
+        with self._condition:
+            in_use = self._total - len(self._idle)
+            waiting = self._waiting
+            children = tuple(self._children)
+            discards = self._discards
+        workers = sum(child.process.poll() is None for child in children)
+        return _PoolStats(in_use, waiting, workers, discards)
 
     def spawn_spec(self) -> tuple[list[str], Path, dict[str, str]]:
         node = shutil.which("node")
@@ -148,7 +207,11 @@ class CanvasCorePool:
                     if deadline is not None:
                         raise CanvasCoreError("canvas_core_timeout", "Canvas core call timed out")
                     raise CanvasCoreError("canvas_core_busy", "Canvas core pool is busy")
-                self._condition.wait(remaining)
+                self._waiting += 1
+                try:
+                    self._condition.wait(remaining)
+                finally:
+                    self._waiting -= 1
         try:
             child = self._spawn()
         except BaseException:
@@ -180,6 +243,7 @@ class CanvasCorePool:
         with self._condition:
             self._children.discard(child)
             self._total -= 1
+            self._discards += 1
             self._condition.notify_all()
 
     def _exchange(self, child: _Child, op: str, payload: dict, timeout_seconds: float) -> Any:
@@ -245,15 +309,19 @@ class CanvasCorePool:
             raise ValueError("timeout_seconds must be positive")
         deadline = started + timeout_seconds if timeout_seconds is not None else None
         exchange_timeout = self.call_timeout_seconds
+        label = metric_op_label(op)
+        acquired = exchange_started = None
         child = None
         discard = True
         try:
             child = self._acquire(exchange_timeout, deadline=deadline)
+            acquired = time.monotonic()
             if deadline is not None:
-                exchange_timeout = deadline - time.monotonic()
+                exchange_timeout = deadline - acquired
                 if exchange_timeout <= 0:
                     discard = False
                     raise CanvasCoreError("canvas_core_timeout", "Canvas core call timed out")
+            exchange_started = time.monotonic()
             try:
                 result = self._exchange(child, op, payload, exchange_timeout)
             except _WorkerError:
@@ -268,13 +336,20 @@ class CanvasCorePool:
             discard = child.calls >= self.max_calls_per_child
             return result
         except CanvasCoreError as exc:
-            count(f"canvas_core.{op}.error.{exc.code}")
+            count(f"canvas_core.{label}.error.{exc.code}")
             _log_failure(op, exc)
             raise
         finally:
+            finished = time.monotonic()
             if child is not None:
                 self._release(child, discard=discard)
-            observe(f"canvas_core.{op}.ms", (time.monotonic() - started) * 1000)
+            observe(f"canvas_core.{label}.ms", (time.monotonic() - started) * 1000)
+            if self._observer is not None:
+                self._observer(
+                    label,
+                    (acquired or finished) - started,
+                    None if exchange_started is None else finished - exchange_started,
+                )
 
     def warm(self) -> None:
         children = []
