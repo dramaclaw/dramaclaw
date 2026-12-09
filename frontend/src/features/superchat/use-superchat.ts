@@ -2133,14 +2133,32 @@ export function useSuperChat({
     const showPartialHistory = (history: ChatMessage[]) => {
       setError(HISTORY_UNAVAILABLE_NOTICE);
       setMessages((current) => {
-        const currentIds = new Set(current.map(message => message.id));
-        const newRows = history.filter(message =>
-          !currentIds.has(message.id) && !hasSameTurnMessage(message, current),
-        );
-        if (newRows.length === 0) return current;
+        let updated = current;
+        const newRows: ChatMessage[] = [];
+        for (const row of history) {
+          let index = current.findIndex(message => message.id === row.id);
+          if (index < 0 && row.turnId) {
+            index = current.findIndex(message => message.role === row.role && message.turnId === row.turnId);
+          }
+          const assistantIndex = row.uiEvents?.length && row.turnId
+            ? current.findIndex(message => message.role === "assistant" && message.turnId === row.turnId)
+            : -1;
+          if (index < 0) {
+            newRows.push(assistantIndex >= 0 ? { ...row, uiEvents: undefined } : row);
+          }
+          if (assistantIndex >= 0) index = assistantIndex;
+          if (index < 0 || !row.uiEvents?.length) continue;
+          const displayed = updated[index];
+          // Displayed card state takes precedence over stale pending state from the store.
+          const uiEvents = mergeUiEventLists(row.uiEvents, displayed.uiEvents);
+          if (JSON.stringify(uiEvents) === JSON.stringify(displayed.uiEvents)) continue;
+          if (updated === current) updated = [...current];
+          updated[index] = { ...displayed, uiEvents };
+        }
+        if (newRows.length === 0) return updated;
         // Store-only rows can crowd existing assistant replies out of the bounded cache.
         skipNextCacheSaveRef.current = true;
-        return sortMessages([...current, ...newRows]);
+        return sortMessages([...updated, ...newRows]);
       });
     };
 
