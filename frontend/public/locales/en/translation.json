@@ -2751,6 +2751,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "Reimport the source text",
+    "legacyProjectReimport": "Create a new project and import the original text to continue generating. Your existing project and media stay available.",
+    "legacyProjectCreate": "Create project",
       "renameTitle": "Rename asset",
       "confirmRename": "Changing the name changes the asset ID. Existing plans, storyboards, and generated results will not migrate automatically. You may need to plan and generate again after saving. Continue?",
       "edit": "Edit",

@@ -2751,6 +2751,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "원문을 다시 가져오세요",
+    "legacyProjectReimport": "새 프로젝트를 만들고 원문을 가져와 생성을 계속하세요. 기존 프로젝트와 미디어는 계속 볼 수 있습니다.",
+    "legacyProjectCreate": "프로젝트 만들기",
       "renameTitle": "에셋 이름 변경",
       "confirmRename": "이름을 변경하면 에셋 ID도 바뀝니다. 기존 계획, 스토리보드, 생성 결과는 새 ID로 자동 이전되지 않습니다. 저장한 후 다시 계획을 세우고 콘텐츠를 생성해야 할 수 있습니다. 계속할까요?",
       "edit": "편집",

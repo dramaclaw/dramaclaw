@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends
 from starlette.concurrency import run_in_threadpool
 
+from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired, is_cognee_legacy
 from novelvideo.api.auth import get_api_user
 from novelvideo.api.chapter_preview import build_chapter_preview
 from novelvideo.api.deps import (
@@ -35,7 +36,6 @@ from novelvideo.identity_prerequisites import (
 )
 from novelvideo.knowledge_pipeline import (
     KnowledgePipelineUnsupported,
-    is_structured_pipeline,
 )
 from novelvideo.ports import get_task_backend, get_usage_meter
 from novelvideo.project_config import load_project_config_file_from_state_dir
@@ -302,6 +302,8 @@ async def plan_episodes(project: str, body: EpisodePlanRequest, user: dict = Dep
         body.planning_mode,
     )
     resolved = await resolve_project_scope(project, user, required_role="editor")
+    if is_cognee_legacy(resolved.state_dir):
+        return LegacyProjectReimportRequired().response()
     ctx = resolved.ctx
     output_dir = resolved.output_dir
     state_dir = resolved.state_dir
@@ -317,7 +319,7 @@ async def plan_episodes(project: str, body: EpisodePlanRequest, user: dict = Dep
         # The AI planners read the Cognee graph, which structured_v1 projects do
         # not have. Reject before enqueue so the user gets an answer instead of
         # a task that is guaranteed to fail after reserving credit.
-        if is_structured_pipeline(state_dir) and body.planning_mode != "chapters":
+        if body.planning_mode != "chapters":
             return {
                 "ok": False,
                 "code": KnowledgePipelineUnsupported.error_code,
@@ -560,6 +562,8 @@ async def plan_episode_identities(
     """规划单集角色身份。"""
     logger.info("[%s] EP%d plan_episode_identities", project, episode_num)
     resolved = await resolve_project_scope(project, user, required_role="editor")
+    if is_cognee_legacy(resolved.state_dir):
+        return LegacyProjectReimportRequired().response()
     if resolved.ctx is not None:
         try:
             build_task = await run_in_threadpool(

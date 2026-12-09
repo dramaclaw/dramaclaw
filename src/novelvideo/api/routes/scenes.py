@@ -14,6 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from starlette.concurrency import run_in_threadpool
 
+from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired, is_cognee_legacy
 from novelvideo.api.asset_metadata import newest_updated_at, tree_updated_at
 from novelvideo.api.auth import get_api_user
 from novelvideo.api.upload_workers import (
@@ -1307,6 +1308,8 @@ async def build_scenes(project: str, user: dict = Depends(get_api_user)):
         )
     )
     if ctx is not None:
+        if is_cognee_legacy(ctx.state_dir):
+            return LegacyProjectReimportRequired().response()
         if not has_imported_novel(project_dir):
             return novel_import_required_response()
         # Answered before the queue, not inside it. Enqueueing reserves a

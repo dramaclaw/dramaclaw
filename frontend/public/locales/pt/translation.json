@@ -2751,6 +2751,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "Importe o texto novamente",
+    "legacyProjectReimport": "Crie um projeto e importe o texto original para continuar. O projeto e a mídia existentes continuam disponíveis.",
+    "legacyProjectCreate": "Criar projeto",
       "renameTitle": "Mudar o nome do recurso",
       "confirmRename": "Mudar o nome altera o ID do recurso. Os planos, storyboards e resultados gerados existentes não serão migrados automaticamente. Poderá ser necessário voltar a planear e gerar depois de guardar. Continuar?",
       "edit": "Editar",

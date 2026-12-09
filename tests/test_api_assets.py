@@ -1678,6 +1678,8 @@ async def test_build_scenes_allows_supplement_when_derived_scenes_exist(
 ):
     from novelvideo.api.routes import scenes
 
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(_ctx(tmp_path).state_dir, knowledge_pipeline="structured_v1")
     store = _SceneStore(
         [
             NovelScene(name="故宫"),

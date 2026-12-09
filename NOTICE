@@ -23,7 +23,6 @@ docs/compliance/npm-dependency-licenses.csv, and docs/compliance/system-deps.csv
 
 Selected runtime dependencies requiring attribution:
 - certifi 2026.6.17: MPL-2.0
-- cognee 1.0.5: Apache-2.0
 - da2 0.1.0: Apache-2.0
 - edge-tts 7.2.8: LGPL-3.0-only
 - fastapi 0.138.0: MIT
@@ -35,7 +34,6 @@ Selected runtime dependencies requiring attribution:
 - uvicorn 0.49.0: BSD-3-Clause
 - @playcanvas/splat-transform ^2.0.3: MIT; optional world asset conversion tool
 - ffmpeg/ffprobe: external system executables; license depends on the user's system build
-- Ladybug JSON extension 0.16.0 (links yyjson): MIT; unmodified upstream libraries, notices in src/novelvideo/assets/ladybug-json
 - OpenFilm Studio v0.2.7 (vendor/openfilm): MIT; bundled video editor runtime
 - playwright-core 1.61.1: Apache-2.0; drives the editor's headless browser
 - Inter, Noto CJK: SIL OFL 1.1; editor and container fonts
