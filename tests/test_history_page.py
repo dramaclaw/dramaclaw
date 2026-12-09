@@ -448,8 +448,13 @@ async def test_whole_browser_page_byte_bound_and_complete_ids(history_page, chat
         )
     source_ids = []
     for page in reversed(pages):
+        assistant_turns = {
+            m["turn_id"] for m in page.history
+            if m["role"] == "assistant" and not str(m["id"]).startswith("ui-events:")
+        }
         for message in page.history:
             if str(message["id"]).startswith("ui-events:"):
+                assert message["turn_id"] not in assistant_turns
                 assert message["role"] == "assistant"
                 assert message["id"] == f"ui-events:{message['turn_id']}"
                 assert message["ui_events"]

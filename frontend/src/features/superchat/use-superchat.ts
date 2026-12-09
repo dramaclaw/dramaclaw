@@ -948,6 +948,49 @@ function mergeAssistantMessageParts(
   return [...stableFinalParts, ...missingTransientParts];
 }
 
+function addMissingUiEvents(message: ChatMessage, events: unknown[] = []): ChatMessage {
+  const eventKey = (event: unknown) => uiEventMergeKey(event) ?? JSON.stringify(event);
+  const known = new Set(message.uiEvents?.map(eventKey));
+  const additions = events.filter(event => {
+    const key = eventKey(event);
+    if (known.has(key)) return false;
+    known.add(key);
+    return true;
+  });
+  return additions.length
+    ? { ...message, uiEvents: [...(message.uiEvents ?? []), ...additions] }
+    : message;
+}
+
+function isUiEventStandIn(message: ChatMessage): boolean {
+  return message.role === "assistant" && message.id.startsWith("ui-events:");
+}
+
+function reconcileHistoryStandIns(messages: ChatMessage[], previous: ChatMessage[] = []): ChatMessage[] {
+  // A replacement snapshot can omit the previous stand-in along with its cards.
+  const standIns = [...messages.filter(isUiEventStandIn), ...previous.filter(isUiEventStandIn)];
+  if (!standIns.length) return messages;
+  const assistants = new Map<string, ChatMessage>();
+  for (const message of messages) {
+    if (message.role === "assistant" && message.turnId && !isUiEventStandIn(message)
+      && !assistants.has(message.turnId)) {
+      assistants.set(message.turnId, message);
+    }
+  }
+  if (!standIns.some(row => row.turnId && assistants.has(row.turnId))) return messages;
+  for (const standIn of standIns) {
+    if (!standIn.turnId) continue;
+    const target = assistants.get(standIn.turnId);
+    if (target) assistants.set(standIn.turnId, addMissingUiEvents(target, standIn.uiEvents));
+  }
+  return messages.flatMap(message => {
+    const target = message.turnId && assistants.get(message.turnId);
+    if (!target) return [message];
+    if (isUiEventStandIn(message)) return [];
+    return [target.id === message.id ? target : message];
+  });
+}
+
 function isRecoverableUiEventState(event: unknown): boolean {
   if (!event || typeof event !== "object" || Array.isArray(event)) return false;
   const value = event as Record<string, unknown>;
@@ -985,14 +1028,16 @@ export function mergeHistorySnapshot(
 ): ChatMessage[] {
   const uniqueCurrent = dedupeMessagesById(current);
   const uniqueHistory = dedupeMessagesById(history);
+  if (!uniqueHistory.length) return reconcileHistoryStandIns(uniqueCurrent);
+  const realTurns = new Set(uniqueHistory
+    .filter(message => message.role === "assistant" && !isUiEventStandIn(message))
+    .map(message => message.turnId));
   const historyWithRecoverableUiEvents = mergeRecoverableUiEventsFromCurrent(
     uniqueHistory,
-    uniqueCurrent,
+    uniqueCurrent.filter(message => !isUiEventStandIn(message) || !realTurns.has(message.turnId)),
   );
-  if (uniqueCurrent.length === 0) return historyWithRecoverableUiEvents;
-  if (uniqueHistory.length === 0) return uniqueCurrent;
   if (!protectedTurnId && !preserveTransient) {
-    return historyWithRecoverableUiEvents;
+    return reconcileHistoryStandIns(historyWithRecoverableUiEvents, uniqueCurrent);
   }
 
   const preserved = uniqueCurrent.filter((message) => {
@@ -1039,9 +1084,9 @@ export function mergeHistorySnapshot(
     };
   });
 
-  return dedupeMessagesById(
+  return reconcileHistoryStandIns(dedupeMessagesById(
     sortMessages([...historyWithRecoverableUiEvents, ...stablePreserved]),
-  );
+  ), uniqueCurrent);
 }
 
 function upsertAssistantMessage(
@@ -2138,7 +2183,8 @@ export function useSuperChat({
         for (const row of history) {
           let index = current.findIndex(message => message.id === row.id);
           if (index < 0 && row.turnId) {
-            index = current.findIndex(message => message.role === row.role && message.turnId === row.turnId);
+            index = current.findIndex(message => message.role === row.role && message.turnId === row.turnId
+              && !isUiEventStandIn(message));
           }
           if (index < 0) {
             newRows.push(row);
@@ -2146,23 +2192,15 @@ export function useSuperChat({
           }
           const displayed = updated[index];
           if (displayed.role !== "assistant" || row.role !== "assistant" || !row.uiEvents?.length) continue;
-          const eventKey = (event: unknown) => uiEventMergeKey(event) ?? JSON.stringify(event);
-          const known = new Set(displayed.uiEvents?.map(eventKey));
-          const additions = row.uiEvents.filter(event => {
-            const key = eventKey(event);
-            if (known.has(key)) return false;
-            known.add(key);
-            return true;
-          });
-          if (!additions.length) continue;
-          const uiEvents = [...(displayed.uiEvents ?? []), ...additions];
+          const merged = addMissingUiEvents(displayed, row.uiEvents);
+          if (merged === displayed) continue;
           if (updated === current) updated = [...current];
-          updated[index] = { ...displayed, uiEvents };
+          updated[index] = merged;
         }
-        if (newRows.length === 0) return updated;
+        if (newRows.length === 0) return reconcileHistoryStandIns(updated);
         // Store-only rows can crowd existing assistant replies out of the bounded cache.
         skipNextCacheSaveRef.current = true;
-        return sortMessages([...updated, ...newRows]);
+        return reconcileHistoryStandIns(sortMessages([...updated, ...newRows]));
       });
     };
 
@@ -2242,7 +2280,7 @@ export function useSuperChat({
           showPartialHistory(page);
         } else {
           olderHistoryRef.current = sortMessages(dedupeMessagesById([...page, ...olderHistoryRef.current]));
-          setMessages(current => sortMessages(dedupeMessagesById([...page, ...current])));
+          setMessages(current => reconcileHistoryStandIns(sortMessages(dedupeMessagesById([...page, ...current]))));
           historyBeforeRef.current = typeof frame.before === "string" ? frame.before : null;
           setHasOlderHistory(frame.has_more === true && Boolean(historyBeforeRef.current));
           setError(current => current === HISTORY_UNAVAILABLE_NOTICE ? null : current);

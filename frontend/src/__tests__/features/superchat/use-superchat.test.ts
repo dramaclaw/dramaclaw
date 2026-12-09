@@ -7911,6 +7911,36 @@ describe("older chat history pages", () => {
     type: "assistant.clarification.request", bridge_key: key, clarification_id: key,
     questions: [{ id: "q1", question: "Which style?" }],
   });
+  it.each(["older stand-in", "older real reply", "replacement snapshot", "partial snapshot"])(
+    "reconciles split-turn cards on arrival of %s", async (arrival) => {
+      const hook = await setup();
+      try {
+        const [user, assistant] = turn(2);
+        const real = { ...assistant, ui_events: [{ ...clarification("k"), submitted: false }] };
+        const standIn = { ...assistant, id: "ui-events:turn-2", content: "",
+          ui_events: [{ ...clarification("k"), submitted: true }, clarification("extra")] };
+        const realFirst = arrival === "older stand-in";
+        await snapshot(realFirst ? [real] : [user, standIn]);
+        if (!realFirst) {
+          expect(hook.result.current.messages.find(m => m.id === standIn.id)?.uiEvents)
+            .toEqual(standIn.ui_events);
+        }
+        if (arrival.startsWith("older")) {
+          act(() => hook.result.current.loadOlderHistory());
+          await page(realFirst ? [user, standIn] : [real]);
+        } else {
+          await frame({ type: "scope.changed", scope, history: [real],
+            history_unavailable: arrival === "partial snapshot" });
+        }
+        const messages = hook.result.current.messages;
+        expect(messages.map(m => m.id)).not.toContain(standIn.id);
+        expect(messages.filter(m => m.uiEvents?.length)).toMatchObject([
+          { id: real.id, uiEvents: [...real.ui_events, clarification("extra")] },
+        ]);
+      } finally { hook.unmount(); }
+    },
+  );
+
   const partialCards = (turnId: string, keys: string[]) => frame({
     type: "scope.changed", scope, history_unavailable: true, busy: true, turn_id: turnId,
     history: [
