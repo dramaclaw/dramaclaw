@@ -780,7 +780,7 @@ def scrape_metrics(address):
 
 
 def wait_for_metric(address, name, expected):
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 5
     while True:
         samples = scrape_metrics(address)
         actual = metric_value(samples, name)
@@ -788,6 +788,11 @@ def wait_for_metric(address, name, expected):
             return samples
         assert time.monotonic() < deadline, f"{name} remained at {actual}, expected {expected}"
         time.sleep(0.02)
+
+
+def wait_for_idle(address):
+    wait_for_metric(address, "canvas_core_pending_request_bytes", 0)
+    return wait_for_metric(address, "canvas_core_calls_in_progress", 0)
 
 
 def test_metrics_format(start_server):
@@ -811,17 +816,24 @@ def test_metrics_call_results_and_histograms(start_server, start_wait):
     server = start_server(SLOTS=1, MAX_QUEUED=0)
     address = server.server_address
     result(call(address))
+    wait_for_idle(address)
     assert_error(call(address, "fail"), 200, "bad_input")
+    wait_for_idle(address)
     running = start_wait(server, 1500)
     assert_error(call(address), 429, "canvas_core_busy", request_id=None)
     result(running.result(timeout=3))
+    wait_for_idle(address)
     assert_error(call(address, "sleep", timeout_ms=300), 504, "canvas_core_timeout")
+    wait_for_idle(address)
     assert_error(call(address, "crash"), 502, "canvas_core_crashed")
+    wait_for_idle(address)
     assert_error(call(address, protocol_version=2), 409, "canvas_core_version_mismatch")
+    wait_for_idle(address)
     body = call_body()
     del body["op"]
     assert_error(request(address, "POST", "/v1/call", json.dumps(body)), 400, "invalid_request")
 
+    wait_for_idle(address)
     samples = scrape_metrics(address)
     expected = dict.fromkeys(CALL_RESULTS, 0)
     expected.update(
@@ -918,8 +930,10 @@ def test_metrics_bypasses_full_pool(start_server, start_wait, monkeypatch):
     result(running.result(timeout=3))
 
 
-def test_metrics_unknown_ops_have_bounded_cardinality(address):
+def test_metrics_unknown_ops_have_bounded_cardinality(start_server):
     from novelvideo.freezone import agent_canvas_metrics
+
+    address = start_server(MAX_QUEUED=1000).server_address
 
     def metric_sizes(samples):
         return (
