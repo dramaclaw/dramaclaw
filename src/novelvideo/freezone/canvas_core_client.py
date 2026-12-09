@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client
 import io
+from ipaddress import AddressValueError, IPv4Address
 import json
 import logging
 import socket
@@ -51,6 +52,14 @@ def normalize_base_url(base_url: str) -> str:
         suffix = url.netloc.partition("]")[2]
         if not url.netloc.startswith("[") or (suffix and not suffix.startswith(":")):
             raise ValueError("invalid bracketed host")
+    else:
+        try:
+            IPv4Address(host)
+        except AddressValueError:
+            try:
+                host.encode("idna")
+            except UnicodeError:
+                raise ValueError("host is not a valid host name") from None
     if "?" in base_url or "#" in base_url:
         raise ValueError("query and fragment are not allowed")
     if url.path not in {"", "/"}:
@@ -96,12 +105,24 @@ def _connect(address: tuple[str, int], deadline: float) -> socket.socket:
     raise last_error
 
 
+class _CompleteResponseBuffer(io.BufferedReader):
+    def readline(self, size: int = -1) -> bytes:
+        line = super().readline(size)
+        # http.client otherwise accepts EOF as the end of headers or chunk trailers.
+        if len(line) != size and not line.endswith(b"\n"):
+            raise http.client.IncompleteRead(line)
+        return line
+
+
 class _ResponseReader(io.RawIOBase):
-    def __init__(self, connection: socket.socket, deadline: float) -> None:
+    def __init__(self, connection: socket.socket, deadline: float, *, recover: bool) -> None:
         self._connection = connection
         self._deadline = deadline
+        self._recover = recover
 
     def makefile(self, mode: str) -> io.BufferedReader:
+        if self._recover:
+            return _CompleteResponseBuffer(self)
         return io.BufferedReader(self)
 
     def readable(self) -> bool:
@@ -126,7 +147,7 @@ class CanvasCoreClient:
 
     def _check_open(self) -> None:
         if self._closed:
-            raise CanvasCoreError("canvas_core_unavailable", "Canvas core client is closed")
+            raise CanvasCoreServiceError("canvas_core_unavailable", "Canvas core client is closed")
 
     def _client_error(
         self, code: str, description: str, *, details: dict | None = None,
@@ -156,6 +177,7 @@ class CanvasCoreClient:
         # http.client otherwise gives each address and the TLS handshake the original timeout.
         connection._create_connection = lambda address, *_: _connect(address, deadline)
         sent = False
+        send_error = None
         try:
             _remaining(deadline)
             connection.connect()
@@ -166,27 +188,39 @@ class CanvasCoreClient:
             if body is not None:
                 connection.putheader("Content-Type", "application/json")
                 connection.putheader("Content-Length", str(len(body)))
-            sock.settimeout(_remaining(deadline))
-            connection.endheaders()
-            if body is not None:
+            try:
                 sock.settimeout(_remaining(deadline))
-                connection.send(body)
-            sent = True
+                connection.endheaders()
+                if body is not None:
+                    sock.settimeout(_remaining(deadline))
+                    connection.send(body)
+            except TimeoutError:
+                raise
+            except OSError as exc:
+                # The service can reject a request before it finishes reading the body.
+                send_error = exc
+            else:
+                sent = True
 
-            with http.client.HTTPResponse(_ResponseReader(sock, deadline), method=method) as reply:
+            reader = _ResponseReader(sock, deadline, recover=send_error is not None)
+            with http.client.HTTPResponse(reader, method=method) as reply:
                 reply.begin()
                 status, raw = reply.status, reply.read()
-        except OSError as exc:
-            reason = str(exc) or type(exc).__name__
-            if sent and isinstance(exc, TimeoutError):
+                if send_error is not None:
+                    _remaining(deadline)
+        except (OSError, UnicodeError, http.client.HTTPException) as exc:
+            cause = send_error if send_error is not None else exc
+            if not isinstance(cause, (OSError, UnicodeError)):
+                raise self._protocol_error(type(cause).__name__) from cause
+            if sent and isinstance(cause, TimeoutError):
                 raise self._client_error(
-                    "canvas_core_timeout", f"did not respond within {budget:g} s ({reason})",
-                ) from exc
+                    "canvas_core_timeout",
+                    f"did not respond within {budget:g} s ({type(cause).__name__})",
+                ) from cause
             raise self._client_error(
-                "canvas_core_unavailable", f"is unreachable (connection failed: {reason})",
-            ) from exc
-        except http.client.HTTPException as exc:
-            raise self._protocol_error(str(exc) or type(exc).__name__) from exc
+                "canvas_core_unavailable",
+                f"is unreachable (connection failed: {type(cause).__name__})",
+            ) from cause
         finally:
             connection.close()
 
@@ -270,9 +304,11 @@ class CanvasCoreClient:
             return result
         except CanvasCoreError as exc:
             count(f"canvas_core.{op}.error.{exc.code}")
-            logger.warning(
-                "canvas_core remote op=%s failed code=%s address=%s: %s",
-                op, exc.code, self.base_url, exc,
+            level = logging.WARNING if exc.code == "invalid_request" else logging.ERROR
+            cause = f" cause={str(exc.__cause__)!r}" if exc.__cause__ is not None else ""
+            logger.log(
+                level, "canvas_core remote op=%s failed code=%s address=%s: %s%s",
+                op, exc.code, self.base_url, exc, cause,
             )
             raise
         finally:

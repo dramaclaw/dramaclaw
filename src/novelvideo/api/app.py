@@ -218,8 +218,10 @@ async def _warm_canvas_core(pool, *, remote: bool = False) -> None:
         await asyncio.to_thread(pool.warm)
     except CanvasCoreError as exc:
         if remote:
+            cause = f" cause={str(exc.__cause__)!r}" if exc.__cause__ is not None else ""
             logger.warning(
-                "canvas_core warm failed code=%s address=%s: %s", exc.code, pool.base_url, exc,
+                "canvas_core warm failed code=%s address=%s: %s%s",
+                exc.code, pool.base_url, exc, cause,
             )
         else:
             logger.warning("canvas_core warm failed code=%s", exc.code)

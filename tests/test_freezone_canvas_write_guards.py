@@ -725,3 +725,33 @@ def test_create_schema_accepts_limits_and_ignores_extra_fields():
     assert body.origin.model_dump() == ORIGIN
     assert set(body.model_dump()) == {"name", "request_id", "locale", "origin"}
     assert CanvasCreateRequest(name="N", request_id="r").origin is None
+
+
+@pytest.mark.parametrize("failure", ["invalid-url", "closed-client"])
+async def test_create_reports_remote_unavailability_from_real_client_paths(
+    project, monkeypatch, failure
+):
+    from novelvideo.api.schemas import CanvasCreateRequest
+    from novelvideo.freezone.canvas_core_client import CanvasCoreClient
+
+    if failure == "invalid-url":
+        monkeypatch.setenv("DRAMACLAW_CANVAS_CORE_URL", "http://")
+    else:
+        client = CanvasCoreClient("http://example.invalid:8790")
+        client.close()
+        _patch_creation_pool(monkeypatch, client)
+
+    with pytest.raises(HTTPException) as exc:
+        await routes.create_canvas(
+            "proj", CanvasCreateRequest(name="New plan", request_id="req-1"), USER
+        )
+
+    assert exc.value.status_code == 503
+    assert exc.value.detail["code"] == "canvas_core_unavailable"
+    message = exc.value.detail["message"]
+    assert "canvas-core service is unavailable" in message
+    assert "operator" in message
+    for fragment in ("Node.js", "pnpm", "http://", "example.invalid", "8790"):
+        assert fragment not in message
+    assert canvas_store.list_canvases(project.root) == []
+    assert project.events == []

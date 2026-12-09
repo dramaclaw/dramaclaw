@@ -342,12 +342,12 @@ def canvas_core_unavailable_reason() -> str | None:
 
 
 def _normalize_service_url(url: str) -> str:
-    from novelvideo.freezone.canvas_core_client import normalize_base_url
+    from novelvideo.freezone.canvas_core_client import CanvasCoreServiceError, normalize_base_url
 
     try:
         return normalize_base_url(url)
     except ValueError as exc:
-        raise CanvasCoreError(
+        raise CanvasCoreServiceError(
             "canvas_core_unavailable",
             "DRAMACLAW_CANVAS_CORE_URL is not a valid canvas-core service URL: "
             f"{exc}. Set it to http(s)://host:port, or unset it to use the in-process pool.",

@@ -3,10 +3,11 @@
 """Contracts for the optional HTTP-backed canvas core."""
 
 import asyncio
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
+import errno
 import hashlib
-from http.client import parse_headers
+from http.client import BadStatusLine, HTTPConnection, parse_headers
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib import import_module
 import json
@@ -46,6 +47,8 @@ BUNDLE_ENV = "DRAMACLAW_CANVAS_CORE_BUNDLE"
 APP_LOGGER = "novelvideo.api.app"
 LOOPBACK = "127.0.0.1"
 HEALTH_OK = {"ok": True, "protocol_version": 1, "bundle_sha256": ""}
+EMPTY_LABEL_URL = "http://example..invalid:8790"
+LONG_LABEL_URL = f"http://{'x' * 64}.invalid:8790"
 
 
 def _url(address):
@@ -148,32 +151,45 @@ def http_stub():
 
 
 @pytest.fixture
-def raw_stub():
+def tcp_stub():
     with ExitStack() as servers:
 
-        def start(*, reset):
-            bodies = []
-
+        def start(handle):
             class Handler(BaseRequestHandler):
                 def handle(self):
-                    if reset:
-                        self.request.setsockopt(
-                            socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
-                        )
-                        self.request.close()
-                        return
-                    with self.request.makefile("rb") as stream:
-                        stream.readline()
-                        headers = parse_headers(stream)
-                        bodies.append(json.loads(stream.read(int(headers["Content-Length"]))))
-                        # Keep the connection open until the caller times out and closes it.
-                        stream.read(1)
+                    handle(self.request)
 
             server = TCPServer((LOOPBACK, 0), Handler)
             ports = servers.enter_context(_serve(server))
-            return _url(server.server_address), bodies, ports
+            return _url(server.server_address), ports
 
         yield start
+
+
+@pytest.fixture
+def raw_stub(tcp_stub):
+    def start(*, reset=False, response=None):
+        bodies = []
+
+        def handle(connection):
+            if reset:
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                connection.close()
+                return
+            with connection.makefile("rb") as stream:
+                stream.readline()
+                headers = parse_headers(stream)
+                bodies.append(json.loads(stream.read(int(headers["Content-Length"]))))
+                if response is not None:
+                    connection.sendall(response)
+                else:
+                    # Keep the connection open until the caller times out and closes it.
+                    stream.read(1)
+
+        url, ports = tcp_stub(handle)
+        return url, bodies, ports
+
+    return start
 
 
 @pytest.fixture
@@ -238,6 +254,12 @@ def _assert_client_error(error, code, url, reason):
     ), message
 
 
+def _remote_failure_record(caplog, client_module):
+    records = [record for record in caplog.records if record.name == client_module.__name__]
+    assert len(records) == 1
+    return records[0]
+
+
 # A. Pool selection.
 
 
@@ -295,12 +317,14 @@ def test_remote_pool_reused_replaced_and_switched(
         pytest.param("http://127.0.0.1:1/#a", r"fragment", id="fragment"),
     ],
 )
-def test_invalid_remote_url_fails_every_access(isolated_pool, monkeypatch, value, reason):
+def test_invalid_remote_url_fails_every_access(
+    isolated_pool, monkeypatch, client_module, value, reason
+):
     monkeypatch.setenv(URL_ENV, value)
 
     messages = []
     for _ in range(2):
-        with pytest.raises(CanvasCoreError) as exc:
+        with pytest.raises(client_module.CanvasCoreServiceError) as exc:
             canvas_core_pool.get_canvas_core_pool()
         assert exc.value.code == "canvas_core_unavailable"
         messages.append(str(exc.value))
@@ -314,6 +338,51 @@ def test_invalid_remote_url_fails_every_access(isolated_pool, monkeypatch, value
         if "@" in value:
             assert "user:pw" not in message
             assert "pw@" not in message
+
+
+@pytest.mark.parametrize("url", [EMPTY_LABEL_URL, LONG_LABEL_URL], ids=["empty", "too-long"])
+def test_idna_invalid_host_is_rejected(client_module, isolated_pool, monkeypatch, url):
+    with pytest.raises(ValueError, match=r"(?i)host") as exc:
+        client_module.normalize_base_url(url)
+    _assert_no_address(str(exc.value), url)
+
+    monkeypatch.setenv(URL_ENV, url)
+    reason = canvas_core_pool.canvas_core_unavailable_reason()
+    assert isinstance(reason, str)
+    assert URL_ENV in reason
+    assert "host" in reason.lower()
+    _assert_no_address(reason, url)
+    with pytest.raises(client_module.CanvasCoreServiceError) as error:
+        canvas_core_pool.get_canvas_core_pool()
+    assert error.value.code == "canvas_core_unavailable"
+    assert str(error.value) == reason
+    assert canvas_core_pool._pool is None
+
+
+@pytest.mark.parametrize("host", ["localhost", LOOPBACK, "[::1]", "a.b", "example.invalid."])
+def test_normalize_preserves_valid_hosts(client_module, host):
+    assert client_module.normalize_base_url(f"http://{host}/") == f"http://{host}:80"
+
+
+@pytest.mark.parametrize(
+    "method,args",
+    [
+        pytest.param("call", ("ping", {}), id="call"),
+        pytest.param("call_value", ("ping", {}), id="call-value"),
+        pytest.param("warm", (), id="warm"),
+    ],
+)
+def test_closed_client_raises_service_error(make_client, client_module, method, args):
+    url = "http://example.invalid:8790"
+    client = make_client(url)
+    client.close()
+
+    with pytest.raises(client_module.CanvasCoreServiceError) as exc:
+        getattr(client, method)(*args)
+
+    assert exc.value.code == "canvas_core_unavailable"
+    assert "closed" in str(exc.value).lower()
+    _assert_no_address(str(exc.value), url)
 
 
 def test_unavailable_reason_depends_on_selected_mode(monkeypatch, tmp_path, closed_url):
@@ -552,37 +621,46 @@ def test_http_200_business_error_preserves_message_with_service_address(http_stu
         pytest.param(None, "canvas_core_unavailable", id="refused"),
         pytest.param(503, "canvas_core_unavailable", id="service-error"),
         pytest.param(200, "invalid_request", id="business-error"),
+        pytest.param(429, "canvas_core_busy", id="busy"),
+        pytest.param(400, "canvas_core_protocol", id="invalid-envelope"),
+        pytest.param(None, "canvas_core_timeout", id="read-timeout"),
     ],
 )
-def test_failed_remote_call_logs_one_warning(
-    status, code, closed_url, http_stub, make_client, caplog
+def test_failed_remote_call_logs_once_at_local_pool_level(
+    status, code, closed_url, http_stub, raw_stub, make_client, client_module, caplog, monkeypatch
 ):
     url = closed_url
+    reply_code = "invalid_request" if status == 400 else code
     if status is not None:
         url, _, _ = http_stub(
-            {"ok": False, "error": {"code": code, "message": "service said so", "details": {}}},
+            {"ok": False, "error": {"code": reply_code, "message": "service said so"}},
             status=status,
         )
+    elif code == "canvas_core_timeout":
+        url, _, _ = raw_stub()
+        monkeypatch.setattr(client_module, "RESPONSE_GRACE_SECONDS", 0.2)
     client = make_client(url)
     call = client.call_value if status == 200 else client.call
+    kwargs = {"timeout_seconds": 0.2} if code == "canvas_core_timeout" else {}
 
     with caplog.at_level(logging.DEBUG, logger=""):
         with pytest.raises(CanvasCoreError) as exc:
-            call("ping", {})
+            call("ping", {}, **kwargs)
 
-    records = [
-        record
-        for record in caplog.records
-        if any(part in record.getMessage() for part in ("op=ping", code, url, str(exc.value)))
-    ]
-    assert len(records) == 1
-    assert records[0].levelno == logging.WARNING
-    message = records[0].getMessage()
+    assert exc.value.code == code
+    remote_record = _remote_failure_record(caplog, client_module)
+    message = remote_record.getMessage()
     assert "op=ping" in message
     assert f"code={code}" in message
     assert f"address={url}" in message
     assert str(exc.value) in message
-    assert all(record.levelno < logging.ERROR for record in caplog.records)
+    _assert_no_address(str(exc.value), url)
+
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=canvas_core_pool.__name__):
+        canvas_core_pool._log_failure("ping", exc.value)
+    [local_record] = caplog.records
+    assert remote_record.levelno == local_record.levelno
 
 
 def test_request_shape_and_bundle_hash(http_stub, make_client, monkeypatch, tmp_path):
@@ -682,7 +760,12 @@ def test_refused_connection_is_unavailable(closed_url, make_client, client_modul
     with pytest.raises(CanvasCoreError) as exc:
         make_client(closed_url).call("ping", {}, timeout_seconds=1)
 
-    _assert_client_error(exc.value, "canvas_core_unavailable", closed_url, r"connect|refused")
+    _assert_client_error(
+        exc.value,
+        "canvas_core_unavailable",
+        closed_url,
+        r"ConnectionRefusedError",
+    )
     assert type(exc.value) is client_module.CanvasCoreServiceError
 
 
@@ -692,8 +775,68 @@ def test_reset_connection_is_unavailable(raw_stub, make_client):
     with pytest.raises(CanvasCoreError) as exc:
         make_client(url).call("ping", {}, timeout_seconds=1)
 
-    _assert_client_error(exc.value, "canvas_core_unavailable", url, r"reset|closed|connect")
+    _assert_client_error(exc.value, "canvas_core_unavailable", url, r"connection failed")
     assert len(ports) == 1
+
+
+@pytest.mark.parametrize(
+    "method,args",
+    [pytest.param("call", ("ping", {}), id="call"), pytest.param("warm", (), id="warm")],
+)
+def test_dns_unicode_error_is_unavailable(make_client, client_module, monkeypatch, method, args):
+    url = "http://example.invalid:8790"
+    client = make_client(url)
+    cause = UnicodeError("cannot encode example.invalid")
+
+    def fail_resolution(*args, **kwargs):
+        raise cause
+
+    monkeypatch.setattr(client_module.socket, "getaddrinfo", fail_resolution)
+
+    with pytest.raises(client_module.CanvasCoreServiceError) as exc:
+        getattr(client, method)(*args)
+
+    assert exc.value.__cause__ is cause
+    _assert_client_error(exc.value, "canvas_core_unavailable", url, r"UnicodeError")
+
+
+def test_connection_error_text_is_logged_without_exposing_it(
+    make_client, client_module, monkeypatch, caplog
+):
+    url = "http://example.invalid:8790"
+    marker = "example.invalid certificate mismatch"
+    cause = OSError(marker)
+
+    def fail_connection(*args, **kwargs):
+        raise cause
+
+    monkeypatch.setattr(client_module, "_connect", fail_connection)
+    with caplog.at_level(logging.DEBUG, logger=client_module.__name__):
+        with pytest.raises(client_module.CanvasCoreServiceError) as exc:
+            make_client(url).call("ping", {})
+
+    assert exc.value.__cause__ is cause
+    assert marker not in str(exc.value)
+    _assert_client_error(exc.value, "canvas_core_unavailable", url, r"\bOSError\b")
+    assert marker in _remote_failure_record(caplog, client_module).getMessage()
+
+
+def test_bad_status_line_is_logged_without_exposing_it(
+    raw_stub, make_client, client_module, caplog
+):
+    marker = "garbage-status-line"
+    url, bodies, ports = raw_stub(response=f"{marker}\r\n\r\n".encode())
+
+    with caplog.at_level(logging.DEBUG, logger=client_module.__name__):
+        with pytest.raises(client_module.CanvasCoreServiceError) as exc:
+            make_client(url).call("ping", {}, timeout_seconds=1)
+
+    assert isinstance(exc.value.__cause__, BadStatusLine)
+    assert marker in str(exc.value.__cause__)
+    assert len(bodies) == len(ports) == 1
+    assert marker not in str(exc.value)
+    _assert_client_error(exc.value, "canvas_core_protocol", url, r"BadStatusLine")
+    assert marker in _remote_failure_record(caplog, client_module).getMessage()
 
 
 def test_silent_connection_times_out_after_grace(raw_stub, make_client, client_module, monkeypatch):
@@ -710,6 +853,9 @@ def test_silent_connection_times_out_after_grace(raw_stub, make_client, client_m
     assert 0.35 <= elapsed < 5
     assert len(ports) == len(bodies) == 1
     assert bodies[0]["op"] == "ping"
+    assert isinstance(exc.value.__cause__, TimeoutError)
+    assert str(exc.value.__cause__) not in str(exc.value)
+    assert "(TimeoutError)" in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -758,6 +904,99 @@ def test_malformed_response_is_protocol_error(http_stub, make_client, client_mod
 
 
 # F. Connection lifetime and queue budgets.
+
+
+@pytest.mark.parametrize(
+    "failed_phase,cause,reply,code",
+    [
+        pytest.param("body", BrokenPipeError("broken pipe"), "busy", "canvas_core_busy", id="body"),
+        pytest.param(
+            "headers", ConnectionResetError("reset"), "busy", "canvas_core_busy", id="headers"
+        ),
+        pytest.param(
+            "body", OSError(errno.EPROTOTYPE, "send failed"), "busy", "canvas_core_busy",
+            id="other-send-oserror",
+        ),
+        pytest.param(
+            "body", BrokenPipeError("broken pipe"), "empty", "canvas_core_unavailable",
+            id="no-response",
+        ),
+        pytest.param(
+            "body", BrokenPipeError("broken pipe"), "truncated", "canvas_core_unavailable",
+            id="incomplete-response",
+        ),
+        pytest.param(
+            "body", TimeoutError("send timed out"), "busy", "canvas_core_unavailable",
+            id="send-timeout",
+        ),
+        pytest.param(
+            "body", BrokenPipeError("broken pipe"), "past-deadline", "canvas_core_unavailable",
+            id="expired-deadline",
+        ),
+    ],
+)
+def test_send_failure_handles_early_response_without_resending(
+    tcp_stub, make_client, client_module, monkeypatch, failed_phase, cause, reply, code
+):
+    budget = 0.5
+    body = b'{"id":null,"ok":false,"error":{"code":"canvas_core_busy","message":"Try again"}}'
+    response = (
+        b"HTTP/1.1 429 Too Many Requests\r\n"
+        + f"Content-Length: {len(body)}\r\n\r\n".encode()
+        + body
+    )
+    response_ready = threading.Event()
+    complete = reply in {"busy", "past-deadline"}
+    now = time.monotonic()
+    if reply == "past-deadline":
+        monkeypatch.setattr(client_module, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def handle(connection):
+        with connection.makefile("rb") as stream:
+            stream.readline()
+            parse_headers(stream)
+            if reply != "empty":
+                connection.sendall(response if complete else response[:-1])
+            if not complete:
+                connection.shutdown(socket.SHUT_WR)
+            response_ready.set()
+            if complete:
+                # The Content-Length makes the reply complete while the connection is still open.
+                with suppress(ConnectionResetError):
+                    stream.read(1)
+
+    url, ports = tcp_stub(handle)
+    original_send = HTTPConnection.send
+    send_attempts = []
+
+    def fail_send(connection, data):
+        nonlocal now
+        phase = "headers" if data.startswith(b"POST ") else "body"
+        send_attempts.append(phase)
+        if phase == "headers":
+            original_send(connection, data)
+        if phase == failed_phase:
+            assert response_ready.wait(1), "stub did not finish responding to the request headers"
+            if reply == "past-deadline":
+                now += budget + client_module.RESPONSE_GRACE_SECONDS + 1
+            raise cause
+
+    monkeypatch.setattr(HTTPConnection, "send", fail_send)
+    client = make_client(url)
+    started = time.monotonic()
+    with pytest.raises(client_module.CanvasCoreServiceError) as exc:
+        client.call("ping", {}, timeout_seconds=budget)
+    elapsed = time.monotonic() - started
+
+    assert len(ports) == 1
+    assert send_attempts == (["headers", "body"] if failed_phase == "body" else ["headers"])
+    assert elapsed < 1.5
+    assert exc.value.code == code
+    _assert_no_address(str(exc.value), url)
+    if code == "canvas_core_busy":
+        assert "Try again" in str(exc.value)
+    else:
+        assert exc.value.__cause__ is cause
 
 
 @requires_node
@@ -966,6 +1205,29 @@ async def test_api_starts_and_warns_once_when_service_is_unreachable(
     assert spawns == []
 
 
+async def test_api_remote_warm_warning_includes_connection_cause(
+    api_startup, client_module, monkeypatch, caplog
+):
+    marker = "certificate mismatch for example.invalid"
+    url = "http://example.invalid:8790"
+    app, spawns = api_startup(url, "browser")
+
+    def fail_connection(*args, **kwargs):
+        raise OSError(marker)
+
+    monkeypatch.setattr(client_module, "_connect", fail_connection)
+    async with asyncio.timeout(1):
+        async with app.router.lifespan_context(app):
+            await app.state.canvas_core_warm_task
+
+    [warning] = _canvas_startup_warnings(caplog)
+    assert f"address={url}" in warning
+    assert "code=canvas_core_unavailable" in warning
+    assert "OSError" in warning
+    assert marker in warning
+    assert spawns == []
+
+
 async def test_api_probes_health_in_background_with_browser_executor(
     api_startup, http_stub, caplog
 ):
@@ -1003,6 +1265,8 @@ async def test_api_probes_health_in_background_with_browser_executor(
     [
         pytest.param("http://", "http://", id="missing-host"),
         pytest.param("http://user:pw@127.0.0.1:1", "http://***@127.0.0.1:1", id="userinfo"),
+        pytest.param(EMPTY_LABEL_URL, EMPTY_LABEL_URL, id="empty-label"),
+        pytest.param(LONG_LABEL_URL, LONG_LABEL_URL, id="long-label"),
     ],
 )
 async def test_api_invalid_url_warns_once_without_failing_startup(
@@ -1012,9 +1276,7 @@ async def test_api_invalid_url_warns_once_without_failing_startup(
 
     async with asyncio.timeout(12):
         async with app.router.lifespan_context(app):
-            task = getattr(app.state, "canvas_core_warm_task", None)
-            if task is not None:
-                await task
+            assert getattr(app.state, "canvas_core_warm_task", None) is None
 
     warnings = _canvas_startup_warnings(caplog)
     assert len(warnings) == 1
