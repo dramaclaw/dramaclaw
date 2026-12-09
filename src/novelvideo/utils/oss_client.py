@@ -263,13 +263,7 @@ def _local_md5(local_path: str | Path) -> str:
 
 
 def object_matches_local(key: str, local_path: str | Path) -> bool:
-    """远端对象的内容是否就是本地文件的当前版本。"""
-
-    return _head_if_matches_local(key, local_path) is not None
-
-
-def _head_if_matches_local(key: str, local_path: str | Path):
-    """返回内容与本地文件当前版本一致的远端对象的 head，否则 None。
+    """远端对象的内容是否就是本地文件的当前版本。
 
     ossfs 写回有延迟：本地文件刚被原地覆盖时，OSS 上可能还是旧版本，大小一样、
     Last-Modified 也可能只差一两秒，时间戳判不准。这里直接比内容：优先 OSS 全量
@@ -279,31 +273,31 @@ def _head_if_matches_local(key: str, local_path: str | Path):
     """
     bucket = get_bucket()
     if bucket is None:
-        return None
+        return False
     head_object = getattr(bucket, "head_object", None)
     if not callable(head_object):
-        return None
+        return False
     try:
         local_stat = Path(local_path).stat()
         head = head_object(key)
     except Exception as exc:
         logger.debug("OSS head_object failed key=%s: %s", key, exc)
-        return None
+        return False
     remote_size = _head_content_length(head)
     if remote_size is None or remote_size != int(local_stat.st_size):
-        return None
+        return False
     try:
         remote_crc = _head_crc64(head)
         if remote_crc is not None:
             local_crc = _local_crc64(local_path)
-            return head if local_crc is not None and local_crc == remote_crc else None
+            return local_crc is not None and local_crc == remote_crc
         remote_md5 = _head_plain_md5(head)
         if remote_md5 is not None:
-            return head if _local_md5(local_path) == remote_md5 else None
+            return _local_md5(local_path) == remote_md5
     except OSError as exc:
         logger.debug("cannot checksum %s for OSS comparison: %s", local_path, exc)
-        return None
-    return None
+        return False
+    return False
 
 
 def _static_object_ready(local_path: str | Path, key: str, version_key: int) -> bool:
@@ -389,10 +383,15 @@ _IMAGE_PROCESS_MAX_SOURCE_BYTES = 20 * 1024 * 1024
 _IMAGE_PROCESS_WEBP_QUALITY = 80
 
 # (key, mtime_ns, size) -> ETag of the OSS object confirmed to hold that local
-# version. Only positive results are kept; a mismatch is re-checked next time.
+# version. Only positive results are kept; an unready object is re-checked.
 _variant_source_cache: dict[tuple[str, int, int], str] = {}
 _variant_source_cache_lock = threading.Lock()
 _VARIANT_SOURCE_CACHE_MAX = 4096
+
+# (key, source ETag, max_edge) -> monotonic time after which to try OSS again.
+_variant_failures: dict[tuple[str, str, int], float] = {}
+_variant_failure_lock = threading.Lock()
+_VARIANT_FAILURE_RETRY_SECONDS = 300.0
 
 
 def image_variant_process(max_edge: int) -> str:
@@ -411,14 +410,17 @@ def image_variant_process(max_edge: int) -> str:
 def static_image_source_etag(
     local_path: str | Path, version_key: int, size: int
 ) -> Optional[str]:
-    """ETag of the OSS object whose content is this local file's current version.
+    """ETag of the OSS object that holds this local file's current version.
 
-    A variant is cached for a long time under the local version, so it may only
-    be rendered from an object proven to hold exactly those bytes: ossfs
-    write-back can leave an equal-size older object in OSS that a timestamp
-    check accepts. Compared by checksum (see ``object_matches_local``), which
-    reads the local file once per version and process.
+    Judged from one HEAD, never by reading the source on the request path. The
+    object must have the local size and must not predate the local write:
+    Last-Modified has one-second resolution, so the local mtime is floored, and
+    there is no further tolerance. An equal-size older object left by ossfs
+    write-back lag therefore fails, and the caller redirects instead of caching
+    it under the new version. Clock skew can only make a fresh object look
+    unready, which costs one more redirect.
 
+    Confirmed versions are remembered per process; failures are re-checked.
     Returns ``None`` whenever the caller should fall back to the original.
     """
 
@@ -438,8 +440,21 @@ def static_image_source_etag(
         cached = _variant_source_cache.get(cache_key)
     if cached is not None:
         return cached
-    head = _head_if_matches_local(key, local_path)
-    etag = str(getattr(head, "etag", "") or "").strip('"') if head is not None else ""
+    bucket = get_bucket()
+    head_object = getattr(bucket, "head_object", None) if bucket is not None else None
+    if not callable(head_object):
+        return None
+    try:
+        head = head_object(key)
+    except Exception as exc:
+        logger.debug("OSS head_object failed key=%s: %s", key, type(exc).__name__)
+        return None
+    if _head_content_length(head) != int(size):
+        return None
+    remote_ts = _head_last_modified_ts(head)
+    if remote_ts is None or remote_ts < int(version_key) // 1_000_000_000:
+        return None
+    etag = str(getattr(head, "etag", "") or "").strip().strip('"')
     if not etag:
         return None
     with _variant_source_cache_lock:
@@ -456,6 +471,8 @@ def fetch_static_image_variant(
 
     ``If-Match`` pins the rendering to the object version that was checked, so
     an overwrite landing in between fails instead of serving other bytes.
+    A failure is remembered for a while, so a source OSS cannot process (or a
+    bucket without image processing) costs one round-trip, not one per request.
     Returns ``None`` on any failure so the caller falls back to the original.
     """
 
@@ -465,6 +482,12 @@ def fetch_static_image_variant(
     key = local_path_to_key(local_path)
     if key is None:
         return None
+    failure_key = (key, source_etag, int(max_edge))
+    now = _monotonic()
+    with _variant_failure_lock:
+        retry_at = _variant_failures.get(failure_key)
+        if retry_at is not None and now < retry_at:
+            return None
     try:
         result = bucket.get_object(
             key,
@@ -479,6 +502,10 @@ def fetch_static_image_variant(
             max_edge,
             type(exc).__name__,
         )
+        with _variant_failure_lock:
+            if len(_variant_failures) >= _VARIANT_SOURCE_CACHE_MAX:
+                _variant_failures.clear()
+            _variant_failures[failure_key] = now + _VARIANT_FAILURE_RETRY_SECONDS
         return None
 
 
@@ -503,3 +530,5 @@ def _reset_for_tests() -> None:
         _static_ready_cache.clear()
     with _variant_source_cache_lock:
         _variant_source_cache.clear()
+    with _variant_failure_lock:
+        _variant_failures.clear()

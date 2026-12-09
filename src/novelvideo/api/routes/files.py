@@ -109,9 +109,10 @@ def _oss_variant_response(
     and the browser can key them on the stable ``/static/projects`` URL; a
     signed URL changes every expiry window and defeats both.
 
-    Both the validator and the rendering are bound to the OSS object proven to
-    hold the local file's current bytes, so a stale object left by ossfs
-    write-back can neither be served under the new version nor revalidated.
+    Both the validator and the rendering are bound to the OSS object a HEAD
+    shows to hold the local file's current version, so a stale object left by
+    ossfs write-back can neither be served under the new version nor
+    revalidated. The source is never read here.
     """
 
     try:
