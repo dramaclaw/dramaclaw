@@ -30,8 +30,14 @@ def node(monkeypatch, tmp_path):
         drain=drain, leases=leases, running=False, statuses={}, interrupted=[], revoked=[],
     )
     monkeypatch.setattr(
-        codex_app_server._SharedCodexRuntime, "_socket_accepting",
-        staticmethod(lambda _: state.running),
+        codex_app_server._SharedCodexRuntime, "_probe_socket",
+        staticmethod(
+            lambda _: (
+                codex_app_server._SocketState.READY
+                if state.running
+                else codex_app_server._SocketState.ABSENT
+            )
+        ),
     )
 
     def forbidden(*args, **kwargs):
@@ -122,7 +128,12 @@ def running_node(node):
     def terminate():
         node.running = False
 
-    node.runtime._process = SimpleNamespace(pid=4242, terminate=terminate, wait=lambda **_: None)
+    node.runtime._process = SimpleNamespace(
+        pid=4242,
+        poll=lambda: None if node.running else 0,
+        terminate=terminate,
+        wait=lambda **_: None,
+    )
 
 
 def test_attach_missing_runtime_never_starts_or_leases(node):

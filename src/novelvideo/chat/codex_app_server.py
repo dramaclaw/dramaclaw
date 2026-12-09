@@ -16,10 +16,12 @@ import re
 import sqlite3
 import stat
 import subprocess
+import sys
 import threading
 import time
 import uuid
 from contextlib import contextmanager
+from enum import Enum, auto
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -338,6 +340,20 @@ def _sanitize_legacy_turn_metadata(codex_home: Path) -> int:
     return changed
 
 
+class _SocketState(Enum):
+    READY = auto()
+    ABSENT = auto()
+    UNRESPONSIVE = auto()
+
+
+def _read_runtime_owner(owner_path: Path) -> tuple[int, str]:
+    try:
+        owner = json.loads(owner_path.read_text(encoding="utf-8"))
+        return int(owner.get("pid", 0)), str(owner.get("signature", ""))
+    except (OSError, AttributeError, ValueError, TypeError, OverflowError):
+        return 0, ""
+
+
 class _SharedCodexRuntime:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -347,10 +363,9 @@ class _SharedCodexRuntime:
         self._signature_path: Path | None = None
 
     @staticmethod
-    def _socket_accepting(socket_path: Path) -> bool:
-        if not socket_path.exists():
-            return False
+    def _probe_socket(socket_path: Path) -> _SocketState:
         try:
+            socket_path.stat()
             probe = _connect_local_websocket(
                 socket_path,
                 uri="ws://localhost/rpc",
@@ -359,11 +374,33 @@ class _SharedCodexRuntime:
                 close_timeout=0.2,
                 max_size=_MAX_MESSAGE_BYTES,
             )
-        except (OSError, TimeoutError):
-            return False
+        except (FileNotFoundError, ConnectionRefusedError):
+            return _SocketState.ABSENT
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 10061:  # WSAECONNREFUSED
+                return _SocketState.ABSENT
+            return _SocketState.UNRESPONSIVE
         except Exception:
-            return False
+            return _SocketState.UNRESPONSIVE
         probe.close()
+        return _SocketState.READY
+
+    def _owner_alive(self, socket_path: Path, owner_pid: int) -> bool:
+        process = self._process
+        if process is not None:
+            if process.pid == owner_pid:
+                return process.poll() is None
+            if self._socket_path == socket_path and process.poll() is None:
+                return True
+        if not _pid_alive(owner_pid):
+            return False
+        if sys.platform == "linux":
+            # A peer's exited child may remain a zombie until its worker reaps it.
+            try:
+                info = Path(f"/proc/{owner_pid}/stat").read_text(encoding="utf-8", errors="replace")
+                return not info.rpartition(")")[2].startswith((" Z ", " X "))
+            except OSError:
+                pass
         return True
 
     def ensure(
@@ -412,19 +449,15 @@ class _SharedCodexRuntime:
                     self._signature = None
                     self._socket_path = None
                     self._signature_path = None
-                if self._socket_accepting(socket_path):
+                socket_state = self._probe_socket(socket_path)
+                owner_pid, _ = _read_runtime_owner(owner_path)
+                if socket_state is _SocketState.READY:
                     existing_digest = ""
-                    owner_pid = 0
                     try:
                         existing_digest = signature_path.read_text(
                             encoding="ascii"
                         ).strip()
                     except OSError:
-                        pass
-                    try:
-                        owner = json.loads(owner_path.read_text(encoding="utf-8"))
-                        owner_pid = int(owner.get("pid", 0))
-                    except (OSError, ValueError, TypeError, json.JSONDecodeError):
                         pass
                     local_owns_runtime = (
                         self._process is not None
@@ -442,9 +475,13 @@ class _SharedCodexRuntime:
                         )
                     return socket_path
 
-                # A crashed App Server can leave its socket inode behind. The
-                # process-wide lock above prevents deleting a peer that is still
-                # in the middle of binding the same endpoint.
+                # Codex can keep listening behind this symlink during a failed
+                # handshake. Preserve the rendezvous until both checks say it is stale.
+                if socket_state is not _SocketState.ABSENT or self._owner_alive(
+                    socket_path, owner_pid
+                ):
+                    raise RuntimeError("Codex App Server is temporarily unavailable; retry shortly")
+
                 try:
                     socket_path.unlink(missing_ok=True)
                     signature_path.unlink(missing_ok=True)
@@ -494,7 +531,7 @@ class _SharedCodexRuntime:
 
                 deadline = time.monotonic() + _START_TIMEOUT_SECONDS
                 while time.monotonic() < deadline:
-                    if self._socket_accepting(socket_path):
+                    if self._probe_socket(socket_path) is _SocketState.READY:
                         signature_path.write_text(signature_digest, encoding="ascii")
                         return socket_path
                     if self._process.poll() is not None:
@@ -611,19 +648,17 @@ class _SharedCodexRuntime:
         owner_path: Path,
     ) -> bool:
         """Stop the recorded App Server owner while holding the node lock."""
-        if not self._socket_accepting(socket_path):
+        socket_state = self._probe_socket(socket_path)
+        owner_pid, owner_signature = _read_runtime_owner(owner_path)
+        if socket_state is _SocketState.ABSENT:
+            if self._owner_alive(socket_path, owner_pid):
+                return False
             for path in (socket_path, signature_path, owner_path):
                 path.unlink(missing_ok=True)
             return True
+        if socket_state is not _SocketState.READY:
+            return False
 
-        owner_pid = 0
-        owner_signature = ""
-        try:
-            owner = json.loads(owner_path.read_text(encoding="utf-8"))
-            owner_pid = int(owner.get("pid", 0))
-            owner_signature = str(owner.get("signature", ""))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            pass
         try:
             current_signature = signature_path.read_text(encoding="ascii").strip()
         except OSError:
@@ -646,10 +681,16 @@ class _SharedCodexRuntime:
             except PermissionError:
                 return False
 
+        def stopped() -> bool:
+            return (
+                not self._owner_alive(socket_path, owner_pid)
+                and self._probe_socket(socket_path) is _SocketState.ABSENT
+            )
+
         deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and self._socket_accepting(socket_path):
+        while time.monotonic() < deadline and not stopped():
             time.sleep(0.05)
-        if self._socket_accepting(socket_path):
+        if not stopped() and self._probe_socket(socket_path) is _SocketState.READY:
             try:
                 if local_process is not None and local_process.pid == owner_pid:
                     local_process.kill()
@@ -660,16 +701,12 @@ class _SharedCodexRuntime:
             except PermissionError:
                 return False
             deadline = time.monotonic() + 1
-            while time.monotonic() < deadline and self._socket_accepting(socket_path):
+            while time.monotonic() < deadline and not stopped():
                 time.sleep(0.05)
-        if self._socket_accepting(socket_path):
+        if not stopped():
             return False
 
         if local_process is not None and local_process.pid == owner_pid:
-            try:
-                local_process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
             self._process = None
             self._signature = None
             self._socket_path = None
@@ -854,7 +891,7 @@ def attach_shared_codex(config_or_codex_home) -> Iterator[object]:
         home_raw = str((config.env or {}).get("CODEX_HOME", "") or "").strip()
         codex_home = _resolve_codex_home(Path(home_raw).expanduser() if home_raw else None)
     socket_path, _lock_path, _signature_path = _control_paths(codex_home)
-    if not _SharedCodexRuntime._socket_accepting(socket_path):
+    if _SharedCodexRuntime._probe_socket(socket_path) is not _SocketState.READY:
         raise CodexAppServerNotRunning("Codex app-server is not running")
     client = _UnixSocketCodexClient.create(config, socket_path)
     try:
