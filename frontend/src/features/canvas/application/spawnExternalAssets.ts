@@ -10,7 +10,7 @@ import {
   type CanvasNodeData,
   type CanvasNodeType,
 } from '@/features/canvas/domain/canvasNodes';
-import { isSupportedMediaFile } from '@/features/canvas/application/videoFileTypes';
+import { acceptCanvasMediaFile } from '@/features/canvas/application/canvasUploadValidation';
 import { stashExternalFile } from '@/features/canvas/application/pendingExternalFiles';
 import type { CanvasEventMap } from '@/features/canvas/application/ports';
 
@@ -104,7 +104,7 @@ export function spawnExternalAssetNodes(
   // 非媒体文件必须先在这里挡掉:UploadNode.handleMediaFile 对既非图片、也非
   // 视频/音频的文件是静默 return(没有 else 分支),放进来就会留下一个连着线
   // 却永远空着的 upload 节点。
-  const accepted = files.filter(isSupportedMediaFile);
+  const accepted = files.filter(acceptCanvasMediaFile);
 
   // 短路必须落在 accepted 算出来之后、判断 accepted.length —— 如果改成在过滤
   // 之前判断 files.length,「选中的全是非媒体文件」这种情况会绕开短路、走到底,

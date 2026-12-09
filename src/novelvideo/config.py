@@ -603,6 +603,14 @@ OSS_STATIC_READY_PROBE_ATTEMPTS = int(
 OSS_STATIC_READY_PROBE_DELAY_SECONDS = float(
     os.environ.get("OSS_STATIC_READY_PROBE_DELAY_SECONDS", "0.15")
 )
+# Downscaled image variants (?st_thumb=) are rendered by OSS image processing
+# instead of being decoded in the API process. Only applies with STATIC_VIA_OSS.
+OSS_IMAGE_PROCESS = os.environ.get("OSS_IMAGE_PROCESS", "1") not in {
+    "0",
+    "false",
+    "False",
+    "",
+}
 OSS_PRESIGN_EXPIRES = int(os.environ.get("OSS_PRESIGN_EXPIRES", "900"))
 OSS_STATIC_PRESIGN_EXPIRES = int(os.environ.get("OSS_STATIC_PRESIGN_EXPIRES", "3600"))
 

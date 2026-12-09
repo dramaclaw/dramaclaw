@@ -6693,6 +6693,7 @@
     },
     "upload": {
       "uploadedAlt": "Tài nguyên đã tải lên",
+      "unsupportedHeif": "Hiện chưa hỗ trợ ảnh HEIC/HEIF. Vui lòng tải ảnh JPEG hoặc PNG lên.",
       "hint": "Kéo vào đây hoặc bấm tải lên để thêm ảnh hoặc video",
       "uploadImage": "Tải ảnh lên",
       "uploading": "Đang tải lên",

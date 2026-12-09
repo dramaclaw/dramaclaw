@@ -6819,6 +6819,7 @@
     },
     "upload": {
       "uploadedAlt": "已上传资源",
+      "unsupportedHeif": "暂不支持 HEIC/HEIF 图片，请改用 JPEG 或 PNG 上传。",
       "hint": "拖拽到此或点击右上角上传资源",
       "uploadImage": "上传图片",
       "uploading": "上传中",

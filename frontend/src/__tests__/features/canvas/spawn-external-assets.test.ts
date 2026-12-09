@@ -84,6 +84,17 @@ describe('spawnExternalAssetNodes', () => {
     expect(publish).toHaveBeenCalledOnce();
   });
 
+  it('skips HEIC references before creating connected nodes', () => {
+    const { deps, addEdge, publish } = makeDeps();
+    const heic = makeFile('portrait.HEIC', 'image/heic');
+    const png = makeFile('poster.png', 'image/png');
+
+    expect(spawnExternalAssetNodes(TARGET, [heic, png], deps)).toEqual(['up-0']);
+    expect(addEdge).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+    expect(takeExternalFile('upload-node/external-file', 'up-0')).toBe(png);
+  });
+
   it('.mxf 这类 MIME 为空串的专业容器仍然收下', () => {
     const { deps, addNode } = makeDeps();
 
