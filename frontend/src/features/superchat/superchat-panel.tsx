@@ -14413,19 +14413,9 @@ export function SuperChatPanel({
     const orderedMessages = insertWorkflowDraftCancellationMessages(
       messages, cancelled, t("workflowDraftContinuation.cancelled"),
     );
-    return orderedMessages.flatMap((message): ChatMessage[] => {
-      if (searchQuery && !message.text.toLowerCase().includes(searchQuery)) return [];
-      const uiEvents = message.role === "user" ? messageUiEvents(message) : undefined;
-      if (!uiEvents?.length) return [message];
-      return [message, {
-        id: `${message.id}:ui-events`,
-        role: "assistant",
-        text: "",
-        turnId: message.turnId,
-        timestamp: message.timestamp,
-        uiEvents,
-      }];
-    });
+    return searchQuery
+      ? orderedMessages.filter((message) => message.text.toLowerCase().includes(searchQuery))
+      : orderedMessages;
   }, [activeMessages, cancelledWorkflowDrafts, chat.messages, effectiveFreezoneCanvasId, params.project, searchQuery, t]);
   const activeClarificationEvent = useMemo(
     () => latestPendingAssistantClarificationEventForActiveTurn(visibleMessages, {

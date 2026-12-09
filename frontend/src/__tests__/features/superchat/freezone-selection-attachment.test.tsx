@@ -1152,30 +1152,6 @@ describe("SuperChatPanel Freezone selection attachment state", () => {
     expect(screen.queryByLabelText("上下文用量")).not.toBeInTheDocument();
   });
 
-  it("renders a user row's clarification directly after that row and before the next turn", () => {
-    superChatMocks.messages = [
-      {
-        id: "user-a", role: "user", text: "Plan a video", turnId: "turn-a", timestamp: 100,
-        uiEvents: [{
-          type: "assistant.clarification.request", turn_id: "turn-a", submitted: true,
-          bridge_key: "clarification-a",
-          questions: [{ id: "duration", title: "How long?", options: [{ id: "short", label: "Five seconds" }] }],
-          answers: { duration: { option_ids: ["short"] } },
-        }],
-      },
-      { id: "user-b", role: "user", text: "Next request", turnId: "turn-b", timestamp: 200 },
-      { id: "error-b", role: "assistant", text: "An unrelated error", turnId: "turn-b", timestamp: 210 },
-    ];
-
-    render(<SuperChatPanel variant="freezone" canvasId="canvas-a" />);
-
-    const userRow = screen.getByText("Plan a video").closest("[data-message-id]");
-    const cardRow = screen.getByText("How long?").closest("[data-message-id]");
-    const nextRow = screen.getByText("Next request").closest("[data-message-id]");
-    expect(userRow?.nextElementSibling).toBe(cardRow);
-    expect(cardRow?.nextElementSibling).toBe(nextRow);
-  });
-
   it("hides orphan recovered ui-event assistant messages without a matching user turn", () => {
     superChatMocks.messages = [
       {

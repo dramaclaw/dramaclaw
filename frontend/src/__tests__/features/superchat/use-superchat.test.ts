@@ -7907,110 +7907,90 @@ describe("older chat history pages", () => {
     } finally { hook.unmount(); }
   });
 
-  it("keeps the local user message when partial history brings back the same turn under a different id", async () => {
-    const hook = await setup();
-    try {
-      act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
-      const [localUser] = hook.result.current.messages.slice(-1);
-      const turnId = localUser.turnId!;
-      expect(localUser.id).toBe(`user-${turnId}`);
-      await frame({
-        type: "chat.done", scope, turn_id: turnId,
-        message: { id: "local-turn-assistant", role: "assistant", content: "Local reply" },
-      });
-      expect(hook.result.current.messages).toContainEqual(expect.objectContaining({
-        id: "local-turn-assistant", role: "assistant", turnId,
-      }));
-
-      const [newUser] = turn(4);
-      await frame({
-        type: "scope.changed", scope, history_unavailable: true, busy: false,
-        history: [
-          {
-            id: 57, role: "user", content: "Store prompt", turn_id: turnId,
-            ui_events: [{
-              type: "skill_studio.draft", bridge_key: "draft-key",
-              draft: { skill: { id: "draft-skill" }, recipes: [] },
-            }],
-          },
-          newUser,
-        ],
-      });
-
-      const messages = hook.result.current.messages;
-      const usersForTurn = messages.filter(message => message.role === "user" && message.turnId === turnId);
-      expect(usersForTurn).toHaveLength(1);
-      expect(usersForTurn[0]).toMatchObject({
-        id: localUser.id, text: localUser.text,
-      });
-      expect(messages.find(message => message.id === "local-turn-assistant")).toMatchObject({
-        uiEvents: [{ type: "skill_studio.draft", bridge_key: "draft-key" }],
-      });
-      expect(messages).toContainEqual(expect.objectContaining({ id: newUser.id, turnId: newUser.turn_id }));
-      expect(hook.result.current.error).toBe(i18next.t("chatSnapshot.historyUnavailable"));
-    } finally { hook.unmount(); }
+  const clarification = (key: string) => ({
+    type: "assistant.clarification.request", bridge_key: key, clarification_id: key,
+    questions: [{ id: "q1", question: "Which style?" }],
+  });
+  const partialCards = (turnId: string, keys: string[]) => frame({
+    type: "scope.changed", scope, history_unavailable: true, busy: true, turn_id: turnId,
+    history: [
+      { id: 57, role: "user", turn_id: turnId, content: "Local prompt" },
+      { id: `ui-events:${turnId}`, role: "assistant", turn_id: turnId, content: "",
+        ui_events: keys.map(clarification) },
+    ],
+  });
+  const liveReply = (turnId: string) => frame({
+    type: "chat.item", scope, turn_id: turnId, message_id: "assistant:live",
+    item_id: "msg-live", card: { id: "msg-live", type: "text", text: "Reply" },
   });
 
-  it("keeps a live pending card on the assistant when partial history repeats it on the user row", async () => {
+  it("recovers a missed card on an actionable assistant row and keeps one card after live text", async () => {
     const hook = await setup();
     try {
       act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
       const turnId = hook.result.current.activeTurnId!;
-      const card = {
-        type: "assistant.clarification.request", bridge_key: "live-key",
-        clarification_id: "live-question", questions: [{ id: "q1", question: "Which style?" }],
-      };
-      await frame({ type: "chat.item", scope, turn_id: turnId, message_id: "assistant:live",
-        item_id: "msg-live", card: { id: "msg-live", type: "text", text: "Partial reply" } });
-      await frame({ type: "assistant.clarification.event", scope, turn_id: turnId,
-        bridge_key: card.bridge_key, event: card });
-      const displayed = hook.result.current.messages;
-      const assistant = () => hook.result.current.messages.find(m => m.turnId === turnId && m.role === "assistant");
-      expect(assistant()?.uiEvents).toMatchObject([card]);
-
-      await frame({
-        type: "scope.changed", scope, history_unavailable: true, busy: false,
-        history: [{ id: 57, role: "user", turn_id: turnId, content: "Local prompt", ui_events: [card] }],
-      });
-      const user = hook.result.current.messages.find(m => m.turnId === turnId && m.role === "user");
-      expect(user).toBeDefined();
-      expect(user?.uiEvents ?? []).toHaveLength(0);
-      expect(assistant()?.uiEvents).toMatchObject([card]);
-      expect(hook.result.current.messages).toBe(displayed);
+      const rows = () => hook.result.current.messages.filter(m => m.turnId === turnId);
+      await partialCards(turnId, ["ka"]);
+      expect(rows().filter(m => m.role === "user").map(m => m.id)).toEqual([`user-${turnId}`]);
+      expect(rows().filter(m => m.role === "assistant")).toMatchObject([
+        { id: `ui-events:${turnId}`, uiEvents: [clarification("ka")] },
+      ]);
+      act(() => hook.result.current.updateUiEvent(turnId, () => true,
+        event => ({ ...event as object, submitted: true })));
+      const cards = () => rows().flatMap(m => m.uiEvents ?? []);
+      expect(cards()).toMatchObject([{ bridge_key: "ka", submitted: true }]);
+      await liveReply(turnId);
+      expect(rows()).toContainEqual(expect.objectContaining({ text: "Reply" }));
+      await partialCards(turnId, ["ka"]);
+      expect(rows().filter(m => m.role === "assistant")).toMatchObject([
+        { id: "assistant:live", text: "Reply", uiEvents: [{ bridge_key: "ka", submitted: true }] },
+      ]);
+      expect(cards()).toHaveLength(1);
     } finally { hook.unmount(); }
   });
 
-  it.each(["local turn", "store id"] as const)(
-    "recovers a pending clarification from partial history matching the %s",
-    async (match) => {
-      const hook = await setup();
-      try {
-        if (match === "local turn") {
-          act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
-        }
-        if (match === "store id") await snapshot([turn(3)[0]]);
-        const [user] = hook.result.current.messages.filter(message => message.role === "user").slice(-1);
-        const card = {
-          type: "assistant.clarification.request", bridge_key: "pending-key",
-          clarification_id: "pending-question", questions: [{ id: "q1", question: "Which style?" }],
-        };
-        const partial = {
-          type: "scope.changed", scope, history_unavailable: true, busy: false,
-          history: [{
-            id: match === "local turn" ? 57 : user.id, role: "user", turn_id: user.turnId,
-            content: "Store prompt", ui_events: [card],
-          }],
-        };
-        await frame(partial);
-        const messages = hook.result.current.messages;
-        expect(messages.filter(message => message.role === "user" && message.turnId === user.turnId))
-          .toEqual([expect.objectContaining({ id: user.id, text: user.text, uiEvents: [card] })]);
-        await frame(partial);
-        expect(hook.result.current.messages).toBe(messages);
-        expect(messages.find(message => message.id === user.id)?.uiEvents).toEqual([card]);
-      } finally { hook.unmount(); }
-    },
-  );
+  it("merges partial cards onto the assistant with the matching id when a turn has two replies", async () => {
+    const hook = await setup();
+    try {
+      const [user, first] = turn(3);
+      const second = { ...first, id: "second-reply", content: "Second reply" };
+      await snapshot([user, first, second]);
+      await frame({
+        type: "scope.changed", scope, history_unavailable: true, busy: false,
+        history: [{ ...second, ui_events: [clarification("kb")] }],
+      });
+      const carriers = hook.result.current.messages.filter(m => m.uiEvents?.length);
+      expect(carriers).toMatchObject([{ id: second.id, uiEvents: [clarification("kb")] }]);
+    } finally { hook.unmount(); }
+  });
+
+  it("keeps submitted live cards, their order and array identity on a repeated partial subset", async () => {
+    const hook = await setup();
+    try {
+      act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
+      const turnId = hook.result.current.activeTurnId!;
+      await liveReply(turnId);
+      for (const key of ["ka", "kb"]) {
+        await frame({ type: "assistant.clarification.event", scope, turn_id: turnId,
+          bridge_key: key, event: clarification(key) });
+      }
+      act(() => hook.result.current.updateUiEvent(turnId, () => true,
+        event => ({ ...event as object, submitted: true })));
+      const displayed = hook.result.current.messages;
+      const assistant = () => hook.result.current.messages.find(m => m.turnId === turnId && m.role === "assistant")!;
+      const existing = assistant().uiEvents;
+      await partialCards(turnId, ["kb"]);
+      expect(assistant().uiEvents).toMatchObject([
+        { bridge_key: "ka", submitted: true }, { bridge_key: "kb", submitted: true },
+      ]);
+      expect(assistant().uiEvents).toBe(existing);
+      expect(hook.result.current.messages).toBe(displayed);
+      await partialCards(turnId, ["kb", "kc"]);
+      expect(hook.result.current.messages.flatMap(m => m.uiEvents ?? [])).toMatchObject([
+        { bridge_key: "ka", submitted: true }, { bridge_key: "kb", submitted: true }, clarification("kc"),
+      ]);
+    } finally { hook.unmount(); }
+  });
 
   it("preserves cached replies when a store-only snapshot would fill the cache", async () => {
     const hook = await setup();

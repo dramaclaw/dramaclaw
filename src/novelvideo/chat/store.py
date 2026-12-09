@@ -900,11 +900,12 @@ class ChatStore:
             return
         anchors = {}
         for message in messages:
-            anchors.setdefault((message.get("role"), message.get("turn_id")), message)
+            if message.get("role") == "assistant":
+                anchors.setdefault(message.get("turn_id"), message)
         for turn_id, events in events_by_turn.items():
             if not events:
                 continue
-            target = anchors.get(("assistant", turn_id)) or anchors.get(("user", turn_id))
+            target = anchors.get(turn_id)
             if target is None:
                 created_at = str(events[0].get("created_at") or "")
                 target = {
@@ -921,6 +922,11 @@ class ChatStore:
                      if created_at and str(message.get("created_at") or "") > created_at),
                     len(messages),
                 )
+                # A recovered card follows its prompt even when timestamps disagree.
+                for i in range(len(messages) - 1, index - 1, -1):
+                    if messages[i].get("role") == "user" and messages[i].get("turn_id") == turn_id:
+                        index = i + 1
+                        break
                 messages.insert(index, target)
             if any(event.get("type") == "chat.history_incomplete" for event in events):
                 target["parts_incomplete"] = True

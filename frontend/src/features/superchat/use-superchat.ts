@@ -2140,18 +2140,22 @@ export function useSuperChat({
           if (index < 0 && row.turnId) {
             index = current.findIndex(message => message.role === row.role && message.turnId === row.turnId);
           }
-          const assistantIndex = row.uiEvents?.length && row.turnId
-            ? current.findIndex(message => message.role === "assistant" && message.turnId === row.turnId)
-            : -1;
           if (index < 0) {
-            newRows.push(assistantIndex >= 0 ? { ...row, uiEvents: undefined } : row);
+            newRows.push(row);
+            continue;
           }
-          if (assistantIndex >= 0) index = assistantIndex;
-          if (index < 0 || !row.uiEvents?.length) continue;
           const displayed = updated[index];
-          // Displayed card state takes precedence over stale pending state from the store.
-          const uiEvents = mergeUiEventLists(row.uiEvents, displayed.uiEvents);
-          if (JSON.stringify(uiEvents) === JSON.stringify(displayed.uiEvents)) continue;
+          if (displayed.role !== "assistant" || row.role !== "assistant" || !row.uiEvents?.length) continue;
+          const eventKey = (event: unknown) => uiEventMergeKey(event) ?? JSON.stringify(event);
+          const known = new Set(displayed.uiEvents?.map(eventKey));
+          const additions = row.uiEvents.filter(event => {
+            const key = eventKey(event);
+            if (known.has(key)) return false;
+            known.add(key);
+            return true;
+          });
+          if (!additions.length) continue;
+          const uiEvents = [...(displayed.uiEvents ?? []), ...additions];
           if (updated === current) updated = [...current];
           updated[index] = { ...displayed, uiEvents };
         }
