@@ -7813,7 +7813,8 @@ describe("story approval continuity translations", () => {
 });
 
 describe("older chat history pages", () => {
-  const scope = { kind: "project", id: "history-pages", surface: "director", canvasId: null };
+  const scope = { kind: "project", id: "history-pages", surface: "director", canvasId: null } as const;
+  const cacheKey = `${MESSAGE_CACHE_PREFIX}${scopeSessionKeyForTest(scope)}`;
   const turn = (number: number) => ["user", "assistant"].map((role, index) => ({
     id: `turn-${number}-${role}`,
     role,
@@ -7873,6 +7874,77 @@ describe("older chat history pages", () => {
     vi.stubGlobal("WebSocket", TestSocket);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("keeps existing replies and only adds new rows until an authoritative snapshot arrives", async () => {
+    const hook = await setup();
+    try {
+      const [knownUser] = turn(3);
+      const [newUser, errorRow] = turn(4);
+      await frame({
+        type: "scope.changed", scope, history_unavailable: true, before: null, has_more: false,
+        busy: true, turn_id: "turn-4",
+        history: [{ ...knownUser, content: "Duplicate row" }, newUser, { ...errorRow, chat_error: true }],
+      });
+      expect(hook.result.current.messages.map(message => [message.id, message.text])).toEqual([
+        ["turn-3-user", "Turn 3 user"], ["turn-3-assistant", "Turn 3 assistant"],
+        ["turn-4-user", "Turn 4 user"], ["turn-4-assistant", "Turn 4 assistant"],
+      ]);
+      expect(JSON.parse(localStorage.getItem(cacheKey)!).messages).toContainEqual(
+        expect.objectContaining({ id: "turn-3-assistant", text: "Turn 3 assistant" }),
+      );
+      expect(hook.result.current.hasOlderHistory).toBe(true);
+      expect(hook.result.current.busy).toBe(true);
+      expect(hook.result.current.activeTurnId).toBe("turn-4");
+      expect(hook.result.current.error).toBe(i18next.t("chatSnapshot.historyUnavailable"));
+
+      await snapshot(turn(4).map(message => ({ ...message, content: `Recovered ${message.id}` })), null, false);
+      expect(hook.result.current.messages.map(message => message.text)).toEqual([
+        "Recovered turn-4-user", "Recovered turn-4-assistant",
+      ]);
+      expect(hook.result.current.busy).toBe(false);
+      expect(hook.result.current.activeTurnId).toBeNull();
+      expect(hook.result.current.error).toBeNull();
+    } finally { hook.unmount(); }
+  });
+
+  it("preserves cached replies when a store-only snapshot would fill the cache", async () => {
+    const hook = await setup();
+    try {
+      const history = Array.from({ length: 51 }, (_, index) => turn(index + 4)[0]);
+      await frame({ type: "scope.changed", scope, history, history_unavailable: true, busy: false });
+      expect(JSON.parse(localStorage.getItem(cacheKey)!).messages).toContainEqual(
+        expect.objectContaining({ id: "turn-3-assistant", text: "Turn 3 assistant" }),
+      );
+    } finally { hook.unmount(); }
+  });
+
+  it("keeps the older cursor retryable when a store-only page reports no more history", async () => {
+    const hook = await setup();
+    try {
+      act(() => { hook.result.current.loadOlderHistory(); });
+      const [olderUser] = turn(2);
+      const [knownUser] = turn(3);
+      await frame({
+        type: "history.page", scope, history_unavailable: true, before: null, has_more: false,
+        history: [olderUser, { ...knownUser, content: "Duplicate row" }],
+      });
+      expect(hook.result.current.messages.map(message => message.text)).toEqual([
+        "Turn 2 user", "Turn 3 user", "Turn 3 assistant",
+      ]);
+      expect(hook.result.current.hasOlderHistory).toBe(true);
+      expect(hook.result.current.loadingOlderHistory).toBe(false);
+      expect(hook.result.current.error).toBe(i18next.t("chatSnapshot.historyUnavailable"));
+      act(() => { hook.result.current.loadOlderHistory(); });
+      expect(sent).toEqual([
+        { type: "scope.set", scope, history_before: "c3" },
+        { type: "scope.set", scope, history_before: "c3" },
+      ]);
+      await page(turn(2), null, false);
+      expect(hook.result.current.messages.map(message => message.id)).toEqual(allIds.slice(2, 6));
+      expect(hook.result.current.hasOlderHistory).toBe(false);
+      expect(hook.result.current.error).toBeNull();
+    } finally { hook.unmount(); }
+  });
 
   it("P1 loads older pages once per request and stops at an empty final page", async () => {
     const hook = await setup();

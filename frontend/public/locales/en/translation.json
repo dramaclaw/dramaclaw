@@ -1,6 +1,7 @@
 {
   "chatSnapshot": {
     "historyIncomplete": "Some history in this conversation is too large to load fully. Message text is still available. Please ask an administrator to compact the history.",
+    "historyUnavailable": "Assistant history is temporarily unavailable. Your locally displayed conversation has been preserved. Once the assistant is available again, the conversation will be filled in when you reopen it or send your next message.",
     "ceHistory": {
       "title": "Some chat history could not be fully loaded",
       "description": "This conversation has large or invalid history records, so some reasoning and tool records were not loaded. Message text is still available. This does not mean a model call failed.",

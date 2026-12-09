@@ -84,6 +84,7 @@ export const SUPERCHAT_CANVAS_COMMAND_EVENT = "superchat/canvas-command";
 export const SUPERCHAT_CANVAS_CONTEXT_REQUEST_EVENT = "superchat/canvas-context-request";
 const MESSAGE_CACHE_PREFIX = SUPERCHAT_MESSAGE_CACHE_PREFIX;
 const MESSAGE_CACHE_LIMIT = 50;
+const HISTORY_UNAVAILABLE_NOTICE = Symbol("historyUnavailable");
 // Refresh-recovery caches are best-effort; expire abandoned scopes so their
 // blobs (one per conversation) can't accumulate forever and exhaust the quota.
 const MESSAGE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1849,7 +1850,7 @@ export function useSuperChat({
   });
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | typeof HISTORY_UNAVAILABLE_NOTICE | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(() => initialScopeSnapshot.cachedMessages);
   const desiredScopeRef = useRef(desiredScope);
   const [historyReady, setHistoryReady] = useState(false);
@@ -2129,6 +2130,18 @@ export function useSuperChat({
       return text?.trim() ? text : undefined;
     };
 
+    const showPartialHistory = (history: ChatMessage[]) => {
+      setError(HISTORY_UNAVAILABLE_NOTICE);
+      setMessages((current) => {
+        const currentIds = new Set(current.map(message => message.id));
+        const newRows = history.filter(message => !currentIds.has(message.id));
+        if (newRows.length === 0) return current;
+        // Store-only rows can crowd existing assistant replies out of the bounded cache.
+        skipNextCacheSaveRef.current = true;
+        return sortMessages([...current, ...newRows]);
+      });
+    };
+
     switch (frame.type) {
       case "scope.changed": {
         setConnected(true);
@@ -2143,31 +2156,35 @@ export function useSuperChat({
           Array.isArray(frame.history) ? frame.history : [],
           frameScope ?? desiredScopeRef.current,
         );
-        if (!isCeRuntime() && history.some(message => (message.raw as Record<string, unknown> | undefined)?.parts_incomplete)) {
-          setError(i18next.t("chatSnapshot.historyIncomplete"));
-        }
-        if (frame.has_more !== true) {
-          olderHistoryRef.current = [];
-          historyBeforeRef.current = null;
-          setHasOlderHistory(false);
-        } else if (olderHistoryRef.current.length === 0) {
-          historyBeforeRef.current = typeof frame.before === "string" ? frame.before : null;
-          setHasOlderHistory(Boolean(historyBeforeRef.current));
-        } else {
-          const historyIds = new Set(history.map(message => message.id));
-          olderHistoryRef.current.push(...lastSnapshotRef.current.filter(message => !historyIds.has(message.id)));
-        }
-        lastSnapshotRef.current = history;
-        const combinedHistory = sortMessages(dedupeMessagesById([...olderHistoryRef.current, ...history]));
         const currentMessages = messagesRef.current;
-        const protectedTurnId = activeTurnIdRef.current ?? recentlyCompletedTurnIdRef.current;
-        setMessages((current) => {
-          const preserveRemoteBusy = frame.busy === true
-            && (currentTurnIsLive(protectedTurnId, current) || liveOnConnection(protectedTurnId));
-          const merged = mergeHistorySnapshot(current, combinedHistory, protectedTurnId, preserveRemoteBusy);
-          saveCachedMessages(scopeKey, merged);
-          return merged;
-        });
+        if (frame.history_unavailable === true) {
+          showPartialHistory(history);
+        } else {
+          if (!isCeRuntime() && history.some(message => (message.raw as Record<string, unknown> | undefined)?.parts_incomplete)) {
+            setError(i18next.t("chatSnapshot.historyIncomplete"));
+          }
+          if (frame.has_more !== true) {
+            olderHistoryRef.current = [];
+            historyBeforeRef.current = null;
+            setHasOlderHistory(false);
+          } else if (olderHistoryRef.current.length === 0) {
+            historyBeforeRef.current = typeof frame.before === "string" ? frame.before : null;
+            setHasOlderHistory(Boolean(historyBeforeRef.current));
+          } else {
+            const historyIds = new Set(history.map(message => message.id));
+            olderHistoryRef.current.push(...lastSnapshotRef.current.filter(message => !historyIds.has(message.id)));
+          }
+          lastSnapshotRef.current = history;
+          const combinedHistory = sortMessages(dedupeMessagesById([...olderHistoryRef.current, ...history]));
+          const protectedTurnId = activeTurnIdRef.current ?? recentlyCompletedTurnIdRef.current;
+          setMessages((current) => {
+            const preserveRemoteBusy = frame.busy === true
+              && (currentTurnIsLive(protectedTurnId, current) || liveOnConnection(protectedTurnId));
+            const merged = mergeHistorySnapshot(current, combinedHistory, protectedTurnId, preserveRemoteBusy);
+            saveCachedMessages(scopeKey, merged);
+            return merged;
+          });
+        }
         const activeTurnId = activeTurnIdRef.current;
         // A partial reply makes the turn look settled to currentTurnIsLive; a turn still
         // streaming on this connection stays active while the server reports busy.
@@ -2197,10 +2214,15 @@ export function useSuperChat({
           Array.isArray(frame.history) ? frame.history : [],
           frameScope ?? desiredScopeRef.current,
         );
-        olderHistoryRef.current = sortMessages(dedupeMessagesById([...page, ...olderHistoryRef.current]));
-        setMessages(current => sortMessages(dedupeMessagesById([...page, ...current])));
-        historyBeforeRef.current = typeof frame.before === "string" ? frame.before : null;
-        setHasOlderHistory(frame.has_more === true && Boolean(historyBeforeRef.current));
+        if (frame.history_unavailable === true) {
+          showPartialHistory(page);
+        } else {
+          olderHistoryRef.current = sortMessages(dedupeMessagesById([...page, ...olderHistoryRef.current]));
+          setMessages(current => sortMessages(dedupeMessagesById([...page, ...current])));
+          historyBeforeRef.current = typeof frame.before === "string" ? frame.before : null;
+          setHasOlderHistory(frame.has_more === true && Boolean(historyBeforeRef.current));
+          setError(current => current === HISTORY_UNAVAILABLE_NOTICE ? null : current);
+        }
         loadingOlderRef.current = false;
         setLoadingOlderHistory(false);
         break;
@@ -3053,7 +3075,7 @@ export function useSuperChat({
     busy,
     connected,
     connecting,
-    error,
+    error: error === HISTORY_UNAVAILABLE_NOTICE ? i18next.t("chatSnapshot.historyUnavailable") : error,
     historyIncomplete: isCeRuntime() && messages.some(
       message => (message.raw as Record<string, unknown> | undefined)?.parts_incomplete === true,
     ),

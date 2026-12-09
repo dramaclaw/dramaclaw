@@ -87,6 +87,10 @@ async def no_codex(before):
     return None
 
 
+async def unavailable_codex(before):
+    raise CodexHistoryUnavailable("private diagnostic text")
+
+
 @pytest.mark.asyncio
 async def test_merge(history_page, chat, caplog):
     append(chat, "user", "user1", turn_id="business-0001")
@@ -214,11 +218,8 @@ async def test_codex_unavailable(history_page, chat, caplog):
     append(chat, "assistant", "old", turn_id="business-0001",
            idempotency_key="assistant:business-0001")
 
-    async def unavailable(before):
-        raise CodexHistoryUnavailable("private diagnostic text")
-
     with caplog.at_level(logging.INFO, logger="novelvideo.chat.history_page"):
-        page = await read_page(history_page, chat, unavailable)
+        page = await read_page(history_page, chat, unavailable_codex)
     assert [(m["role"], m["content"]) for m in page.history] == [
         ("user", "hello"), ("assistant", "old"),
     ]
@@ -228,6 +229,37 @@ async def test_codex_unavailable(history_page, chat, caplog):
     assert "scope=home" in warnings[0].message
     assert "private diagnostic text" not in caplog.text
     assert "hello" not in caplog.text
+    assert page.codex_unavailable is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [False, True], ids=["unavailable", "available"])
+async def test_history_cards_stay_in_their_turn(history_page, chat, available):
+    store, scope = chat
+    user_ids = append_turns(chat, 5)
+    error = append(chat, "assistant", "error-0005", turn_id="business-0005",
+                   metadata={"chat_error": True})
+    for index in (3, 4):
+        store.append_ui_event(USER, scope, f"business-{index:04d}", {
+            "type": "assistant.clarification.request", "submitted": True,
+            "clarification_id": f"question-{index}",
+        })
+
+    read = codex_reader(5) if available else unavailable_codex
+    page = await read_page(history_page, chat, read)
+    messages = {message["id"]: message for message in page.history}
+    assert not messages[error["id"]].get("ui_events")
+    assert {
+        message["id"]: [(message["turn_id"], event["turn_id"], event["clarification_id"])
+                        for event in message["ui_events"]]
+        for message in page.history if message.get("ui_events")
+    } == {
+        (f"assistant:turn-{index:04d}" if available else user_ids[index - 1]): [
+            (f"business-{index:04d}", f"business-{index:04d}", f"question-{index}"),
+        ]
+        for index in (3, 4)
+    }
+    assert page.codex_unavailable is (not available)
 
 
 @pytest.mark.asyncio

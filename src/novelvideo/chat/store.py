@@ -896,66 +896,38 @@ class ChatStore:
         messages: list[dict[str, Any]],
         events_by_turn: dict[str, list[dict[str, Any]]],
     ) -> None:
-        if not messages or not events_by_turn:
+        if not events_by_turn:
             return
+        anchors = {}
+        for message in messages:
+            anchors.setdefault((message.get("role"), message.get("turn_id")), message)
         for turn_id, events in events_by_turn.items():
             if not events:
                 continue
-            target_index: int | None = None
-            for index, message in enumerate(messages):
-                if message.get("role") == "assistant" and message.get("turn_id") == turn_id:
-                    target_index = index
-                    break
-            if target_index is None:
-                user_index = next(
-                    (
-                        index
-                        for index, message in enumerate(messages)
-                        if message.get("role") == "user" and message.get("turn_id") == turn_id
-                    ),
-                    None,
+            target = anchors.get(("assistant", turn_id)) or anchors.get(("user", turn_id))
+            if target is None:
+                created_at = str(events[0].get("created_at") or "")
+                target = {
+                    "id": f"ui-events:{turn_id}",
+                    "role": "assistant",
+                    "content": "",
+                    "media": [],
+                    "attachments": [],
+                    "turn_id": turn_id,
+                    "created_at": created_at,
+                }
+                index = next(
+                    (i for i, message in enumerate(messages)
+                     if created_at and str(message.get("created_at") or "") > created_at),
+                    len(messages),
                 )
-                if user_index is not None:
-                    for index in range(user_index + 1, len(messages)):
-                        if messages[index].get("role") == "assistant":
-                            target_index = index
-                            break
-                    if target_index is None:
-                        target_index = user_index
-            if target_index is None:
-                # Some tool-only turns do not produce an assistant message, for example
-                # when Hermes returns no natural-language content after a canvas approval.
-                # Keep the UI events visible by anchoring them to the user message for
-                # that turn; the frontend expands tool_activity events beside it.
-                target_index = next(
-                    (
-                        index
-                        for index, message in enumerate(messages)
-                        if message.get("role") == "user" and message.get("turn_id") == turn_id
-                    ),
-                    None,
-                )
-            if target_index is None:
-                first_event = events[0]
-                messages.append(
-                    {
-                        "id": f"ui-events:{turn_id}",
-                        "role": "assistant",
-                        "content": "",
-                        "media": [],
-                        "attachments": [],
-                        "turn_id": turn_id,
-                        "created_at": str(first_event.get("created_at") or ""),
-                        "ui_events": [],
-                    }
-                )
-                target_index = len(messages) - 1
+                messages.insert(index, target)
             if any(event.get("type") == "chat.history_incomplete" for event in events):
-                messages[target_index]["parts_incomplete"] = True
-            existing = messages[target_index].get("ui_events")
+                target["parts_incomplete"] = True
+            existing = target.get("ui_events")
             if not isinstance(existing, list):
                 existing = []
-            messages[target_index]["ui_events"] = [*existing, *events]
+            target["ui_events"] = [*existing, *events]
 
     def list_messages(
         self,

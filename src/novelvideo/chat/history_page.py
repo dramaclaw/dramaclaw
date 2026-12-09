@@ -23,6 +23,7 @@ class HistoryPage:
     history: list[dict]
     before: str | None
     has_more: bool
+    codex_unavailable: bool = False
 
 
 def _decode_before(before: str | None) -> tuple[str | None, int | None, bool]:
@@ -77,10 +78,12 @@ async def read_history_page(
     started = time.monotonic()
     codex_before, upper_id, codex_done = _decode_before(before)
     page = None
+    codex_unavailable = False
     if not codex_done:
         try:
             page = await read_codex(codex_before)
         except CodexHistoryUnavailable:
+            codex_unavailable = True
             logger.warning("Codex history unavailable scope=%s", store_scope.kind)
     messages = [dict(message, media=extract_media(message["content"]))
                 for message in page.messages] if page is not None else []
@@ -114,7 +117,9 @@ async def read_history_page(
         max_bytes=UI_EVENTS_PAGE_MAX_BYTES,
     )
     ChatStore._attach_ui_events_to_messages(history, events)
-    result = HistoryPage(history, next_before, next_before is not None)
+    result = HistoryPage(
+        history, next_before, next_before is not None, codex_unavailable=codex_unavailable,
+    )
     logger.info(
         "History page scope=%s codex=%s store=%s overflow=%s has_more=%s elapsed_ms=%.1f",
         store_scope.kind, len(messages), len(rows), overflow, result.has_more,
