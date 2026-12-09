@@ -989,3 +989,30 @@ def test_module_process_sigterm_with_active_metrics_scrapes():
             scraping.result(timeout=6)
             running.result(timeout=1)
         assert scraped_before_terminate, "no metrics scrape succeeded before SIGTERM"
+
+
+def test_simultaneous_connections_are_all_accepted(start_server):
+    from collections import Counter
+
+    server = start_server(SLOTS=2, MAX_QUEUED=500)
+    address = server.server_address
+    callers = 200
+    barrier = threading.Barrier(callers)
+    body = json.dumps(call_body("ping", timeout_ms=10000))
+
+    def ping(_):
+        barrier.wait(timeout=3)
+        connection = HTTPConnection(*address, timeout=10)
+        try:
+            connection.request("POST", "/v1/call", body)
+            with connection.getresponse() as response:
+                return response.status, json.load(response)["ok"]
+        except OSError as exc:
+            return type(exc).__name__
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=callers) as executor:
+        outcomes = Counter(executor.map(ping, range(callers)))
+
+    assert outcomes == {(200, True): callers}, outcomes

@@ -31,6 +31,7 @@ from novelvideo.freezone.canvas_core_pool import (
 
 PROTOCOL_VERSION = 1
 REQUEST_READ_TIMEOUT_SECONDS = 10
+LISTEN_BACKLOG = 128
 HEALTH_FRESH_SECONDS = 30
 HEALTH_PING_TIMEOUT_SECONDS = 2
 MAX_TIMEOUT_MS = 600000
@@ -198,6 +199,7 @@ def bundle_sha256(path: str | Path) -> str | None:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = LISTEN_BACKLOG
 
     def __init__(self, config: Config, bundle_path: Path) -> None:
         self.bundle_sha256 = bundle_sha256(bundle_path)
