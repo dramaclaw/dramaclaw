@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import wave
 
 import pytest
+
+from novelvideo.project_config import save_project_config_in_state_dir
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -195,6 +197,7 @@ def m04_client_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     runtime_dir = tmp_path / "runtime" / "alice" / _PROJECT
     for path in (project_dir, state_dir, runtime_dir):
         path.mkdir(parents=True, exist_ok=True)
+    save_project_config_in_state_dir(state_dir, knowledge_pipeline="structured_v1")
     (project_dir / "novel.txt").write_text("测试原文", encoding="utf-8")
     store.project_dir = str(project_dir)
     store.state_dir = str(state_dir)

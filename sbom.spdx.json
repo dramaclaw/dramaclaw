@@ -7,7 +7,7 @@
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://supertale.local/spdx/supertale-ce/0b06cc5096117ac5",
+  "documentNamespace": "https://supertale.local/spdx/supertale-ce/cb33cbc373177121",
   "name": "supertale-ce-p0b-sbom",
   "packages": [
     {
@@ -789,6 +789,16 @@
       "licenseDeclared": "MIT",
       "name": "logfire-api",
       "versionInfo": "4.37.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-lupa",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "lupa",
+      "versionInfo": "2.8"
     },
     {
       "SPDXID": "SPDXRef-Package-lxml",
@@ -2364,6 +2374,11 @@
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-logfire-api",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-lupa",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },

@@ -92,7 +92,7 @@ dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-xdist>=3.5.0",
-    "fakeredis>=2.20.0",
+    "fakeredis[lua]>=2.20.0",
     "respx>=0.22.0",
     "ruff==0.15.20",
     "playwright>=1.58.0",
@@ -163,6 +163,7 @@ select = ["E4", "E7", "E9", "F"]
 "tests/test_wysiwyg_neo4j.py" = ["F401"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "-m 'not ee and not e2e'"

@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from novelvideo.project_config import save_project_config_in_state_dir
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -209,6 +211,7 @@ def m03_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     store = _M03Store(tmp_path)
     ctx = SimpleNamespace(project_id="proj_m03", output_dir=tmp_path, state_dir=tmp_path / "state")
+    save_project_config_in_state_dir(ctx.state_dir, knowledge_pipeline="structured_v1")
 
     async def resolve_project_scope(project: str, user: dict, *, required_role: str = "viewer"):
         return ProjectResolution(
