@@ -4033,6 +4033,7 @@ tests/test_chat_runtime_history.py,Elastic-2.0,2026 SuperTale contributors,REUSE
 tests/test_chat_scope_payload.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_chat_service_user_agent_scope.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_chat_session_registry.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+tests/test_chat_store.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_chat_timeout_diagnostics.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_chat_turn_images.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_chat_ws_close_reason_log.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
