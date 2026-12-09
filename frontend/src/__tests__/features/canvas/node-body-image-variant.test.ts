@@ -204,13 +204,22 @@ describe("按显示尺寸 x zoom x DPR 挑档", () => {
     expect(nodeBodyRequiredEdge({ width: 580, height: 326 }, Number.NaN, 0)).toBe(580);
   });
 
-  it("pickMediaVariant 只保留 thumb，超过 320px 就回原图", () => {
+  it("pickMediaVariant 挑盖得住的最小一档", () => {
     expect(pickMediaVariant(315)).toBe("thumb");
     expect(pickMediaVariant(320)).toBe("thumb");
-    expect(pickMediaVariant(321)).toBeNull();
-    expect(pickMediaVariant(630)).toBeNull();
-    expect(pickMediaVariant(1160)).toBeNull();
-    expect(pickMediaVariant(1280)).toBeNull();
+    expect(pickMediaVariant(321)).toBe("thumb2x");
+    expect(pickMediaVariant(630)).toBe("thumb2x");
+    expect(pickMediaVariant(1160)).toBe("card");
+    expect(pickMediaVariant(1280)).toBe("card");
+  });
+
+  // issue #1055：40% 缩放、2x 屏、580px 默认节点要 464 设备像素，过去直接回原图。
+  it("40% 缩放的默认节点在 Retina 上拿 640 副本，不再拿原图", () => {
+    const required = nodeBodyRequiredEdge({ width: 580, height: 326 }, 0.4, 2);
+    expect(nodeBodyImageSrc(URL, BIG, { requiredEdge: required })).toMatchObject({
+      downscaled: true,
+      maxEdge: 640,
+    });
   });
 
   // 放大糊是唯一不能接受的结果：宁可付原图的解码，也不给一张要放大 2.5 倍的副本。
@@ -230,15 +239,15 @@ describe("按显示尺寸 x zoom x DPR 挑档", () => {
     });
   });
 
-  it("默认尺寸的节点在 Retina 上直接使用原图", () => {
+  it("默认尺寸的节点在 Retina 上 100% 缩放拿 1280 副本", () => {
     const required = nodeBodyRequiredEdge({ width: 580, height: 326 }, 1, 2);
-    expect(nodeBodyImageSrc(URL, BIG, { requiredEdge: required }).src).toBe(URL);
+    expect(nodeBodyImageSrc(URL, BIG, { requiredEdge: required }).maxEdge).toBe(1280);
   });
 
-  it("LOD 外壳只有 1x 尺寸落在 thumb 预算内", () => {
+  it("LOD 外壳 1x 落在 thumb，2x 落在 thumb2x", () => {
     const shell = { width: 900, height: 900 };
     expect(pickMediaVariant(nodeBodyRequiredEdge(shell, 0.35, 1))).toBe("thumb");
-    expect(pickMediaVariant(nodeBodyRequiredEdge(shell, 0.35, 2))).toBeNull();
+    expect(pickMediaVariant(nodeBodyRequiredEdge(shell, 0.35, 2))).toBe("thumb2x");
   });
 
   it("挑到的那一档不比源图小时仍然回原图", () => {

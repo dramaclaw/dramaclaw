@@ -365,6 +365,150 @@ def maybe_presign_static(local_path: str | Path, version_key: int) -> Optional[s
     )
 
 
+def static_oss_configured() -> bool:
+    """Whether project static media is stored in and delivered from OSS.
+
+    Decided by configuration, not by whether the client came up: a deployment
+    configured for OSS keeps its media on an ossfs mount, so a failed client
+    must not push it onto local image decoding.
+    """
+
+    from novelvideo import config
+
+    return bool(getattr(config, "STATIC_VIA_OSS", False))
+
+
+# OSS image processing rejects sources above 20MB; skip the round-trip for those.
+_IMAGE_PROCESS_MAX_SOURCE_BYTES = 20 * 1024 * 1024
+_IMAGE_PROCESS_WEBP_QUALITY = 80
+
+# (key, mtime_ns, size) -> ETag of the OSS object confirmed to hold that local
+# version. Only positive results are kept; an unready object is re-checked.
+_variant_source_cache: dict[tuple[str, int, int], str] = {}
+_variant_source_cache_lock = threading.Lock()
+_VARIANT_SOURCE_CACHE_MAX = 4096
+
+# (key, source ETag, max_edge) -> monotonic time after which to try OSS again.
+_variant_failures: dict[tuple[str, str, int], float] = {}
+_variant_failure_lock = threading.Lock()
+_VARIANT_FAILURE_RETRY_SECONDS = 300.0
+
+
+def image_variant_process(max_edge: int) -> str:
+    """The x-oss-process rule for a WebP copy whose longest edge is ``max_edge``.
+
+    ``auto-orient`` matches what the browser shows for EXIF-rotated photos, and
+    ``m_lfit`` never upscales a source that is already smaller.
+    """
+
+    return (
+        f"image/auto-orient,1/resize,l_{int(max_edge)},m_lfit"
+        f"/format,webp/quality,q_{_IMAGE_PROCESS_WEBP_QUALITY}"
+    )
+
+
+def static_image_source_etag(
+    local_path: str | Path, version_key: int, size: int
+) -> Optional[str]:
+    """ETag of the OSS object that holds this local file's current version.
+
+    Judged from one HEAD, never by reading the source on the request path. The
+    object must have the local size and must not predate the local write:
+    Last-Modified has one-second resolution, so the local mtime is floored, and
+    there is no further tolerance. An equal-size older object left by ossfs
+    write-back lag therefore fails, and the caller redirects instead of caching
+    it under the new version. Clock skew can only make a fresh object look
+    unready, which costs one more redirect.
+
+    Confirmed versions are remembered per process; failures are re-checked.
+    Returns ``None`` whenever the caller should fall back to the original.
+    """
+
+    from novelvideo import config
+
+    if not getattr(config, "OSS_IMAGE_PROCESS", False):
+        return None
+    if not static_oss_configured():
+        return None
+    if int(size) > _IMAGE_PROCESS_MAX_SOURCE_BYTES:
+        return None
+    key = local_path_to_key(local_path)
+    if key is None:
+        return None
+    cache_key = (key, int(version_key), int(size))
+    with _variant_source_cache_lock:
+        cached = _variant_source_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    bucket = get_bucket()
+    head_object = getattr(bucket, "head_object", None) if bucket is not None else None
+    if not callable(head_object):
+        return None
+    try:
+        head = head_object(key)
+    except Exception as exc:
+        logger.debug("OSS head_object failed key=%s: %s", key, type(exc).__name__)
+        return None
+    if _head_content_length(head) != int(size):
+        return None
+    remote_ts = _head_last_modified_ts(head)
+    if remote_ts is None or remote_ts < int(version_key) // 1_000_000_000:
+        return None
+    etag = str(getattr(head, "etag", "") or "").strip().strip('"')
+    if not etag:
+        return None
+    with _variant_source_cache_lock:
+        if len(_variant_source_cache) >= _VARIANT_SOURCE_CACHE_MAX:
+            _variant_source_cache.clear()
+        _variant_source_cache[cache_key] = etag
+    return etag
+
+
+def fetch_static_image_variant(
+    local_path: str | Path, source_etag: str, max_edge: int
+) -> Optional[bytes]:
+    """Fetch a downscaled WebP rendered by OSS from exactly ``source_etag``.
+
+    ``If-Match`` pins the rendering to the object version that was checked, so
+    an overwrite landing in between fails instead of serving other bytes.
+    A failure is remembered for a while, so a source OSS cannot process (or a
+    bucket without image processing) costs one round-trip, not one per request.
+    Returns ``None`` on any failure so the caller falls back to the original.
+    """
+
+    bucket = get_bucket()
+    if bucket is None:
+        return None
+    key = local_path_to_key(local_path)
+    if key is None:
+        return None
+    failure_key = (key, source_etag, int(max_edge))
+    now = _monotonic()
+    with _variant_failure_lock:
+        retry_at = _variant_failures.get(failure_key)
+        if retry_at is not None and now < retry_at:
+            return None
+    try:
+        result = bucket.get_object(
+            key,
+            process=image_variant_process(max_edge),
+            headers={"If-Match": f'"{source_etag}"'},
+        )
+        return result.read()
+    except Exception as exc:
+        logger.warning(
+            "OSS image process failed key=%s max_edge=%s: %s",
+            key,
+            max_edge,
+            type(exc).__name__,
+        )
+        with _variant_failure_lock:
+            if len(_variant_failures) >= _VARIANT_SOURCE_CACHE_MAX:
+                _variant_failures.clear()
+            _variant_failures[failure_key] = now + _VARIANT_FAILURE_RETRY_SECONDS
+        return None
+
+
 def maybe_presign_download(local_path: str | Path) -> Optional[str]:
     from novelvideo import config
 
@@ -384,3 +528,7 @@ def _reset_for_tests() -> None:
         _presign_cache.clear()
     with _static_ready_cache_lock:
         _static_ready_cache.clear()
+    with _variant_source_cache_lock:
+        _variant_source_cache.clear()
+    with _variant_failure_lock:
+        _variant_failures.clear()

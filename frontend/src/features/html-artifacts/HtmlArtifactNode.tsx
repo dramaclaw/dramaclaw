@@ -136,7 +136,8 @@ export const HtmlArtifactNode=memo(function HtmlArtifactNode({id,data,selected}:
   useEffect(() => {
     if (!isGenerating) setHistoryPreviewVersion(null);
   }, [isGenerating]);
-  const mediaVariant=useNodeBodyVariant({width:384,height:224});
+  // The HTML preview endpoint only builds the 320px thumb; larger budgets keep the original.
+  const mediaVariant=useNodeBodyVariant({width:384,height:224})==='thumb'?'thumb':null;
   const [media,setMedia]=useState<Array<{placeholder:string;url:string}>>([]);
   const [html,setHtml]=useState('');const [error,setError]=useState('');
   useEffect(()=>{
