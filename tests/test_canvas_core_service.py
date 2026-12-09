@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Elastic-2.0
 # Copyright (c) 2026 ClaymoreLab
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict
 import hashlib
 from http.client import HTTPConnection
@@ -9,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import selectors
+import socket
 import subprocess
 import sys
 import threading
@@ -20,6 +22,7 @@ from canvas_core_requirements import requires_node
 
 WORKER = Path(__file__).resolve().parent / "fixtures/canvas_core_fake_worker.mjs"
 WORKER_HASH = hashlib.sha256(WORKER.read_bytes()).hexdigest()
+HEALTH_OK = (200, {"ok": True, "protocol_version": 1, "bundle_sha256": WORKER_HASH})
 SERVICE = "novelvideo.freezone.canvas_core_service"
 PREFIX = "DRAMACLAW_CANVAS_CORE_"
 pytestmark = requires_node
@@ -37,18 +40,21 @@ def call_body(op="ping", payload=None, **fields):
     }
 
 
-def request(address, method, path, body=None, headers=None):
-    connection = HTTPConnection(*address, timeout=5)
+def request(address, method, path, body=None, headers=None, *, timeout=5, sent=None):
+    connection = HTTPConnection(*address, timeout=timeout)
     try:
         connection.request(method, path, body, headers or {})
+        if sent is not None:
+            sent.set()
         with connection.getresponse() as response:
             return response.status, json.load(response)
     finally:
         connection.close()
 
 
-def call(address, op="ping", payload=None, **fields):
-    return request(address, "POST", "/v1/call", json.dumps(call_body(op, payload, **fields)))
+def call(address, op="ping", payload=None, *, client_timeout=5, **fields):
+    body = json.dumps(call_body(op, payload, **fields))
+    return request(address, "POST", "/v1/call", body, timeout=client_timeout)
 
 
 def result(response):
@@ -174,6 +180,15 @@ def test_bad_field(address, fields):
     assert_error(call(address, **fields), 400, "invalid_request")
 
 
+@pytest.mark.parametrize("timeout_ms", [600000, 600001, 10**12])
+def test_timeout_ms_upper_bound(address, timeout_ms):
+    response = call(address, timeout_ms=timeout_ms)
+    if timeout_ms == 600000:
+        assert result(response)["count"] == 1
+    else:
+        assert_error(response, 400, "invalid_request")
+
+
 @pytest.mark.parametrize("length", [None, "wrong", "-1", "+1"])
 def test_missing_or_invalid_content_length(address, length):
     connection = HTTPConnection(*address, timeout=5)
@@ -256,6 +271,26 @@ def test_body_read_uses_request_budget(start_server, monkeypatch):
     assert result(call(server.server_address)) == {"pid": before["pid"], "count": 2}
 
 
+def test_stalled_body_releases_admission(start_server):
+    server = start_server(MAX_QUEUED=0)
+    server.read_timeout_seconds = 0.3
+    address = server.server_address
+    before = result(call(address))
+
+    with socket.create_connection(address, timeout=1) as stalled:
+        started = time.monotonic()
+        stalled.sendall(
+            b"POST /v1/call HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n"
+        )
+        time.sleep(0.6)
+        assert result(call(address, client_timeout=1)) == {"pid": before["pid"], "count": 2}
+        try:
+            assert stalled.recv(1) == b""
+        except ConnectionResetError:
+            pass
+        assert time.monotonic() - started < 2
+
+
 def test_execution_timeout(address):
     before = result(call(address))
     assert_error(call(address, "sleep", timeout_ms=200), 504, "canvas_core_timeout")
@@ -283,17 +318,60 @@ def test_busy_by_bytes_does_not_reach_node(start_server, start_wait):
         request_id=None,
     )
     running = start_wait(server, 500)
-    body_length = len(json.dumps(call_body()).encode())
     assert_error(
-        request(
-            server.server_address, "POST", "/v1/call", headers={"Content-Length": str(body_length)}
-        ),
+        call(server.server_address),
         429,
         "canvas_core_busy",
         request_id=None,
     )
     assert result(running.result(timeout=3)) == {"pid": before["pid"], "count": 2}
     assert result(call(server.server_address)) == {"pid": before["pid"], "count": 3}
+
+
+def test_busy_by_count_returns_json_for_large_body(start_server, start_wait):
+    server = start_server(MAX_QUEUED=0)
+    running = start_wait(server, 1500)
+    assert_error(
+        call(server.server_address, payload={"blob": "x" * 1_000_000}, client_timeout=10),
+        429,
+        "canvas_core_busy",
+        request_id=None,
+    )
+    assert result(running.result(timeout=3))["count"] == 1
+
+
+def test_busy_by_bytes_returns_json_for_large_body(start_server):
+    server = start_server(MAX_PENDING_BYTES=300)
+    assert_error(
+        call(server.server_address, payload={"blob": "x" * 1_000_000}, client_timeout=10),
+        429,
+        "canvas_core_busy",
+        request_id=None,
+    )
+
+
+def test_internal_error_returns_json_logs_traceback_and_releases_admission(
+    start_server, monkeypatch, caplog
+):
+    server = start_server(MAX_QUEUED=0)
+    error = RuntimeError("boom")
+
+    def fail_call(op, payload, *, timeout_seconds):
+        raise error
+
+    with monkeypatch.context() as patch, caplog.at_level(logging.ERROR, logger=SERVICE):
+        patch.setattr(server.pool, "call_value", fail_call)
+        assert_error(call(server.server_address), 500, "internal_error")
+
+    assert any(
+        record.name == SERVICE
+        and record.levelno == logging.ERROR
+        and record.exc_info
+        and record.exc_info[1] is error
+        and record.exc_info[2] is not None
+        for record in caplog.records
+    )
+    assert result(call(server.server_address))["count"] == 1
 
 
 @pytest.mark.parametrize(
@@ -308,11 +386,81 @@ def test_worker_failure_is_not_retried(address, op, code):
 
 
 def test_healthz(address):
-    assert request(address, "GET", "/healthz") == (
-        200,
-        {"ok": True, "protocol_version": 1, "bundle_sha256": WORKER_HASH},
-    )
+    assert request(address, "GET", "/healthz") == HEALTH_OK
     assert result(call(address))["count"] == 2
+
+
+def test_healthz_uses_recent_call_while_worker_is_busy(start_server, start_wait):
+    server = start_server()
+    address = server.server_address
+    before = result(call(address))
+    running = start_wait(server, 1500)
+
+    started = time.monotonic()
+    assert request(address, "GET", "/healthz", timeout=2) == HEALTH_OK
+    assert time.monotonic() - started < 0.5
+    assert result(running.result(timeout=3)) == {"pid": before["pid"], "count": 2}
+
+
+def test_healthz_times_out_while_busy_without_recent_call(start_server, start_wait):
+    server = start_server()
+    server.health_fresh_seconds = 0.2
+    server.health_ping_timeout_seconds = 0.3
+    running = start_wait(server, 2000)
+
+    started = time.monotonic()
+    status, _ = request(server.server_address, "GET", "/healthz", timeout=3)
+    assert status == 503
+    assert time.monotonic() - started < 1.0
+    assert result(running.result(timeout=3))["count"] == 1
+
+
+def test_healthz_pings_for_each_request_with_zero_freshness(start_server):
+    server = start_server()
+    server.health_fresh_seconds = 0
+    address = server.server_address
+    assert request(address, "GET", "/healthz") == HEALTH_OK
+    assert request(address, "GET", "/healthz") == HEALTH_OK
+    assert result(call(address))["count"] == 3
+
+
+def test_healthz_shares_one_queued_ping_while_worker_is_busy(start_server, start_wait, monkeypatch):
+    server = start_server()
+    server.health_fresh_seconds = 0
+    server.health_ping_timeout_seconds = 0.5
+    address = server.server_address
+    running = start_wait(server, 1500)
+    pool_call = server.pool.call_value
+    lock = threading.Lock()
+    active_pings = peak_pings = 0
+
+    def count_pings(op, payload, *, timeout_seconds):
+        nonlocal active_pings, peak_pings
+        if op != "ping":
+            return pool_call(op, payload, timeout_seconds=timeout_seconds)
+        with lock:
+            active_pings += 1
+            peak_pings = max(peak_pings, active_pings)
+        try:
+            return pool_call(op, payload, timeout_seconds=timeout_seconds)
+        finally:
+            with lock:
+                active_pings -= 1
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=5) as executor:
+        patch.setattr(server.pool, "call_value", count_pings)
+        started = time.monotonic()
+        checks = [
+            executor.submit(request, address, "GET", "/healthz", timeout=2.5) for _ in range(5)
+        ]
+        statuses = [check.result(timeout=3)[0] for check in checks]
+        elapsed = time.monotonic() - started
+
+    assert statuses == [503] * 5
+    assert elapsed < 1.2
+    assert peak_pings == 1
+    first = result(running.result(timeout=3))
+    assert result(call(address)) == {"pid": first["pid"], "count": first["count"] + 1}
 
 
 def test_missing_bundle(start_server, monkeypatch, tmp_path):
@@ -332,6 +480,7 @@ def test_config_defaults(service_module):
         "max_queued": 32,
         "max_pending_bytes": 67108864,
         "default_timeout_ms": 15000,
+        "shutdown_grace_ms": 20000,
     }
 
 
@@ -345,6 +494,7 @@ def test_config_defaults(service_module):
         ("MAX_QUEUED", "-1"),
         ("MAX_PENDING_BYTES", "-1"),
         ("DEFAULT_TIMEOUT_MS", "0"),
+        ("SHUTDOWN_GRACE_MS", "-1"),
     ],
 )
 def test_config_rejects_invalid_values(service_module, key, value):
@@ -353,20 +503,22 @@ def test_config_rejects_invalid_values(service_module, key, value):
         service_module.load_config({name: value})
 
 
-def subprocess_env():
+def subprocess_env(**overrides):
     return {
         **{key: value for key, value in os.environ.items() if not key.startswith(PREFIX)},
         f"{PREFIX}HOST": "127.0.0.1",
         f"{PREFIX}PORT": "0",
         f"{PREFIX}SLOTS": "1",
         f"{PREFIX}BUNDLE": str(WORKER),
+        **{f"{PREFIX}{key}": str(value) for key, value in overrides.items()},
     }
 
 
-def test_module_process_shuts_down_node_children():
+@contextmanager
+def running_service(**overrides):
     with subprocess.Popen(
         [sys.executable, "-m", SERVICE],
-        env=subprocess_env(),
+        env=subprocess_env(**overrides),
         stderr=subprocess.PIPE,
         text=True,
     ) as process:
@@ -377,15 +529,7 @@ def test_module_process_shuts_down_node_children():
                 line = process.stderr.readline()
             assert "canvas-core listening on 127.0.0.1:" in line, line
             address = ("127.0.0.1", int(line.rsplit(":", 1)[1]))
-            assert request(address, "GET", "/healthz") == (
-                200,
-                {"ok": True, "protocol_version": 1, "bundle_sha256": WORKER_HASH},
-            )
-            ping = result(call(address))
-            assert ping["count"] == 2
-            pids = {ping["pid"]}
-            process.terminate()
-            assert process.wait(timeout=5) == 0
+            yield process, address
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -393,16 +537,52 @@ def test_module_process_shuts_down_node_children():
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     process.kill()
+                    process.wait(timeout=5)
 
+
+def assert_worker_exited(pid):
     deadline = time.monotonic() + 4
-    for pid in pids:
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            assert time.monotonic() < deadline, f"Node worker {pid} survived server shutdown"
-            time.sleep(0.02)
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        assert time.monotonic() < deadline, f"Node worker {pid} survived server shutdown"
+        time.sleep(0.02)
+
+
+def test_module_process_shuts_down_node_children():
+    with running_service() as (process, address):
+        assert request(address, "GET", "/healthz") == HEALTH_OK
+        ping = result(call(address))
+        assert ping["count"] == 2
+        process.terminate()
+        assert process.wait(timeout=5) == 0
+    assert_worker_exited(ping["pid"])
+
+
+@pytest.mark.parametrize(
+    "grace_ms,wait_ms", [(None, 1000), (200, 3000)], ids=["default-grace", "short-grace"]
+)
+def test_module_process_sigterm_handles_in_flight_call(grace_ms, wait_ms):
+    overrides = {} if grace_ms is None else {"SHUTDOWN_GRACE_MS": grace_ms}
+    with running_service(**overrides) as (process, address):
+        ping = result(call(address))
+        sent = threading.Event()
+        body = json.dumps(call_body("wait", {"ms": wait_ms}))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            running = executor.submit(request, address, "POST", "/v1/call", body, sent=sent)
+            assert sent.wait(3)
+            time.sleep(0.3)
+            process.terminate()
+            assert process.wait(timeout=10) == 0
+            assert_worker_exited(ping["pid"])
+            response = running.result(timeout=1)
+
+    if grace_ms is None:
+        assert result(response) == {"pid": ping["pid"], "count": 2}
+    else:
+        assert_error(response, 503, "canvas_core_unavailable")
 
 
 def test_service_keeps_imports_light():

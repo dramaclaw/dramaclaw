@@ -5,14 +5,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import logging
 import os
 from pathlib import Path
 import signal
+import socket
 import threading
 import time
 from typing import Any
@@ -25,6 +28,13 @@ from novelvideo.freezone.canvas_core_pool import (
 )
 
 PROTOCOL_VERSION = 1
+REQUEST_READ_TIMEOUT_SECONDS = 10
+HEALTH_FRESH_SECONDS = 30
+HEALTH_PING_TIMEOUT_SECONDS = 2
+MAX_TIMEOUT_MS = 600000
+MAX_DISCARD_BYTES = 8 * 1024 * 1024
+
+_SHUTDOWN_RESPONSE_SECONDS = 3
 logger = logging.getLogger(__name__)
 
 _POOL_STATUSES = {
@@ -44,6 +54,7 @@ class Config:
     max_queued: int
     max_pending_bytes: int
     default_timeout_ms: int
+    shutdown_grace_ms: int = 20000
 
 
 def load_config(environ: Mapping[str, str | None] | None = None) -> Config:
@@ -60,6 +71,9 @@ def load_config(environ: Mapping[str, str | None] | None = None) -> Config:
             ),
             "DRAMACLAW_CANVAS_CORE_DEFAULT_TIMEOUT_MS": os.environ.get(
                 "DRAMACLAW_CANVAS_CORE_DEFAULT_TIMEOUT_MS", None
+            ),
+            "DRAMACLAW_CANVAS_CORE_SHUTDOWN_GRACE_MS": os.environ.get(
+                "DRAMACLAW_CANVAS_CORE_SHUTDOWN_GRACE_MS", None
             ),
         }
 
@@ -84,6 +98,7 @@ def load_config(environ: Mapping[str, str | None] | None = None) -> Config:
         max_queued=integer("MAX_QUEUED", 32, 0),
         max_pending_bytes=integer("MAX_PENDING_BYTES", 67108864, 0),
         default_timeout_ms=integer("DEFAULT_TIMEOUT_MS", 15000, 1),
+        shutdown_grace_ms=integer("SHUTDOWN_GRACE_MS", 20000, 0),
     )
 
 
@@ -101,6 +116,10 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, config: Config, bundle_path: Path) -> None:
         self.bundle_sha256 = bundle_sha256(bundle_path)
         self.default_timeout_seconds = config.default_timeout_ms / 1000
+        self.read_timeout_seconds = REQUEST_READ_TIMEOUT_SECONDS
+        self.health_fresh_seconds = HEALTH_FRESH_SECONDS
+        self.health_ping_timeout_seconds = HEALTH_PING_TIMEOUT_SECONDS
+        self._shutdown_grace_seconds = config.shutdown_grace_ms / 1000
         self.pool = CanvasCorePool(
             bundle_path, size=config.slots, call_timeout_seconds=self.default_timeout_seconds
         )
@@ -109,9 +128,26 @@ class _Server(ThreadingHTTPServer):
         self._condition = threading.Condition()
         self._in_flight = 0
         self._pending_bytes = 0
-        self._active_calls = 0
+        self._open_connections = 0
+        self._last_exchange: float | None = None
+        self._health_ping: Future[None] | None = None
         self._closing = False
         super().__init__((config.host, config.port), _Handler)
+
+    def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
+        request = super().get_request()
+        with self._condition:
+            self._open_connections += 1
+        return request
+
+    def close_request(self, request: socket.socket) -> None:
+        try:
+            super().close_request(request)
+        finally:
+            with self._condition:
+                self._open_connections -= 1
+                if self._open_connections == 0:
+                    self._condition.notify_all()
 
     def admit(self, length: int) -> bool:
         with self._condition:
@@ -128,30 +164,72 @@ class _Server(ThreadingHTTPServer):
         with self._condition:
             self._in_flight -= 1
             self._pending_bytes -= length
+            if self._in_flight == 0:
+                self._condition.notify_all()
 
     def call_value(self, op: str, payload: dict, timeout_seconds: float) -> Any:
-        with self._condition:
-            if self._closing:
-                raise CanvasCoreError("canvas_core_unavailable", "Canvas core service is closing")
-            self._active_calls += 1
+        if self._closing:
+            raise CanvasCoreError("canvas_core_unavailable", "Canvas core service is closing")
         try:
-            return self.pool.call_value(op, payload, timeout_seconds=timeout_seconds)
-        finally:
-            with self._condition:
-                self._active_calls -= 1
-                if self._active_calls == 0:
-                    self._condition.notify_all()
+            result = self.pool.call_value(op, payload, timeout_seconds=timeout_seconds)
+        except _WorkerError:
+            self._record_exchange()
+            raise
+        except CanvasCoreError as exc:
+            if self._closing:
+                raise CanvasCoreError(
+                    "canvas_core_unavailable", "Canvas core service is closing"
+                ) from exc
+            raise
+        self._record_exchange()
+        return result
+
+    def _record_exchange(self) -> None:
+        with self._condition:
+            self._last_exchange = time.monotonic()
+
+    def check_health(self, started: float) -> None:
+        with self._condition:
+            if (
+                self._last_exchange is not None
+                and time.monotonic() - self._last_exchange < self.health_fresh_seconds
+            ):
+                return
+            ping = self._health_ping
+            leader = ping is None
+            if ping is None:
+                self._health_ping = ping = Future()
+
+        if leader:
+            try:
+                self.call_value("ping", {}, self.health_ping_timeout_seconds)
+            except Exception as exc:
+                ping.set_exception(exc)
+            else:
+                ping.set_result(None)
+            finally:
+                with self._condition:
+                    self._health_ping = None
+        else:
+            remaining = started + self.health_ping_timeout_seconds - time.monotonic()
+            if remaining <= 0 or not wait((ping,), timeout=remaining).done:
+                raise CanvasCoreError("canvas_core_timeout", "Canvas core health check timed out")
+        ping.result()
 
     def server_close(self) -> None:
+        super().server_close()
         with self._condition:
+            self._condition.wait_for(
+                lambda: self._in_flight == 0 or self._closing, self._shutdown_grace_seconds
+            )
+            if self._closing:
+                return
             self._closing = True
-        try:
-            self.pool.close()
-            # Pool callers reap workers that were starting or executing when close was called.
-            with self._condition:
-                self._condition.wait_for(lambda: self._active_calls == 0)
-        finally:
-            super().server_close()
+        self.pool.close()
+        with self._condition:
+            self._condition.wait_for(
+                lambda: self._open_connections == 0, _SHUTDOWN_RESPONSE_SECONDS
+            )
 
 
 def _failure(error: CanvasCoreError, request_id: str | None = None) -> dict:
@@ -166,15 +244,59 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
+class _RequestReadAborted(Exception):
+    pass
+
+
+class _RequestReader(io.RawIOBase):
+    """Apply the same deadline to every socket read, including buffered header parsing."""
+
+    def __init__(self, connection: socket.socket, deadline: float) -> None:
+        self._connection = connection
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise _RequestReadAborted
+        try:
+            self._connection.settimeout(remaining)
+            size = self._connection.recv_into(buffer)
+        except OSError as exc:
+            raise _RequestReadAborted from exc
+        if size == 0:
+            raise _RequestReadAborted
+        return size
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: _Server
 
-    def handle_one_request(self) -> None:
+    def setup(self) -> None:
         self._started = time.monotonic()
+        self._admitted_length: int | None = None
+        self._request_id: str | None = None
+        self.request_version = self.protocol_version
+        self.command = None
+        super().setup()
+        self.rfile.close()
+        deadline = self._started + self.server.read_timeout_seconds
+        self.rfile = io.BufferedReader(_RequestReader(self.connection, deadline))
+
+    def handle_one_request(self) -> None:
         try:
             super().handle_one_request()
-        except (BrokenPipeError, ConnectionResetError):
+        except (_RequestReadAborted, ConnectionError):
+            pass
+        except Exception:
+            self._send_internal_error()
+        finally:
             self.close_connection = True
+            if self._admitted_length is not None:
+                self.server.release(self._admitted_length)
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -182,83 +304,98 @@ class _Handler(BaseHTTPRequestHandler):
     def __getattr__(self, name: str) -> Any:
         # BaseHTTPRequestHandler looks up do_<method> before dispatching.
         if name.startswith("do_"):
-            return self._not_found
+            return self._respond
         raise AttributeError(name)
 
     def _send_json(self, status: int, response: dict) -> None:
         body = json.dumps(response).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
-
-    def _not_found(self) -> None:
-        self._send_json(404, _failure(CanvasCoreError("not_found", "Route not found")))
-
-    def do_GET(self) -> None:
-        if self.path != "/healthz":
-            self._not_found()
-            return
         try:
-            self.server.call_value("ping", {}, self.server.default_timeout_seconds)
-        except CanvasCoreError as exc:
-            self._send_json(503, _failure(exc))
-        else:
-            self._send_json(
-                200,
-                {
-                    "ok": True,
-                    "protocol_version": PROTOCOL_VERSION,
-                    "bundle_sha256": self.server.bundle_sha256,
-                },
-            )
+            self.connection.settimeout(_SHUTDOWN_RESPONSE_SECONDS)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except OSError:
+            self.close_connection = True
 
-    def do_POST(self) -> None:
-        if self.path != "/v1/call":
-            self._not_found()
-            return
+    def _respond(self) -> None:
         try:
-            length = self._content_length()
-        except ValueError:
+            status, response = self._dispatch()
+            self._send_json(status, response)
+        except _RequestReadAborted:
+            raise
+        except Exception:
+            self._send_internal_error()
+
+    def _send_internal_error(self) -> None:
+        logger.exception("Unexpected canvas core request error")
+        error = CanvasCoreError("internal_error", "Internal server error")
+        self._send_json(500, _failure(error, self._request_id))
+
+    def _dispatch(self) -> tuple[int, dict]:
+        length = self._content_length()
+        if length is None:
             error = CanvasCoreError("invalid_request", "A valid Content-Length is required")
-            self._send_json(400, _failure(error))
-            return
-        if not self.server.admit(length):
+            return 400, _failure(error)
+        is_call = self.command == "POST" and self.path == "/v1/call"
+        if is_call and self.server.admit(length):
+            self._admitted_length = length
+            return self._call(length)
+        if length <= MAX_DISCARD_BYTES:
+            self._read_body(length, discard=True)
+        if is_call:
             error = CanvasCoreError("canvas_core_busy", "Canvas core service is busy")
-            self._send_json(429, _failure(error))
-            return
-        try:
-            status, response = self._call(length)
-        finally:
-            self.server.release(length)
-        self._send_json(status, response)
+            return 429, _failure(error)
+        if self.command == "GET" and self.path == "/healthz":
+            return self._health()
+        return 404, _failure(CanvasCoreError("not_found", "Route not found"))
 
-    def _content_length(self) -> int:
+    def _health(self) -> tuple[int, dict]:
+        try:
+            self.server.check_health(self._started)
+        except CanvasCoreError as exc:
+            return 503, _failure(exc)
+        return 200, {
+            "ok": True,
+            "protocol_version": PROTOCOL_VERSION,
+            "bundle_sha256": self.server.bundle_sha256,
+        }
+
+    def _content_length(self) -> int | None:
         values = self.headers.get_all("Content-Length", [])
+        if not values and self.command != "POST":
+            return 0
         if len(values) == 1:
             value = values[0].strip(" \t")
             if value.isascii() and value.isdecimal():
-                return int(value)
-        raise ValueError("Invalid Content-Length")
+                try:
+                    return int(value)
+                except ValueError:
+                    pass
+        return None
 
-    def _read_object(self, length: int) -> dict:
-        raw = self.rfile.read(length)
-        if len(raw) != length:
-            raise ValueError("Incomplete request body")
-        body = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
-        if not isinstance(body, dict):
-            raise ValueError("Expected a JSON object")
+    def _read_body(self, length: int, *, discard: bool = False) -> bytearray:
+        body = bytearray()
+        while length:
+            chunk = self.rfile.read1(min(length, 65536))
+            length -= len(chunk)
+            if not discard:
+                body.extend(chunk)
         return body
 
     def _call(self, length: int) -> tuple[int, dict]:
+        raw = self._read_body(length)
         try:
-            body = self._read_object(length)
+            body = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+            if not isinstance(body, dict):
+                raise ValueError("Expected a JSON object")
         except (ValueError, RecursionError):
             return 400, _failure(CanvasCoreError("invalid_request", "Expected a JSON object"))
 
         request_id = body.get("id")
+        self._request_id = request_id if isinstance(request_id, str) else None
         op = body.get("op")
         payload = body.get("payload")
         timeout_ms = body.get("timeout_ms")
@@ -269,12 +406,12 @@ class _Handler(BaseHTTPRequestHandler):
             or not isinstance(op, str)
             or not isinstance(payload, dict)
             or type(timeout_ms) is not int
-            or timeout_ms <= 0
+            or not 0 < timeout_ms <= MAX_TIMEOUT_MS
             or type(protocol_version) is not int
             or not isinstance(client_hash, str)
         ):
             error = CanvasCoreError("invalid_request", "Missing or invalid request field")
-            return 400, _failure(error, request_id if isinstance(request_id, str) else None)
+            return 400, _failure(error, self._request_id)
 
         if protocol_version != PROTOCOL_VERSION:
             error = CanvasCoreError(
