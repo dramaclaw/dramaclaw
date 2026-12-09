@@ -175,6 +175,7 @@ from novelvideo.freezone.agent_canvas import (
 )
 from novelvideo.freezone.agent_canvas_config import agent_canvas_executor
 from novelvideo.freezone.agent_canvas_metrics import count as count_canvas_metric
+from novelvideo.freezone.canvas_core_client import CanvasCoreServiceError
 from novelvideo.freezone.canvas_core_pool import CanvasCoreError
 from novelvideo.freezone.canvas_creation import create_user_canvas, describe_project_canvases
 from novelvideo.freezone.canvas_links import canvas_page_url, public_origin
@@ -16010,11 +16011,19 @@ def _raise_canvas_creation_core_http(exc: CanvasCoreError) -> None:
         raise HTTPException(422, {
             "code": "invalid_canvas_create_request", "message": str(exc),
         }) from exc
-    raise HTTPException(503, {
-        "code": exc.code,
-        "message": "Canvas creation requires Node.js and the server canvas bundle built "
-        "with `pnpm run build:canvas-server` in frontend/.",
-    }) from exc
+    if not isinstance(exc, CanvasCoreServiceError):
+        message = (
+            "Canvas creation requires Node.js and the server canvas bundle built "
+            "with `pnpm run build:canvas-server` in frontend/."
+        )
+    elif exc.code in {"canvas_core_busy", "canvas_core_timeout"}:
+        message = "The canvas-core service is busy. Try again shortly."
+    else:
+        message = (
+            "The canvas-core service is unavailable. Your request is not the cause. "
+            "The deployment operator needs to check the canvas-core service."
+        )
+    raise HTTPException(503, {"code": exc.code, "message": message}) from exc
 
 
 def _canvas_url_field(project: str, canvas_id: str) -> dict[str, str]:
