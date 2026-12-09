@@ -41,7 +41,11 @@ import {
 import { canvasEventBus } from '@/features/canvas/application/canvasServices';
 import { stashExternalFile } from '@/features/canvas/application/pendingExternalFiles';
 import { useExternalFileHandoff } from '@/features/canvas/hooks/useExternalFileHandoff';
-import { isVideoFile, VIDEO_FILE_ACCEPT } from '@/features/canvas/application/videoFileTypes';
+import {
+  isUnsupportedCanvasImage,
+  rejectUnsupportedCanvasImage,
+} from '@/features/canvas/application/canvasUploadValidation';
+import { isSupportedMediaFile, isVideoFile, VIDEO_FILE_ACCEPT } from '@/features/canvas/application/videoFileTypes';
 import { AddNodeToChatButton } from '@/features/canvas/ui/AddNodeToChatButton';
 import { NodeHeader, NODE_HEADER_FLOATING_POSITION_CLASS } from '@/features/canvas/ui/NodeHeader';
 import { NodeResizeHandle } from '@/features/canvas/ui/NodeResizeHandle';
@@ -119,20 +123,10 @@ function resolveDroppedMediaFile(event: DragEvent<HTMLElement>): File | null {
     return directFile;
   }
 
-  // items[].type 对 .mxf 等专业容器也是空串，先 MIME 粗筛（图片/音频），再对
-  // 文件项用扩展名兜住无 MIME 的视频容器。
-  const items = Array.from(event.dataTransfer.items || []).filter(
-    (candidate) => candidate.kind === 'file',
-  );
-  for (const candidate of items) {
-    if (
-      candidate.type.startsWith('image/') ||
-      candidate.type.startsWith('audio/')
-    ) {
-      return candidate.getAsFile();
-    }
-    const file = candidate.getAsFile();
-    if (file && isVideoFile(file)) return file;
+  for (const item of Array.from(event.dataTransfer.items || [])) {
+    if (item.kind !== 'file') continue;
+    const file = item.getAsFile();
+    if (file && (isSupportedMediaFile(file) || isUnsupportedCanvasImage(file))) return file;
   }
   return null;
 }
@@ -550,6 +544,7 @@ export const UploadNode = memo(({ id, data, selected, width, height }: UploadNod
 
   const handleMediaFile = useCallback(
     async (file: File) => {
+      if (rejectUnsupportedCanvasImage(file)) return;
       // isVideoFile 兜住 .mxf 等 file.type 为空串的容器，避免落到最后被忽略。
       if (isVideoFile(file)) {
         if (imageOnly) {
@@ -615,12 +610,10 @@ export const UploadNode = memo(({ id, data, selected, width, height }: UploadNod
 
   useEffect(() => {
     return canvasEventBus.subscribe('upload-node/paste-image', ({ nodeId, file }) => {
-      if (nodeId !== id || !file.type.startsWith('image/')) {
-        return;
-      }
-      void processFile(file);
+      if (nodeId !== id) return;
+      void handleMediaFile(file);
     });
-  }, [id, processFile]);
+  }, [id, handleMediaFile]);
 
   const consumeExternalFile = useCallback(
     (file: File) => {

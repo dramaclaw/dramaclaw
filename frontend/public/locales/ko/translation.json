@@ -6819,6 +6819,7 @@
     },
     "upload": {
       "uploadedAlt": "업로드한 리소스",
+      "unsupportedHeif": "현재 HEIC/HEIF 이미지는 지원되지 않습니다. JPEG 또는 PNG를 업로드하세요.",
       "hint": "이미지나 동영상을 여기로 끌어오거나 업로드를 클릭하세요",
       "uploadImage": "이미지 업로드",
       "uploading": "업로드 중",
