@@ -7,7 +7,7 @@
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://supertale.local/spdx/supertale-ce/441f38e588d7f9cc",
+  "documentNamespace": "https://supertale.local/spdx/supertale-ce/0b06cc5096117ac5",
   "name": "supertale-ce-p0b-sbom",
   "packages": [
     {
@@ -169,6 +169,16 @@
       "licenseDeclared": "BSD-3-Clause",
       "name": "billiard",
       "versionInfo": "4.2.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-black",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "black",
+      "versionInfo": "26.5.1"
     },
     {
       "SPDXID": "SPDXRef-Package-boto3",
@@ -861,6 +871,16 @@
       "versionInfo": "6.7.1"
     },
     {
+      "SPDXID": "SPDXRef-Package-mypy-extensions",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "mypy-extensions",
+      "versionInfo": "1.2.0"
+    },
+    {
       "SPDXID": "SPDXRef-Package-nest-asyncio",
       "copyrightText": "NOASSERTION",
       "downloadLocation": "NOASSERTION",
@@ -1101,6 +1121,16 @@
       "versionInfo": "24.2"
     },
     {
+      "SPDXID": "SPDXRef-Package-pathspec",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MPL-2.0",
+      "licenseDeclared": "MPL-2.0",
+      "name": "pathspec",
+      "versionInfo": "1.1.1"
+    },
+    {
       "SPDXID": "SPDXRef-Package-pillow",
       "copyrightText": "NOASSERTION",
       "downloadLocation": "NOASSERTION",
@@ -1119,6 +1149,16 @@
       "licenseDeclared": "BSD-3-Clause",
       "name": "pillow-heif",
       "versionInfo": "1.4.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-platformdirs",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "platformdirs",
+      "versionInfo": "4.14.9"
     },
     {
       "SPDXID": "SPDXRef-Package-playwright",
@@ -1439,6 +1479,16 @@
       "licenseDeclared": "MIT",
       "name": "python-ulid",
       "versionInfo": "3.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pytokens",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "pytokens",
+      "versionInfo": "0.4.1"
     },
     {
       "SPDXID": "SPDXRef-Package-pywin32",
@@ -2008,6 +2058,11 @@
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
     {
+      "relatedSpdxElement": "SPDXRef-Package-black",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
       "relatedSpdxElement": "SPDXRef-Package-boto3",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
@@ -2353,6 +2408,11 @@
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
     {
+      "relatedSpdxElement": "SPDXRef-Package-mypy-extensions",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
       "relatedSpdxElement": "SPDXRef-Package-nest-asyncio",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
@@ -2473,12 +2533,22 @@
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
     {
+      "relatedSpdxElement": "SPDXRef-Package-pathspec",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
       "relatedSpdxElement": "SPDXRef-Package-pillow",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-pillow-heif",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-platformdirs",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
@@ -2639,6 +2709,11 @@
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-python-ulid",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-supertale-ce"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-pytokens",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Package-supertale-ce"
     },
