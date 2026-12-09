@@ -1,6 +1,7 @@
 {
   "chatSnapshot": {
     "historyIncomplete": "Một phần lịch sử của cuộc trò chuyện này quá lớn để tải đầy đủ. Nội dung tin nhắn vẫn có thể xem. Vui lòng liên hệ quản trị viên để thu gọn lịch sử.",
+    "historyUnavailable": "Tạm thời không thể tải lịch sử của trợ lý. Cuộc trò chuyện đang hiển thị trên thiết bị này đã được giữ lại. Khi trợ lý hoạt động trở lại, phần còn thiếu sẽ được bổ sung khi bạn mở lại cuộc trò chuyện hoặc gửi tin nhắn tiếp theo.",
     "ceHistory": {
       "title": "Một phần lịch sử trò chuyện chưa được tải đầy đủ",
       "description": "Cuộc trò chuyện này có bản ghi lớn hoặc không hợp lệ nên một phần suy nghĩ và bản ghi công cụ chưa được tải. Nội dung tin nhắn vẫn có thể xem. Điều này không có nghĩa là lệnh gọi mô hình bị lỗi.",

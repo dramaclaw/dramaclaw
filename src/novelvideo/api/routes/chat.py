@@ -2469,6 +2469,7 @@ async def _send_scope_changed(
             "history": page.history,
             "before": page.before,
             "has_more": page.has_more,
+            **({"history_unavailable": True} if page.codex_unavailable else {}),
             "busy": active_turn is not None,
             "turn_id": active_turn.turn_id if active_turn else None,
         },
@@ -2507,6 +2508,7 @@ async def _send_history_page(
         "history": page.history,
         "before": page.before,
         "has_more": page.has_more,
+        **({"history_unavailable": True} if page.codex_unavailable else {}),
     }, send_lock)
 
 

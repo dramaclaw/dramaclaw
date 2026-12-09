@@ -1,6 +1,7 @@
 {
   "chatSnapshot": {
     "historyIncomplete": "Parte do histórico desta conversa é grande demais para ser carregada por completo. O texto das mensagens continua disponível. Peça a um administrador para compactar o histórico.",
+    "historyUnavailable": "O histórico do assistente está temporariamente indisponível. A conversa exibida neste dispositivo foi preservada. Quando o assistente voltar a ficar disponível, a conversa será completada ao reabri-la ou ao enviar a próxima mensagem.",
     "ceHistory": {
       "title": "Parte do histórico não pôde ser carregada por completo",
       "description": "Esta conversa contém registros grandes ou inválidos, por isso parte do raciocínio e dos registros de ferramentas não foi carregada. O texto das mensagens continua disponível. Isso não significa que uma chamada ao modelo falhou.",

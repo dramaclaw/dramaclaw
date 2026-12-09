@@ -161,6 +161,7 @@ export type ServerFrame =
       turn_id?: string;
       before?: string | null;
       has_more?: boolean;
+      history_unavailable?: boolean;
     }
   | {
       type: "chat.busy";
@@ -278,6 +279,7 @@ export type ServerFrame =
       history: unknown[];
       before?: string | null;
       has_more?: boolean;
+      history_unavailable?: boolean;
     }
   | {
       type: "canvas.command";
