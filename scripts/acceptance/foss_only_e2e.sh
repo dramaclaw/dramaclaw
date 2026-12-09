@@ -72,7 +72,7 @@ if not isinstance(backend, InlineTaskBackend):
 print(f"Inline backend: {type(backend).__name__}")
 PY
 
-mkdir -p "$VIDEO_DIR" acceptance-logs
+mkdir -p acceptance-logs
 MARKER=$(mktemp "acceptance-logs/foss-only-marker-XXXXXX")
 
 echo "FOSS_ONLY project=$PROJECT gateway=$gateway_source fixture=$NOVEL_FIXTURE"
