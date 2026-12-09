@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from novelvideo.project_config import save_project_config_in_state_dir
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -108,6 +110,7 @@ async def test_ce_generation_submit_returns_inline_backend(monkeypatch, tmp_path
     from novelvideo.api.schemas import EpisodePlanRequest
 
     ctx = _ctx(tmp_path)
+    save_project_config_in_state_dir(ctx.state_dir, knowledge_pipeline="structured_v1")
     Path(ctx.output_dir).mkdir(parents=True, exist_ok=True)
     (Path(ctx.output_dir) / "novel.txt").write_text("剧本文本", encoding="utf-8")
 

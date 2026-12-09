@@ -4,6 +4,8 @@ import io
 from types import SimpleNamespace
 
 import pytest
+
+from novelvideo.project_config import save_project_config_in_state_dir
 from fastapi import UploadFile
 
 from novelvideo.utils.screenplay_quality import build_import_format_check
@@ -461,6 +463,7 @@ def _legacy_resolution(project_dir):
 
 
 def _project_scope_resolver(project_dir):
+    save_project_config_in_state_dir(project_dir / "state", knowledge_pipeline="structured_v1")
     async def resolve(*args, **kwargs):
         return _legacy_resolution(project_dir)
 

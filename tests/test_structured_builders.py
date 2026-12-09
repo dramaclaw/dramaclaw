@@ -684,15 +684,11 @@ async def test_character_build_publishes_and_records_evidence(
 
 
 async def test_character_build_never_touches_cognee(structured_store, monkeypatch):
-    import cognee
-
+    import sys
     from novelvideo import structured_builders
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("structured character build must not touch Cognee")
-
-    for name in ("add", "cognify", "memify", "search"):
-        monkeypatch.setattr(cognee, name, _boom, raising=False)
+    monkeypatch.setitem(sys.modules, "cognee", None)
+    monkeypatch.setitem(sys.modules, "litellm", None)
 
     store, _ = structured_store
     agent = FakeAgent({})

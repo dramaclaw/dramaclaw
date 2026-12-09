@@ -203,15 +203,11 @@ async def test_structured_import_never_touches_cognee(
     structured_project, tmp_path, monkeypatch
 ):
     """The sentinel: import is where the legacy path spends its embedding time."""
-    import cognee
-
+    import sys
     from novelvideo.structured_ingest import ingest_source_text_structured
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("structured_v1 import must not touch Cognee")
-
-    for name in ("add", "cognify", "memify", "search"):
-        monkeypatch.setattr(cognee, name, _boom, raising=False)
+    monkeypatch.setitem(sys.modules, "cognee", None)
+    monkeypatch.setitem(sys.modules, "litellm", None)
 
     store, _ = structured_project
     novel = tmp_path / "novel.txt"
@@ -527,8 +523,8 @@ async def test_structured_project_allows_deterministic_chapter_planning(
     assert enqueued["payload"]["config"]["planning_mode"] == "chapters"
 
 
-async def test_legacy_project_still_accepts_ai_planning(tmp_path, monkeypatch):
-    """The gate must be invisible to legacy projects."""
+async def test_legacy_project_requires_reimport_before_planning(tmp_path, monkeypatch):
+    """Reject before enqueue or credit reservation."""
     from types import SimpleNamespace
 
     from novelvideo.api.routes import episodes
@@ -568,7 +564,7 @@ async def test_legacy_project_still_accepts_ai_planning(tmp_path, monkeypatch):
         user={"username": "admin"},
     )
 
-    assert response["ok"] is True
+    assert response["code"] == "LEGACY_PROJECT_REIMPORT_REQUIRED"
 
 
 def test_short_neighbouring_sections_are_packed_into_one_chunk():

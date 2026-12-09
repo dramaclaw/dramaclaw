@@ -12,12 +12,12 @@ import functools
 import inspect
 import json
 import logging
-import os
 import sqlite3
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import aiosqlite
+from pydantic import BaseModel
 from rich.console import Console
 
 from novelvideo.freezone.workflow_drafts import WORKFLOW_DRAFT_SCHEMA_SQL
@@ -63,6 +63,15 @@ from novelvideo.utils.path_resolver import compute_identity_path
 
 console = Console()
 logger = logging.getLogger(__name__)
+
+class ChapterEpisodeMetadata(BaseModel):
+    title: str
+    summary: str
+    conflict: str
+    cliffhanger: str
+    key_events: list[str]
+    characters: list[str]
+
 
 # 存量名字自愈的「每种资产只跑一次、并且串行」必须记在**进程**上，不能记在 store 实例上：
 # store 是按请求新建的（``api/deps.py`` 的 ``make_sqlite_store`` / ``make_sqlite_store_for_context``），
@@ -1836,7 +1845,7 @@ class SQLiteStore:
         structured projects open a SQLiteStore directly and could not reach it
         there. CogneeStore delegates, so legacy behaviour is unchanged.
         """
-        from novelvideo.cognee.chapter_detector import ChapterDetector
+        from novelvideo.chapter_detector import ChapterDetector
 
         def report(progress: float, task: MessageLike):
             if on_progress:
@@ -1966,44 +1975,28 @@ class SQLiteStore:
     async def _generate_episode_metadata(self, episode_num: int, content: str) -> dict:
         """使用 LLM 生成剧集元数据。"""
         try:
-            import litellm
-
+            from pydantic_ai import Agent
             from novelvideo.config import (
-                get_newapi_structured_output_litellm_kwargs,
+                get_newapi_structured_output_model_settings,
+                get_newapi_text_pydantic_model,
             )
 
-            truncated = content[:8000] if len(content) > 8000 else content
-
-            prompt = f"""请分析以下章节内容，提取关键信息。
-
-章节内容：
-{truncated}
-
-请用 JSON 格式返回以下信息：
-{{
-    "title": "一个吸引人的标题（10字以内）",
-    "summary": "内容摘要（50-100字）",
-    "conflict": "主要冲突或矛盾",
-    "cliffhanger": "结尾悬念（如果有）",
-    "key_events": ["关键事件1", "关键事件2"],
-    "characters": ["出场角色1", "出场角色2"]
-}}
-
-只返回 JSON，不要有其他内容。"""
-
-            response = await litellm.acompletion(
-                model=os.environ.get("LLM_MODEL", "").strip()
-                or DEFAULT_COGNEE_LLM_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.3,
-                response_format={"type": "json_object"},
-                **get_newapi_structured_output_litellm_kwargs(),
+            agent = Agent(
+                get_newapi_text_pydantic_model(
+                    "LLM_MODEL", DEFAULT_COGNEE_LLM_MODEL, capability="cognee.llm"
+                ),
+                system_prompt=(
+                    "分析章节内容，提取10字以内的标题、50至100字的摘要、"
+                    "主要冲突、结尾悬念、关键事件和出场角色。没有悬念时使用空字符串。"
+                ),
+                output_type=ChapterEpisodeMetadata,
+                model_settings={
+                    **get_newapi_structured_output_model_settings(),
+                    "temperature": 0.3,
+                },
+                name="Chapter Episode Metadata",
             )
-
-            import json
-
-            result = json.loads(response.choices[0].message.content)
-            return result
+            return (await agent.run(content[:8000])).output.model_dump()
 
         except Exception as e:
             console.print(f"[yellow]元数据生成失败: {e}，使用默认值[/yellow]")

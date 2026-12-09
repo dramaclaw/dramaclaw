@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from novelvideo.project_config import save_project_config_in_state_dir
+
 from novelvideo.api.schemas import EpisodeUpdate
 from novelvideo.models import CharacterIdentity, NovelCharacter, NovelEpisode, NovelProp
 
@@ -516,9 +518,10 @@ async def test_patch_episode_source_fields_persists_and_returns_detail(tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_plan_episode_identities_enqueues_celery_task(monkeypatch):
+async def test_plan_episode_identities_enqueues_celery_task(monkeypatch, tmp_path):
     from novelvideo.api.routes import episodes
 
+    save_project_config_in_state_dir(tmp_path, knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(project_id="proj_123")
     calls: list[dict] = []
 
@@ -529,7 +532,7 @@ async def test_plan_episode_identities_enqueues_celery_task(monkeypatch):
             project_name="demo",
             project_dir=Path("/tmp/demo"),
             output_dir="/tmp/demo/output",
-            state_dir="/tmp/demo/state",
+            state_dir=str(tmp_path),
             runtime_dir="/tmp/demo/runtime",
         )
 
@@ -595,7 +598,7 @@ async def _async_value(value):
 
 @pytest.mark.asyncio
 async def test_plan_episode_identities_rejects_empty_character_library_before_enqueue(
-    monkeypatch,
+    monkeypatch, tmp_path,
 ):
     from novelvideo.api.routes import episodes
     from novelvideo.identity_prerequisites import (
@@ -603,12 +606,13 @@ async def test_plan_episode_identities_rejects_empty_character_library_before_en
         IDENTITY_CHARACTERS_REQUIRED_MESSAGE,
     )
 
+    save_project_config_in_state_dir(tmp_path, knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(project_id="proj_123")
 
     async def resolve_project_scope(
         project: str, user: dict, required_role: str = "viewer"
     ):
-        return SimpleNamespace(ctx=ctx)
+        return SimpleNamespace(ctx=ctx, state_dir=str(tmp_path))
 
     class EmptyCharacterStore:
         def get_all_characters(self):
@@ -652,7 +656,7 @@ async def test_plan_episode_identities_rejects_empty_character_library_before_en
 
 @pytest.mark.asyncio
 async def test_plan_episode_identities_rejects_active_character_build_before_enqueue(
-    monkeypatch,
+    monkeypatch, tmp_path,
 ):
     from novelvideo.api.routes import episodes
     from novelvideo.identity_prerequisites import (
@@ -660,12 +664,13 @@ async def test_plan_episode_identities_rejects_active_character_build_before_enq
         IDENTITY_CHARACTERS_BUILDING_MESSAGE,
     )
 
+    save_project_config_in_state_dir(tmp_path, knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(project_id="proj_123")
 
     async def resolve_project_scope(
         project: str, user: dict, required_role: str = "viewer"
     ):
-        return SimpleNamespace(ctx=ctx)
+        return SimpleNamespace(ctx=ctx, state_dir=str(tmp_path))
 
     class BuildingTaskManager:
         def get_task_for_project(self, *_args, **_kwargs):

@@ -14,6 +14,8 @@ export {
   BillingRuleNotConfiguredError, errorFromBackendBody, backendErrorToastMessage,
 } from '@/features/canvas/domain/backendErrors';
 
+export const LEGACY_PROJECT_REIMPORT_EVENT = "legacy-project-reimport-required";
+
 export const NOVEL_IMPORT_REQUIRED_CODE = "NOVEL_IMPORT_REQUIRED";
 
 export function backendErrorCodeToastMessage(
@@ -80,6 +82,9 @@ export async function jsonWithBackendError<T>(request: Promise<Response>): Promi
   try {
     const response = await request;
     const body = await response.json().catch(() => null);
+    if (body?.code === "LEGACY_PROJECT_REIMPORT_REQUIRED" && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(LEGACY_PROJECT_REIMPORT_EVENT));
+    }
     if (!response.ok) {
       const parsedError = errorFromBackendBody(response.status, body, response.statusText);
       if (parsedError) throw parsedError;
