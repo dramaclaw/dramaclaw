@@ -207,13 +207,16 @@ def _record_resource_request(resource_key: str) -> tuple[int, int]:
         return _RESOURCE_REQUEST_TOTAL, _RESOURCE_REQUEST_COUNTS[resource_key]
 
 
-async def _warm_canvas_core(pool) -> None:
+async def _warm_canvas_core(pool, *, remote: bool = False) -> None:
     from novelvideo.freezone.canvas_core_pool import CanvasCoreError
 
     try:
         await asyncio.to_thread(pool.warm)
     except CanvasCoreError as exc:
-        logger.warning("canvas_core warm failed code=%s", exc.code)
+        if remote:
+            logger.warning("canvas_core warm failed code=%s: %s", exc.code, exc)
+        else:
+            logger.warning("canvas_core warm failed code=%s", exc.code)
 
 
 def create_app() -> FastAPI:
@@ -508,16 +511,19 @@ def create_app() -> FastAPI:
         from novelvideo.freezone.canvas_links import warn_if_public_origin_invalid
 
         warn_if_public_origin_invalid()
+        remote = bool(os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip())
         reason = canvas_core_unavailable_reason()
         if reason:
             logger.warning(
                 "canvas_core unavailable: %s Canvas creation and server canvas commands "
                 "will fail until this is fixed.", reason,
             )
-        if agent_canvas_executor() == "server":
+        if (remote and not reason) or (not remote and agent_canvas_executor() == "server"):
             pool = get_canvas_core_pool()
             application.state.canvas_core_pool = pool
-            application.state.canvas_core_warm_task = asyncio.create_task(_warm_canvas_core(pool))
+            application.state.canvas_core_warm_task = asyncio.create_task(
+                _warm_canvas_core(pool, remote=remote)
+            )
         try:
             from novelvideo.ports.registry import ensure_bootstrap, get_port
 

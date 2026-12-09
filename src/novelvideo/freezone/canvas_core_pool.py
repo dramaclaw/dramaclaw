@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 
 from novelvideo.freezone.agent_canvas_metrics import count, observe
@@ -21,6 +21,9 @@ from novelvideo.task_backend.subprocesses import (
     RestrictedSubprocessPolicy,
     _has_network_argument,
 )
+
+if TYPE_CHECKING:
+    from novelvideo.freezone.canvas_core_client import CanvasCoreClient
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +314,7 @@ class CanvasCorePool:
             self._release(child, discard=True)
 
 
-_pool: CanvasCorePool | None = None
+_pool: CanvasCorePool | CanvasCoreClient | None = None
 _pool_lock = threading.Lock()
 
 
@@ -323,6 +326,13 @@ def canvas_core_bundle_path() -> Path:
 
 
 def canvas_core_unavailable_reason() -> str | None:
+    url = os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip()
+    if url:
+        try:
+            _normalize_service_url(url)
+        except CanvasCoreError as exc:
+            return str(exc)
+        return None
     if shutil.which("node") is None:
         return "Node.js was not found on PATH."
     bundle = canvas_core_bundle_path()
@@ -331,9 +341,33 @@ def canvas_core_unavailable_reason() -> str | None:
     return None
 
 
-def get_canvas_core_pool() -> CanvasCorePool:
+def _normalize_service_url(url: str) -> str:
+    from novelvideo.freezone.canvas_core_client import normalize_base_url
+
+    try:
+        return normalize_base_url(url)
+    except ValueError as exc:
+        raise CanvasCoreError(
+            "canvas_core_unavailable",
+            "DRAMACLAW_CANVAS_CORE_URL is not a valid canvas-core service URL: "
+            f"{exc}. Set it to http(s)://host:port, or unset it to use the in-process pool.",
+        ) from exc
+
+
+def get_canvas_core_pool() -> CanvasCorePool | CanvasCoreClient:
     global _pool
+    url = os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip()
     with _pool_lock:
-        if _pool is None or _pool._closed:
+        if url:
+            from novelvideo.freezone.canvas_core_client import CanvasCoreClient
+
+            base_url = _normalize_service_url(url)
+            if (
+                not isinstance(_pool, CanvasCoreClient)
+                or _pool.base_url != base_url
+                or _pool._closed
+            ):
+                _pool = CanvasCoreClient(base_url)
+        elif not isinstance(_pool, CanvasCorePool) or _pool._closed:
             _pool = CanvasCorePool(canvas_core_bundle_path())
         return _pool
