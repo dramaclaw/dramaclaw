@@ -129,8 +129,8 @@ class CanvasCorePool:
         threading.Thread(target=_drain_stderr, args=(process,), daemon=True).start()
         return _Child(process)
 
-    def _acquire(self, timeout_seconds: float) -> _Child:
-        deadline = time.monotonic() + timeout_seconds
+    def _acquire(self, timeout_seconds: float, *, deadline: float | None = None) -> _Child:
+        wait_until = time.monotonic() + timeout_seconds if deadline is None else deadline
         with self._condition:
             while True:
                 if self._closed:
@@ -140,8 +140,10 @@ class CanvasCorePool:
                 if self._total < self.size:
                     self._total += 1
                     break
-                remaining = deadline - time.monotonic()
+                remaining = wait_until - time.monotonic()
                 if remaining <= 0:
+                    if deadline is not None:
+                        raise CanvasCoreError("canvas_core_timeout", "Canvas core call timed out")
                     raise CanvasCoreError("canvas_core_busy", "Canvas core pool is busy")
                 self._condition.wait(remaining)
         try:
@@ -224,22 +226,33 @@ class CanvasCorePool:
             raise CanvasCoreError("canvas_core_protocol", "Invalid canvas core response") from exc
         raise _WorkerError(error["code"], error["message"], details=error.get("details"))
 
-    def call(self, op: str, payload: dict) -> dict:
-        return self._call(op, payload, any_result=False)
+    def call(self, op: str, payload: dict, *, timeout_seconds: float | None = None) -> dict:
+        """Call the worker with an optional budget shared by queueing and execution."""
+        return self._call(op, payload, any_result=False, timeout_seconds=timeout_seconds)
 
-    def call_value(self, op: str, payload: dict) -> Any:
+    def call_value(self, op: str, payload: dict, *, timeout_seconds: float | None = None) -> Any:
         """Like ``call``, but the worker result may be any JSON value (null, bool, ...)."""
-        return self._call(op, payload, any_result=True)
+        return self._call(op, payload, any_result=True, timeout_seconds=timeout_seconds)
 
-    def _call(self, op: str, payload: dict, *, any_result: bool) -> Any:
+    def _call(
+        self, op: str, payload: dict, *, any_result: bool, timeout_seconds: float | None
+    ) -> Any:
         started = time.monotonic()
-        timeout_seconds = self.call_timeout_seconds
+        if timeout_seconds is not None and not timeout_seconds > 0:
+            raise ValueError("timeout_seconds must be positive")
+        deadline = started + timeout_seconds if timeout_seconds is not None else None
+        exchange_timeout = self.call_timeout_seconds
         child = None
         discard = True
         try:
-            child = self._acquire(timeout_seconds)
+            child = self._acquire(exchange_timeout, deadline=deadline)
+            if deadline is not None:
+                exchange_timeout = deadline - time.monotonic()
+                if exchange_timeout <= 0:
+                    discard = False
+                    raise CanvasCoreError("canvas_core_timeout", "Canvas core call timed out")
             try:
-                result = self._exchange(child, op, payload, timeout_seconds)
+                result = self._exchange(child, op, payload, exchange_timeout)
             except _WorkerError:
                 child.calls += 1
                 discard = child.calls >= self.max_calls_per_child
