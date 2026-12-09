@@ -62,6 +62,10 @@ KNOWN_OPS: frozenset[str] = frozenset(
 )
 
 
+def metric_op_label(op: str) -> str:
+    return op if op in KNOWN_OPS else "other"
+
+
 @dataclass(frozen=True)
 class _PoolStats:
     in_use: int
@@ -305,7 +309,7 @@ class CanvasCorePool:
             raise ValueError("timeout_seconds must be positive")
         deadline = started + timeout_seconds if timeout_seconds is not None else None
         exchange_timeout = self.call_timeout_seconds
-        label = op if op in KNOWN_OPS else "other"
+        label = metric_op_label(op)
         acquired = exchange_started = None
         child = None
         discard = True

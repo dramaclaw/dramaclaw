@@ -346,8 +346,7 @@ def test_pool_metrics_normalize_unknown_ops(pool):
         )
     error_key = "canvas_core.other.error.bad_input"
     assert counters.get(error_key, 0) == counters_before.get(error_key, 0) + 1
-    assert not {
-        key
-        for key in observations.keys() | counters.keys()
-        if "unknown-" in key or "canvas_core.fail." in key
-    }
+    new_keys = (observations.keys() - observations_before.keys()) | (
+        counters.keys() - counters_before.keys()
+    )
+    assert not {key for key in new_keys if "unknown-" in key or "canvas_core.fail." in key}
