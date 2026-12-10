@@ -54,7 +54,7 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 # locks also wait for that startup so another worker cannot fail halfway through it.
 _START_TIMEOUT_SECONDS = 60.0
 _UNRESPONSIVE_TIMEOUT_SECONDS = 30.0
-_UNRESPONSIVE_MAX_GAP_SECONDS = 30.0
+_UNRESPONSIVE_MAX_GAP_SECONDS = 120.0
 _PROBE_OPEN_TIMEOUT_SECONDS = 2.0
 _PROBE_CLOSE_TIMEOUT_SECONDS = 0.2
 _PROBE_WARNING_INTERVAL_SECONDS = 30.0
@@ -278,6 +278,22 @@ def _process_start_identity(pid: int) -> tuple[str | None, bool]:
             if proc_pidinfo(pid, 3, 0, info, len(info)) == len(info):
                 seconds, microseconds = struct.unpack_from("=QQ", info, len(info) - 16)
                 return f"{seconds}.{microseconds:06d}", False
+
+            # libproc omits zombies, but KERN_PROC_PID still returns their kinfo_proc.
+            sysctl = ctypes.CDLL("/usr/lib/libSystem.B.dylib").sysctl
+            sysctl.argtypes = [
+                ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t,
+            ]
+            sysctl.restype = ctypes.c_int
+            mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
+            info = ctypes.create_string_buffer(648)  # 64-bit struct kinfo_proc
+            size = ctypes.c_size_t(len(info))
+            if sysctl(mib, len(mib), info, ctypes.byref(size), None, 0) == 0 and size.value == len(info):
+                status, = struct.unpack_from("B", info, 36)  # kp_proc.p_stat
+                reported_pid, = struct.unpack_from("=i", info, 40)  # kp_proc.p_pid
+                uid, = struct.unpack_from("=I", info, 420)  # kp_eproc.e_ucred.cr_uid
+                return None, status == 5 and reported_pid == pid and uid == os.geteuid()  # SZOMB
         except (OSError, AttributeError):
             pass
     elif os.name == "nt":

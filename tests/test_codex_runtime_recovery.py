@@ -1,12 +1,52 @@
 import json
 import os
+import select
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
 from novelvideo.chat import codex_app_server
+
+
+@pytest.mark.skipif(
+    sys.platform not in {"linux", "darwin"} and os.name != "nt",
+    reason="no process start identity implementation on this platform",
+)
+def test_current_process_start_identity_is_stable():
+    pid = os.getpid()
+    identity, exited = codex_app_server._process_start_identity(pid)
+    assert isinstance(identity, str) and identity
+    assert exited is False
+    assert codex_app_server._process_start_identity(pid) == (identity, False)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS process status")
+def test_peer_recognizes_unreaped_macos_owner(tmp_path):
+    runtime = codex_app_server._SharedCodexRuntime()
+    socket_path = tmp_path / "app-server.sock"
+    with subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE) as child, closing(select.kqueue()) as queue:
+        watch = select.kevent(
+            child.pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD, fflags=select.KQ_NOTE_EXIT
+        )
+        queue.control([watch], 0)
+        identity, exited = codex_app_server._process_start_identity(child.pid)
+        assert identity and not exited
+        assert codex_app_server._process_start_identity(child.pid) == (identity, False)
+        owner = codex_app_server._RuntimeOwner(pid=child.pid, process_start=identity)
+        assert runtime._owner_state(socket_path, owner) is codex_app_server._OwnerState.VERIFIED
+
+        # Wait for the exit notification without reaping the child.
+        child.stdin.close()
+        events = queue.control(None, 1, 5)
+        assert events and events[0].fflags & select.KQ_NOTE_EXIT
+        os.kill(child.pid, 0)
+        assert codex_app_server._process_start_identity(child.pid) == (None, True)
+        assert runtime._owner_state(socket_path, owner) is codex_app_server._OwnerState.GONE
 
 
 @pytest.fixture
@@ -279,6 +319,9 @@ def test_drain_refuses_to_signal_unverified_foreign_pid(
         pytest.param((0, 12, 9), "recorded", [], 9, False, id="clock-rollback"),
         pytest.param((0, 12, 24, 36), "recorded", [15, 9], None, False, id="hung"),
         pytest.param((0, 30), "recorded", [15, 9], None, False, id="exact-threshold"),
+        pytest.param((0, 31), "recorded", [15, 9], None, False, id="manual-retry"),
+        pytest.param((0, 120), "recorded", [15, 9], None, False, id="exact-max-gap"),
+        pytest.param((0, 121), "recorded", [], 121, False, id="past-max-gap"),
         pytest.param((0, 3600), "recorded", [], 3600, False, id="hour-apart"),
         pytest.param((30,), "recorded", [], 30, True, id="legacy-marker"),
         pytest.param((0, 12, 24, 36), None, [], 0, False, id="unreadable"),
