@@ -23,7 +23,7 @@ import uuid
 from contextlib import contextmanager
 from enum import Enum, auto
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterator, NamedTuple
 
 from novelvideo.freezone.agent_canvas_metrics import count
 
@@ -53,7 +53,15 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 # The first Intel launch under Rosetta may take over 20 seconds. Coordination
 # locks also wait for that startup so another worker cannot fail halfway through it.
 _START_TIMEOUT_SECONDS = 60.0
+_UNRESPONSIVE_TIMEOUT_SECONDS = 30.0
+_UNRESPONSIVE_MAX_GAP_SECONDS = 30.0
+_PROBE_OPEN_TIMEOUT_SECONDS = 2.0
+_PROBE_CLOSE_TIMEOUT_SECONDS = 0.2
+_PROBE_WARNING_INTERVAL_SECONDS = 30.0
+_probe_warning_lock = threading.Lock()
+_last_probe_warning: float | None = None
 _MAX_MESSAGE_BYTES = 128 << 20
+_NODE_LOCK_NAME = "node-runtime.lock"
 _NODE_ENV_ALLOWLIST = {
     "ALL_PROXY",
     "CODEX_HOME",
@@ -203,7 +211,7 @@ def _control_paths(codex_home: Path) -> tuple[Path, Path, Path]:
         control_dir.chmod(0o700)
     return (
         control_dir / "app-server.sock",
-        control_dir / "node-runtime.lock",
+        control_dir / _NODE_LOCK_NAME,
         control_dir / "app-server.signature",
     )
 
@@ -242,6 +250,49 @@ def _pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _process_start_identity(pid: int) -> tuple[str | None, bool]:
+    """Return the process start identity and whether it has exited but still has a PID."""
+    if sys.platform == "linux":
+        try:
+            info = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+            fields = info.rpartition(")")[2].split()
+            # The first field after comm is field 3 (state). Starttime is field 22.
+            return fields[19], fields[0] in {"Z", "X"}
+        except (OSError, IndexError):
+            pass
+    elif sys.platform == "darwin":
+        import ctypes
+        import struct
+
+        try:
+            proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
+            proc_pidinfo.argtypes = [
+                ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int
+            ]
+            proc_pidinfo.restype = ctypes.c_int
+            # PROC_PIDTBSDINFO (3) returns struct proc_bsdinfo, ending in two
+            # uint64_t fields for the start time (seconds and microseconds).
+            info = ctypes.create_string_buffer(136)
+            if proc_pidinfo(pid, 3, 0, info, len(info)) == len(info):
+                seconds, microseconds = struct.unpack_from("=QQ", info, len(info) - 16)
+                return f"{seconds}.{microseconds:06d}", False
+        except (OSError, AttributeError):
+            pass
+    elif os.name == "nt":
+        from novelvideo.chat.codex_app_server_windows import pywintypes, win32api, win32process
+
+        try:
+            handle = win32api.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+            try:
+                created = win32process.GetProcessTimes(handle)["CreationTime"]
+                return created.isoformat(), False
+            finally:
+                handle.Close()
+        except pywintypes.error:
+            pass
+    return None, False
 
 
 def _remove_stale_client_leases(leases_dir: Path) -> list[Path]:
@@ -346,12 +397,85 @@ class _SocketState(Enum):
     UNRESPONSIVE = auto()
 
 
-def _read_runtime_owner(owner_path: Path) -> tuple[int, str]:
+class _OwnerState(Enum):
+    GONE = auto()
+    UNVERIFIED = auto()
+    VERIFIED = auto()
+
+
+class _RuntimeOwner(NamedTuple):
+    pid: int = 0
+    signature: str = ""
+    process_start: str | None = None
+
+
+def _read_runtime_owner(owner_path: Path) -> _RuntimeOwner:
     try:
         owner = json.loads(owner_path.read_text(encoding="utf-8"))
-        return int(owner.get("pid", 0)), str(owner.get("signature", ""))
+        start = owner.get("processStart")
+        return _RuntimeOwner(
+            int(owner.get("pid", 0)),
+            str(owner.get("signature", "")),
+            start if isinstance(start, str) and start else None,
+        )
     except (OSError, AttributeError, ValueError, TypeError, OverflowError):
-        return 0, ""
+        return _RuntimeOwner()
+
+
+def _backfill_ready_owner_locked(owner_path: Path, owner: _RuntimeOwner) -> _RuntimeOwner:
+    """Record the start identity for a live legacy owner after a READY probe."""
+    if owner.process_start is not None or not _pid_alive(owner.pid):
+        return owner
+    identity, exited = _process_start_identity(owner.pid)
+    if not identity or exited:
+        return owner
+
+    from novelvideo.utils.state_index_files import write_json_atomic
+
+    try:
+        record = json.loads(owner_path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or "processStart" in record:
+            return owner
+        record["processStart"] = identity
+        write_json_atomic(owner_path, record)
+        owner_path.chmod(0o600)
+    except (OSError, ValueError):
+        logger.warning("Could not backfill Codex App Server owner identity at %s", owner_path)
+        return owner
+    return owner._replace(process_start=identity)
+
+
+def _unresponsive_since(socket_path: Path, now: float) -> float:
+    path = socket_path.with_suffix(".unresponsive")
+    since = now
+    try:
+        start, last_failed = map(float, path.read_text(encoding="ascii").split())
+        if 0 <= start <= last_failed <= now and now - last_failed <= _UNRESPONSIVE_MAX_GAP_SECONDS:
+            since = start
+    except (OSError, ValueError):
+        pass
+    path.write_text(f"{since} {now}", encoding="ascii")
+    return since
+
+
+def _clear_runtime_control(socket_path: Path, signature_path: Path, owner_path: Path) -> None:
+    for path in (socket_path, signature_path, owner_path, socket_path.with_suffix(".unresponsive")):
+        path.unlink(missing_ok=True)
+
+
+def _warn_unresponsive_probe(socket_path: Path, exc: Exception) -> None:
+    global _last_probe_warning
+    with _probe_warning_lock:
+        now = time.monotonic()
+        if (
+            _last_probe_warning is not None
+            and now - _last_probe_warning < _PROBE_WARNING_INTERVAL_SECONDS
+        ):
+            return
+        _last_probe_warning = now
+    logger.warning(
+        "Codex App Server probe failed (%s) at %s", type(exc).__name__, socket_path
+    )
 
 
 class _SharedCodexRuntime:
@@ -363,44 +487,79 @@ class _SharedCodexRuntime:
         self._signature_path: Path | None = None
 
     @staticmethod
-    def _probe_socket(socket_path: Path) -> _SocketState:
+    def _probe_socket(socket_path: Path, *, deadline: float | None = None) -> _SocketState:
         try:
             socket_path.stat()
+            open_timeout = _PROBE_OPEN_TIMEOUT_SECONDS
+            close_timeout = _PROBE_CLOSE_TIMEOUT_SECONDS
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Startup probe deadline elapsed")
+                # Keep the handshake and its close within the same startup budget.
+                close_timeout = min(close_timeout, remaining / 2)
+                open_timeout = min(open_timeout, remaining - close_timeout)
             probe = _connect_local_websocket(
                 socket_path,
                 uri="ws://localhost/rpc",
                 compression=None,
-                open_timeout=0.2,
-                close_timeout=0.2,
+                open_timeout=open_timeout,
+                close_timeout=close_timeout,
                 max_size=_MAX_MESSAGE_BYTES,
             )
         except (FileNotFoundError, ConnectionRefusedError):
             return _SocketState.ABSENT
-        except OSError as exc:
+        except Exception as exc:
             if getattr(exc, "winerror", None) == 10061:  # WSAECONNREFUSED
                 return _SocketState.ABSENT
-            return _SocketState.UNRESPONSIVE
-        except Exception:
+            _warn_unresponsive_probe(socket_path, exc)
             return _SocketState.UNRESPONSIVE
         probe.close()
+        socket_path.with_suffix(".unresponsive").unlink(missing_ok=True)
         return _SocketState.READY
 
-    def _owner_alive(self, socket_path: Path, owner_pid: int) -> bool:
-        process = self._process
+    def _forget_process(self) -> None:
+        self._process = None
+        self._signature = None
+        self._socket_path = None
+        self._signature_path = None
+
+    def _local_process(self, socket_path: Path) -> subprocess.Popen[bytes] | None:
+        return self._process if self._socket_path == socket_path else None
+
+    def _owner_state(self, socket_path: Path, owner: _RuntimeOwner) -> _OwnerState:
+        process = self._local_process(socket_path)
         if process is not None:
-            if process.pid == owner_pid:
-                return process.poll() is None
-            if self._socket_path == socket_path and process.poll() is None:
-                return True
-        if not _pid_alive(owner_pid):
+            if process.poll() is None:
+                return _OwnerState.VERIFIED
+            if process.pid == owner.pid:
+                return _OwnerState.GONE
+        if not _pid_alive(owner.pid):
+            return _OwnerState.GONE
+        identity, exited = _process_start_identity(owner.pid)
+        if exited:
+            return _OwnerState.GONE
+        if owner.process_start is None or identity is None:
+            return _OwnerState.UNVERIFIED
+        return _OwnerState.VERIFIED if owner.process_start == identity else _OwnerState.GONE
+
+    def _signal_owner(self, socket_path: Path, owner: _RuntimeOwner, signal: int) -> bool:
+        try:
+            process = self._local_process(socket_path)
+            if process is not None and process.poll() is None:
+                if signal == 15:
+                    process.terminate()
+                else:
+                    process.kill()
+            else:
+                state = self._owner_state(socket_path, owner)
+                if state is not _OwnerState.VERIFIED:
+                    return state is _OwnerState.GONE
+                os.kill(owner.pid, signal)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
             return False
-        if sys.platform == "linux":
-            # A peer's exited child may remain a zombie until its worker reaps it.
-            try:
-                info = Path(f"/proc/{owner_pid}/stat").read_text(encoding="utf-8", errors="replace")
-                return not info.rpartition(")")[2].startswith((" Z ", " X "))
-            except OSError:
-                pass
         return True
 
     def ensure(
@@ -445,13 +604,11 @@ class _SharedCodexRuntime:
                 # exited child's process-local identity before inspecting the
                 # shared socket; the replacement is identified by node state.
                 if self._process is not None and self._process.poll() is not None:
-                    self._process = None
-                    self._signature = None
-                    self._socket_path = None
-                    self._signature_path = None
+                    self._forget_process()
                 socket_state = self._probe_socket(socket_path)
-                owner_pid, _ = _read_runtime_owner(owner_path)
+                owner = _read_runtime_owner(owner_path)
                 if socket_state is _SocketState.READY:
+                    owner = _backfill_ready_owner_locked(owner_path, owner)
                     existing_digest = ""
                     try:
                         existing_digest = signature_path.read_text(
@@ -462,7 +619,7 @@ class _SharedCodexRuntime:
                     local_owns_runtime = (
                         self._process is not None
                         and self._process.poll() is None
-                        and self._process.pid == owner_pid
+                        and self._process.pid == owner.pid
                     )
                     if (
                         local_owns_runtime
@@ -475,17 +632,16 @@ class _SharedCodexRuntime:
                         )
                     return socket_path
 
-                # Codex can keep listening behind this symlink during a failed
-                # handshake. Preserve the rendezvous until both checks say it is stale.
-                if socket_state is not _SocketState.ABSENT or self._owner_alive(
-                    socket_path, owner_pid
+                # A failed handshake alone cannot establish that the rendezvous is stale.
+                owner_state = self._owner_state(socket_path, owner)
+                if (
+                    socket_state is not _SocketState.ABSENT
+                    or owner_state is not _OwnerState.GONE
                 ):
-                    raise RuntimeError("Codex App Server is temporarily unavailable; retry shortly")
+                    self._recover_unresponsive_runtime_locked(socket_path, owner, owner_state)
 
                 try:
-                    socket_path.unlink(missing_ok=True)
-                    signature_path.unlink(missing_ok=True)
-                    owner_path.unlink(missing_ok=True)
+                    _clear_runtime_control(socket_path, signature_path, owner_path)
                 except OSError as exc:
                     raise RuntimeError(
                         f"Cannot clear stale Codex App Server control state: {exc}"
@@ -522,6 +678,7 @@ class _SharedCodexRuntime:
                         {
                             "pid": self._process.pid,
                             "signature": signature_digest,
+                            "processStart": _process_start_identity(self._process.pid)[0],
                         },
                         separators=(",", ":"),
                     ),
@@ -531,14 +688,11 @@ class _SharedCodexRuntime:
 
                 deadline = time.monotonic() + _START_TIMEOUT_SECONDS
                 while time.monotonic() < deadline:
-                    if self._probe_socket(socket_path) is _SocketState.READY:
+                    if self._probe_socket(socket_path, deadline=deadline) is _SocketState.READY:
                         signature_path.write_text(signature_digest, encoding="ascii")
                         return socket_path
                     if self._process.poll() is not None:
-                        self._process = None
-                        self._signature = None
-                        self._socket_path = None
-                        self._signature_path = None
+                        self._forget_process()
                         owner_path.unlink(missing_ok=True)
                         detail = ""
                         try:
@@ -551,10 +705,26 @@ class _SharedCodexRuntime:
                             detail
                             or "Codex App Server exited before its socket was ready"
                         )
-                    time.sleep(0.05)
+                    time.sleep(max(0.0, min(0.05, deadline - time.monotonic())))
 
-                self.stop()
+                self._stop_local_runtime_locked(socket_path, signature_path)
                 raise RuntimeError("Timed out waiting for the shared Codex App Server")
+
+    def _recover_unresponsive_runtime_locked(
+        self, socket_path: Path, owner: _RuntimeOwner, owner_state: _OwnerState
+    ) -> None:
+        now = time.time()
+        since = _unresponsive_since(socket_path, now)
+        retry = "Codex App Server is temporarily unavailable; retry shortly."
+        if owner_state is not _OwnerState.VERIFIED:
+            raise RuntimeError(f"{retry} Automatic replacement requires a verified owner.")
+        if now - since < _UNRESPONSIVE_TIMEOUT_SECONDS:
+            raise RuntimeError(
+                f"{retry} Failed retries no more than {_UNRESPONSIVE_MAX_GAP_SECONDS:g} seconds "
+                f"apart can trigger replacement after {_UNRESPONSIVE_TIMEOUT_SECONDS:g} seconds."
+            )
+        if not self._terminate_owner_locked(socket_path, owner):
+            raise RuntimeError(f"{retry} Could not confirm that the previous instance stopped.")
 
     def acquire(
         self,
@@ -648,100 +818,83 @@ class _SharedCodexRuntime:
         owner_path: Path,
     ) -> bool:
         """Stop the recorded App Server owner while holding the node lock."""
+        process = self._local_process(socket_path)
+        if process is not None and process.poll() is not None:
+            self._forget_process()
         socket_state = self._probe_socket(socket_path)
-        owner_pid, owner_signature = _read_runtime_owner(owner_path)
+        owner = _read_runtime_owner(owner_path)
         if socket_state is _SocketState.ABSENT:
-            if self._owner_alive(socket_path, owner_pid):
+            if self._owner_state(socket_path, owner) is not _OwnerState.GONE:
                 return False
-            for path in (socket_path, signature_path, owner_path):
-                path.unlink(missing_ok=True)
+            _clear_runtime_control(socket_path, signature_path, owner_path)
             return True
         if socket_state is not _SocketState.READY:
             return False
 
+        owner = _backfill_ready_owner_locked(owner_path, owner)
         try:
             current_signature = signature_path.read_text(encoding="ascii").strip()
         except OSError:
             current_signature = ""
         if (
-            owner_pid <= 0
-            or not owner_signature
-            or owner_signature != current_signature
+            owner.pid <= 0
+            or not owner.signature
+            or owner.signature != current_signature
+            or self._owner_state(socket_path, owner) is not _OwnerState.VERIFIED
         ):
             return False
 
-        local_process = self._process
-        if local_process is not None and local_process.pid == owner_pid:
-            local_process.terminate()
-        else:
-            try:
-                os.kill(owner_pid, 15)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                return False
-
-        def stopped() -> bool:
-            return (
-                not self._owner_alive(socket_path, owner_pid)
-                and self._probe_socket(socket_path) is _SocketState.ABSENT
-            )
-
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and not stopped():
-            time.sleep(0.05)
-        if not stopped() and self._probe_socket(socket_path) is _SocketState.READY:
-            try:
-                if local_process is not None and local_process.pid == owner_pid:
-                    local_process.kill()
-                else:
-                    os.kill(owner_pid, 9)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                return False
-            deadline = time.monotonic() + 1
-            while time.monotonic() < deadline and not stopped():
-                time.sleep(0.05)
-        if not stopped():
+        if not self._terminate_owner_locked(socket_path, owner):
             return False
-
-        if local_process is not None and local_process.pid == owner_pid:
-            self._process = None
-            self._signature = None
-            self._socket_path = None
-            self._signature_path = None
-        for path in (socket_path, signature_path, owner_path):
-            path.unlink(missing_ok=True)
+        _clear_runtime_control(socket_path, signature_path, owner_path)
         return True
 
+    def _terminate_owner_locked(self, socket_path: Path, owner: _RuntimeOwner) -> bool:
+        for signal, wait_seconds in ((15, 3), (9, 1)):
+            if not self._signal_owner(socket_path, owner, signal):
+                return False
+            deadline = time.monotonic() + wait_seconds
+            while self._owner_state(socket_path, owner) is not _OwnerState.GONE:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+            else:
+                if self._probe_socket(socket_path) is not _SocketState.ABSENT:
+                    return False
+                if self._local_process(socket_path) is not None:
+                    self._forget_process()
+                return True
+        return False
+
+    def _stop_local_runtime_locked(self, socket_path: Path, signature_path: Path) -> None:
+        process = self._local_process(socket_path)
+        self._forget_process()
+        if process is None or process.poll() is not None:
+            # Another worker may already have replaced the exited child.
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=1)
+        try:
+            _clear_runtime_control(
+                socket_path, signature_path, socket_path.with_name("app-server.owner.json")
+            )
+        except OSError:
+            pass
+
     def stop(self) -> None:
+        from portalocker import Lock
+
         with self._lock:
-            process = self._process
-            self._process = None
-            self._signature = None
             socket_path = self._socket_path
             signature_path = self._signature_path
-            self._socket_path = None
-            self._signature_path = None
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=1)
-        owner_path = (
-            socket_path.parent / "app-server.owner.json"
-            if socket_path is not None
-            else None
-        )
-        for path in (socket_path, signature_path, owner_path):
-            if path is not None:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            if socket_path is not None and signature_path is not None:
+                lock_path = socket_path.with_name(_NODE_LOCK_NAME)
+                with Lock(str(lock_path), mode="a", timeout=_START_TIMEOUT_SECONDS):
+                    self._stop_local_runtime_locked(socket_path, signature_path)
 
 
 _RUNTIME = _SharedCodexRuntime()

@@ -134,6 +134,8 @@ def running_node(node):
         terminate=terminate,
         wait=lambda **_: None,
     )
+    node.runtime._socket_path = node.socket
+    node.runtime._signature_path = node.signature
 
 
 def test_attach_missing_runtime_never_starts_or_leases(node):
