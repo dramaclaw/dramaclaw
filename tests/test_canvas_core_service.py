@@ -207,7 +207,13 @@ def test_missing_or_invalid_content_length(address, length):
 
 @pytest.mark.parametrize(
     "method,path",
-    [("GET", "/unknown"), ("GET", "/v1/call"), ("POST", "/healthz"), ("UNRECOGNIZED", "/v1/call")],
+    [
+        ("GET", "/unknown"),
+        ("GET", "/v1/call"),
+        ("POST", "/healthz"),
+        ("POST", "/livez"),
+        ("UNRECOGNIZED", "/v1/call"),
+    ],
 )
 def test_unknown_route(address, method, path):
     assert_error(request(address, method, path), 404, "not_found", request_id=None)
@@ -297,6 +303,15 @@ def test_execution_timeout(address):
     after = result(call(address))
     assert after["pid"] != before["pid"]
     assert after["count"] == 1
+
+
+@pytest.mark.parametrize("default_timeout_ms", [1, 600000])
+def test_request_timeout_ms_is_the_only_execution_budget(start_server, default_timeout_ms):
+    address = start_server(DEFAULT_TIMEOUT_MS=default_timeout_ms).server_address
+    assert result(call(address, "wait", {"ms": 300}, timeout_ms=2000))["count"] == 1
+    assert_error(
+        call(address, "wait", {"ms": 300}, timeout_ms=100), 504, "canvas_core_timeout"
+    )
 
 
 def test_busy_by_count_does_not_reach_node(start_server, start_wait):
@@ -419,6 +434,47 @@ def test_healthz_times_out_while_busy_without_recent_call(start_server, start_wa
     assert result(running.result(timeout=3))["count"] == 1
 
 
+def test_livez_ok_while_all_slots_busy_and_healthz_fails(start_server, start_wait, monkeypatch):
+    server = start_server()
+    server.health_fresh_seconds = 0.2
+    server.health_ping_timeout_seconds = 0.3
+    address = server.server_address
+    running = start_wait(server, 2000)
+    status, _ = request(address, "GET", "/healthz", timeout=3)
+    assert status == 503
+
+    exchange = server.pool._exchange
+    exchanges = 0
+
+    def count_exchange(child, op, payload, timeout_seconds):
+        nonlocal exchanges
+        exchanges += 1
+        return exchange(child, op, payload, timeout_seconds)
+
+    monkeypatch.setattr(server.pool, "_exchange", count_exchange)
+    for _ in range(5):
+        started = time.monotonic()
+        assert request(address, "GET", "/livez") == (200, {"ok": True})
+        assert time.monotonic() - started < 0.5
+    assert exchanges == 0
+    assert result(running.result(timeout=3))["count"] == 1
+
+
+def test_livez_ok_at_in_flight_limit(start_server, start_wait):
+    server = start_server(SLOTS=1, MAX_QUEUED=0)
+    address = server.server_address
+    running = start_wait(server, 1500)
+    assert_error(call(address), 429, "canvas_core_busy", request_id=None)
+    assert request(address, "GET", "/livez") == (200, {"ok": True})
+    assert result(running.result(timeout=3))["count"] == 1
+
+
+def test_livez_ok_at_pending_bytes_limit(start_server):
+    address = start_server(MAX_PENDING_BYTES=0).server_address
+    assert_error(call(address), 429, "canvas_core_busy", request_id=None)
+    assert request(address, "GET", "/livez") == (200, {"ok": True})
+
+
 def test_healthz_pings_for_each_request_with_zero_freshness(start_server):
     server = start_server()
     server.health_fresh_seconds = 0
@@ -483,7 +539,6 @@ def test_config_defaults(service_module):
         "slots": 2,
         "max_queued": 32,
         "max_pending_bytes": 67108864,
-        "default_timeout_ms": 15000,
         "shutdown_grace_ms": 20000,
     }
 
@@ -497,7 +552,6 @@ def test_config_defaults(service_module):
         ("SLOTS", "0"),
         ("MAX_QUEUED", "-1"),
         ("MAX_PENDING_BYTES", "-1"),
-        ("DEFAULT_TIMEOUT_MS", "0"),
         ("SHUTDOWN_GRACE_MS", "-1"),
     ],
 )
@@ -505,6 +559,13 @@ def test_config_rejects_invalid_values(service_module, key, value):
     name = f"{PREFIX}{key}"
     with pytest.raises(ValueError, match=name):
         service_module.load_config({name: value})
+
+
+@pytest.mark.parametrize("value", ["0", "bad", "15000"])
+def test_config_ignores_retired_default_timeout(service_module, value):
+    assert service_module.load_config({f"{PREFIX}DEFAULT_TIMEOUT_MS": value}) == (
+        service_module.load_config({})
+    )
 
 
 def subprocess_env(**overrides):
@@ -587,6 +648,30 @@ def test_module_process_sigterm_handles_in_flight_call(grace_ms, wait_ms):
         assert result(response) == {"pid": ping["pid"], "count": 2}
     else:
         assert_error(response, 503, "canvas_core_unavailable")
+
+
+def test_module_process_sigterm_keeps_livez_for_accepted_connection():
+    with running_service() as (process, address), ThreadPoolExecutor(max_workers=1) as executor:
+        ping = result(call(address))
+        sent = threading.Event()
+        body = json.dumps(call_body("wait", {"ms": 1500}))
+        running = executor.submit(request, address, "POST", "/v1/call", body, sent=sent)
+        assert sent.wait(3)
+
+        connection = HTTPConnection(*address, timeout=5)
+        try:
+            connection.connect()
+            time.sleep(0.3)
+            process.terminate()
+            time.sleep(0.2)
+            connection.request("GET", "/livez")
+            with connection.getresponse() as response:
+                assert (response.status, json.load(response)) == (200, {"ok": True})
+        finally:
+            connection.close()
+
+        assert result(running.result(timeout=3)) == {"pid": ping["pid"], "count": 2}
+        assert process.wait(timeout=5) == 0
 
 
 def test_service_keeps_imports_light():
