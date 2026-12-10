@@ -140,7 +140,6 @@ class Config:
     slots: int
     max_queued: int
     max_pending_bytes: int
-    default_timeout_ms: int
     shutdown_grace_ms: int = 20000
 
 
@@ -155,9 +154,6 @@ def load_config(environ: Mapping[str, str | None] | None = None) -> Config:
             ),
             "DRAMACLAW_CANVAS_CORE_MAX_PENDING_BYTES": os.environ.get(
                 "DRAMACLAW_CANVAS_CORE_MAX_PENDING_BYTES", None
-            ),
-            "DRAMACLAW_CANVAS_CORE_DEFAULT_TIMEOUT_MS": os.environ.get(
-                "DRAMACLAW_CANVAS_CORE_DEFAULT_TIMEOUT_MS", None
             ),
             "DRAMACLAW_CANVAS_CORE_SHUTDOWN_GRACE_MS": os.environ.get(
                 "DRAMACLAW_CANVAS_CORE_SHUTDOWN_GRACE_MS", None
@@ -184,7 +180,6 @@ def load_config(environ: Mapping[str, str | None] | None = None) -> Config:
         slots=integer("SLOTS", 2, 1),
         max_queued=integer("MAX_QUEUED", 32, 0),
         max_pending_bytes=integer("MAX_PENDING_BYTES", 67108864, 0),
-        default_timeout_ms=integer("DEFAULT_TIMEOUT_MS", 15000, 1),
         shutdown_grace_ms=integer("SHUTDOWN_GRACE_MS", 20000, 0),
     )
 
@@ -203,7 +198,6 @@ class _Server(ThreadingHTTPServer):
 
     def __init__(self, config: Config, bundle_path: Path) -> None:
         self.bundle_sha256 = bundle_sha256(bundle_path)
-        self.default_timeout_seconds = config.default_timeout_ms / 1000
         self.read_timeout_seconds = REQUEST_READ_TIMEOUT_SECONDS
         self.health_fresh_seconds = HEALTH_FRESH_SECONDS
         self.health_ping_timeout_seconds = HEALTH_PING_TIMEOUT_SECONDS
@@ -213,7 +207,6 @@ class _Server(ThreadingHTTPServer):
         self.pool = CanvasCorePool(
             bundle_path,
             size=config.slots,
-            call_timeout_seconds=self.default_timeout_seconds,
             observer=self._observe_call,
         )
         self._slots = config.slots
@@ -458,6 +451,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if self.command == "GET" and self.path == "/metrics":
                 self._send_body(200, self.server.render_metrics(), _METRICS_CONTENT_TYPE)
+                return
+            if self.command == "GET" and self.path == "/livez":
+                self._send_json(200, {"ok": True})
                 return
             status, response = self._dispatch()
             self._send_json(status, response)
