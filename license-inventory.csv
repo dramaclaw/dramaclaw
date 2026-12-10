@@ -4047,6 +4047,7 @@ tests/test_codex_live.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggr
 tests/test_codex_projection.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_codex_protocol_fixtures.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_codex_resume_refreshes_tool_runtime.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+tests/test_codex_runtime_recovery.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_codex_schema_guidance.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_codex_thread_clear.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 tests/test_codex_turn_context.py,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
