@@ -29,6 +29,12 @@ from novelvideo.freezone.canvas_core_pool import (
     canvas_core_bundle_path,
 )
 
+# Bump only for incompatible changes to the wire protocol or canvas semantics.
+# The service rejects other versions with 409 (canvas_core_version_mismatch).
+# Callers neither retry nor fall back, so during a rolling release with a bump,
+# old callers still draining or awaiting replacement get 409 from the new service.
+# When bumping, accept the previous version too for one release, or release
+# during a maintenance window.
 PROTOCOL_VERSION = 1
 REQUEST_READ_TIMEOUT_SECONDS = 10
 LISTEN_BACKLOG = 128
