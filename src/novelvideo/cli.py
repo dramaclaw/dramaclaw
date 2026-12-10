@@ -1,4 +1,8 @@
-"""NovelVideo CLI (Cognee-only)."""
+"""Legacy NovelVideo command-line entry point."""
+
+# CLI 退役前需先迁移调用方：CE 镜像和本地启动脚本通过 api 子命令启动，
+# 桌面版、便携版及发布冒烟测试直接导入本模块的 app。开源版端到端验收
+# 还使用导入和生成命令，灾备恢复手册则依赖 backup restore-cell。
 
 import asyncio
 import json
