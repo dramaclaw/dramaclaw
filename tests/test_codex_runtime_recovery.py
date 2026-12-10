@@ -150,6 +150,72 @@ def test_drain_preserves_control_files_until_live_owner_exits(monkeypatch, node,
     assert not any(path.exists() for path in (node.socket, node.owner, node.signature, node.drain))
 
 
+@pytest.mark.parametrize("scenario", ["idle", "unverified", "leased", "lingering-socket"])
+def test_config_switch_drains_hung_runtime(monkeypatch, node, scenario):
+    old_pid, new_pid = 12001, 12002
+    owner = {"pid": old_pid, "processStart": "original", "signature": "old"}
+    node.owner.write_text(json.dumps(owner), encoding="utf-8")
+    node.signature.write_text("old", encoding="ascii")
+    node.socket.touch()
+    now = 100.0
+    signals = []
+    commands = []
+
+    def connect(*args, **kwargs):
+        if commands:
+            return SimpleNamespace(close=lambda: None)
+        if signals and scenario != "lingering-socket":
+            raise ConnectionRefusedError()
+        raise TimeoutError("timed out during handshake")
+
+    def start(command, **kwargs):
+        commands.append(command)
+        node.socket.touch()
+        return SimpleNamespace(pid=new_pid, poll=lambda: None)
+
+    monkeypatch.setattr(codex_app_server.time, "time", lambda: now)
+    monkeypatch.setattr(codex_app_server, "_active_turn_probe", lambda: False)
+    monkeypatch.setattr(codex_app_server, "_pid_alive", lambda pid: pid == old_pid and not signals)
+    identity = None if scenario == "unverified" else "original"
+    monkeypatch.setattr(codex_app_server, "_process_start_identity", lambda pid: (identity, False))
+    monkeypatch.setattr(codex_app_server, "_connect_local_websocket", connect)
+    monkeypatch.setattr(codex_app_server.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    monkeypatch.setattr(codex_app_server.subprocess, "Popen", start)
+
+    runtime = codex_app_server._SharedCodexRuntime()
+    assert runtime.request_restart(node.home) == "restart_required"
+    assert not signals
+    assert node.drain.exists() and node.socket.exists()
+    assert json.loads(node.owner.read_text()) == owner
+    assert node.signature.read_text() == "old"
+
+    if scenario == "leased":
+        (node.leases / "active.json").write_text(json.dumps({"workerPid": old_pid}))
+    peer = codex_app_server._SharedCodexRuntime()
+    now += 30
+    peer.release(node.home)  # The sweeper retries a pending drain through release().
+    if scenario in {"unverified", "leased"}:
+        assert not signals
+        assert node.drain.exists()
+        return
+    assert signals == [(old_pid, 15)]
+    if scenario == "lingering-socket":
+        now += 30
+        peer.release(node.home)
+        assert signals == [(old_pid, 15)]
+        assert all(path.exists() for path in (node.socket, node.owner, node.signature, node.drain))
+        return
+
+    assert not any(path.exists() for path in (node.socket, node.owner, node.signature, node.unresponsive, node.drain))
+    override = 'model_providers.gateway.base_url="https://new.example/v1"'
+    options = {**node.options, "config_overrides": (override,)}
+    assert peer.ensure(**options) == node.socket
+    assert len(commands) == 1 and commands[0][1:3] == ["--config", override]
+    assert node.signature.read_text() == codex_app_server._signature_digest(
+        (str(options["codex_bin"]), str(node.home), (override,), "")
+    )
+
+
 def test_dead_owner_replaced_only_once_by_concurrent_workers(monkeypatch, node):
     old_pid, new_pid = 12001, 12002
     node.socket.touch()

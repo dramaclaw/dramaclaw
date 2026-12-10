@@ -654,7 +654,11 @@ class _SharedCodexRuntime:
                     socket_state is not _SocketState.ABSENT
                     or owner_state is not _OwnerState.GONE
                 ):
-                    self._recover_unresponsive_runtime_locked(socket_path, owner, owner_state)
+                    retry_reason = self._recover_unresponsive_runtime_locked(
+                        socket_path, owner, owner_state
+                    )
+                    if retry_reason is not None:
+                        raise RuntimeError(retry_reason)
 
                 try:
                     _clear_runtime_control(socket_path, signature_path, owner_path)
@@ -728,19 +732,21 @@ class _SharedCodexRuntime:
 
     def _recover_unresponsive_runtime_locked(
         self, socket_path: Path, owner: _RuntimeOwner, owner_state: _OwnerState
-    ) -> None:
+    ) -> str | None:
+        """Return the retry reason, or None after confirming termination."""
         now = time.time()
         since = _unresponsive_since(socket_path, now)
         retry = "Codex App Server is temporarily unavailable; retry shortly."
         if owner_state is not _OwnerState.VERIFIED:
-            raise RuntimeError(f"{retry} Automatic replacement requires a verified owner.")
+            return f"{retry} Automatic replacement requires a verified owner."
         if now - since < _UNRESPONSIVE_TIMEOUT_SECONDS:
-            raise RuntimeError(
+            return (
                 f"{retry} Failed retries no more than {_UNRESPONSIVE_MAX_GAP_SECONDS:g} seconds "
                 f"apart can trigger replacement after {_UNRESPONSIVE_TIMEOUT_SECONDS:g} seconds."
             )
         if not self._terminate_owner_locked(socket_path, owner):
-            raise RuntimeError(f"{retry} Could not confirm that the previous instance stopped.")
+            return f"{retry} Could not confirm that the previous instance stopped."
+        return None
 
     def acquire(
         self,
@@ -839,13 +845,15 @@ class _SharedCodexRuntime:
             self._forget_process()
         socket_state = self._probe_socket(socket_path)
         owner = _read_runtime_owner(owner_path)
-        if socket_state is _SocketState.ABSENT:
-            if self._owner_state(socket_path, owner) is not _OwnerState.GONE:
+        if socket_state is not _SocketState.READY:
+            owner_state = self._owner_state(socket_path, owner)
+            if socket_state is _SocketState.UNRESPONSIVE:
+                if self._recover_unresponsive_runtime_locked(socket_path, owner, owner_state) is not None:
+                    return False
+            elif owner_state is not _OwnerState.GONE:
                 return False
             _clear_runtime_control(socket_path, signature_path, owner_path)
             return True
-        if socket_state is not _SocketState.READY:
-            return False
 
         owner = _backfill_ready_owner_locked(owner_path, owner)
         try:
