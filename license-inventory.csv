@@ -330,6 +330,7 @@ frontend/docker/19-payment-form-csp.envsh,Elastic-2.0,2026 SuperTale contributor
 frontend/docker/20-openfilm-preview.envsh,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/docker/README.md,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/docker/nginx.conf.template,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
+frontend/e2e/model-parameters.e2e.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/model-picker.e2e.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/model-picker.html,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
 frontend/e2e/plain-text-paste.e2e.ts,Elastic-2.0,2026 SuperTale contributors,REUSE.toml aggregate annotation
