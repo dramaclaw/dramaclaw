@@ -5214,6 +5214,25 @@ def test_codex_env_uses_effective_gateway_and_isolates_codex_home(
     )
 
 
+@pytest.mark.parametrize("tool_url", ["  http://api.example.test:8780/  ", "  ", None])
+def test_codex_tool_api_url(monkeypatch, tmp_path, tool_url):
+    api_url = "http://127.0.0.1:9876"
+    monkeypatch.setenv("DRAMACLAW_API_URL", api_url)
+    if tool_url is None:
+        monkeypatch.delenv("DRAMACLAW_CODEX_TOOL_API_URL", raising=False)
+    else:
+        monkeypatch.setenv("DRAMACLAW_CODEX_TOOL_API_URL", tool_url)
+    monkeypatch.setattr(chat_service, "ensure_user_codex_workspace", lambda *a, **kw: (tmp_path, tmp_path))
+    monkeypatch.setattr(chat_service, "_codex_turn_gateway_credentials",
+                        lambda *_: ("test-only", "https://gateway.example/v1"))
+
+    env = chat_service._build_codex_env("alice", "")
+
+    expected = "http://api.example.test:8780" if tool_url and tool_url.strip() else api_url
+    assert env["DRAMACLAW_API_URL"] == env["SUPERTALE_API_URL"] == expected
+    assert chat_service._load_api_url() == api_url
+
+
 def test_wheel_codex_env_preserves_mcp_runtime_plugin_fallback(monkeypatch, tmp_path):
     from novelvideo.chat import dramaclaw_mcp
 

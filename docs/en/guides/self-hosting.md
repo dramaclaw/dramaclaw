@@ -87,12 +87,15 @@ database connection strings out of the launcher environment.
 | Set on | Environment variable | Purpose |
 | --- | --- | --- |
 | API | `DRAMACLAW_CODEX_APP_SERVER_URL` | Private WebSocket address, for example `ws://codex:8791`. |
-| API | `DRAMACLAW_API_URL` | HTTP address reachable **from the tool container**, for example `http://api:8780`. The API passes it to tools that call back. |
+| API | `DRAMACLAW_CODEX_TOOL_API_URL` | API address reachable from the Codex tool container, for example `http://api:8780`. |
 | App Server | `DRAMACLAW_CODEX_APP_SERVER_LISTEN` | Optional IP and port. Defaults to `0.0.0.0:8791`. |
 | Both | `CODEX_BIN` | Absolute path of the bundled executable. Use the same path on both sides. |
 | Both | `NOVELVIDEO_STATE_DIR`, `NOVELVIDEO_RUNTIME_DIR`, `NOVELVIDEO_OUTPUT_DIR` | Mount shared state, runtime and project output at matching absolute paths. The launcher reads active turn records from state, and CE obtains the Agent gateway and model from the shared settings database. |
 | Both | `DRAMACLAW_CODEX_APP_SERVER_TOKEN_FILE` | Optional path to the shared capability-token file. Defaults to `codex/control/ws-token` under the runtime directory. The launcher creates the file with mode `0600`. |
 | Both | `DRAMACLAW_CODEX_HOME`, `DRAMACLAW_CODEX_MODEL_CATALOG_FILE`, `CODEX_REASONING_EFFORT` | If you override the image defaults, use the same values on both sides so their configuration signatures match. |
+
+When `DRAMACLAW_CODEX_TOOL_API_URL` is unset or blank, Codex tools fall back to `DRAMACLAW_API_URL` or the usual API default.
+Keep a non-loopback plain-HTTP container address out of `DRAMACLAW_API_URL` because remote MCP refuses bearer-key requests with that setting.
 
 The API passes `DRAMACLAW_AGENT_TOKEN_FILE`, `DRAMACLAW_CANVAS_COMMAND_BRIDGE_DIR`
 and `DRAMACLAW_SKILLS_DIR` to the tools that use them. These paths point into the
