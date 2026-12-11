@@ -76,6 +76,33 @@ does not select your Official/Custom/Hybrid model gateway mode; configure that i
 Source builds use the local checkout's Dockerfile and code. Setting `DRAMACLAW_VERSION`
 does not upgrade a source build or change its Codex pin; pull the desired code and rebuild.
 
+### Running the Codex App Server in a separate container
+
+Use the same application image and UID for the API and the App Server. On a private
+network, run `python -m novelvideo.chat.codex_app_server_launcher` in the App Server
+container. Give the launcher its own environment. The API supplies model credentials
+and tool authorization for each turn, so keep platform keys, storage credentials and
+database connection strings out of the launcher environment.
+
+| Set on | Environment variable | Purpose |
+| --- | --- | --- |
+| API | `DRAMACLAW_CODEX_APP_SERVER_URL` | Private WebSocket address, for example `ws://codex:8791`. |
+| API | `DRAMACLAW_API_URL` | HTTP address reachable **from the tool container**, for example `http://api:8780`. The API passes it to tools that call back. |
+| App Server | `DRAMACLAW_CODEX_APP_SERVER_LISTEN` | Optional IP and port. Defaults to `0.0.0.0:8791`. |
+| Both | `CODEX_BIN` | Absolute path of the bundled executable. Use the same path on both sides. |
+| Both | `NOVELVIDEO_STATE_DIR`, `NOVELVIDEO_RUNTIME_DIR`, `NOVELVIDEO_OUTPUT_DIR` | Mount shared state, runtime and project output at matching absolute paths. The launcher reads active turn records from state, and CE obtains the Agent gateway and model from the shared settings database. |
+| Both | `DRAMACLAW_CODEX_APP_SERVER_TOKEN_FILE` | Optional path to the shared capability-token file. Defaults to `codex/control/ws-token` under the runtime directory. The launcher creates the file with mode `0600`. |
+| Both | `DRAMACLAW_CODEX_HOME`, `DRAMACLAW_CODEX_MODEL_CATALOG_FILE`, `CODEX_REASONING_EFFORT` | If you override the image defaults, use the same values on both sides so their configuration signatures match. |
+
+The API passes `DRAMACLAW_AGENT_TOKEN_FILE`, `DRAMACLAW_CANVAS_COMMAND_BRIDGE_DIR`
+and `DRAMACLAW_SKILLS_DIR` to the tools that use them. These paths point into the
+shared mounts. The API also supplies the project, canvas and turn identifiers.
+Keep these values scoped to the turn.
+
+For configuration reloads, the launcher drains active turns before restarting its
+child process. Container shutdown follows a different path. The launcher forwards
+`SIGTERM` immediately, so replacing the container can interrupt an active conversation.
+
 ### Model Configuration
 
 Recommended and alternative options (see [Configuring Model Providers](../getting-started/configuring-models.md) for details):
