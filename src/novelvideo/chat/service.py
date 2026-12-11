@@ -3749,8 +3749,9 @@ def _build_codex_env(
         "SUPERTALE_PROJECT_UUID",
     ):
         env.pop(name, None)
-    env["DRAMACLAW_API_URL"] = _load_api_url()
-    env["SUPERTALE_API_URL"] = _load_api_url()
+    tool_api_url = env.get("DRAMACLAW_CODEX_TOOL_API_URL", "").strip().rstrip("/") or _load_api_url()
+    env["DRAMACLAW_API_URL"] = tool_api_url
+    env["SUPERTALE_API_URL"] = tool_api_url
     env.pop("DRAMACLAW_AGENT_TOKEN", None)
     env.pop("SUPERTALE_AGENT_TOKEN", None)
     if agent_token_file is not None:
