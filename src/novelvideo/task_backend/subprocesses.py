@@ -389,7 +389,7 @@ def _optional_int(value: Any) -> int | None:
         return None
 
 
-def _cancel_requested_sync(scope: dict[str, Any]) -> bool:
+def _cancel_requested_sync(scope: dict[str, Any], runner: asyncio.Runner) -> bool:
     task_id = str(scope.get("task_id") or "")
     if not task_id:
         return False
@@ -398,7 +398,7 @@ def _cancel_requested_sync(scope: dict[str, Any]) -> bool:
     except RuntimeError:
         try:
             return bool(
-                asyncio.run(
+                runner.run(
                     is_cancel_requested(
                         project_id=str(scope.get("project_id") or ""),
                         task_type=str(scope.get("task_type") or ""),
@@ -406,7 +406,8 @@ def _cancel_requested_sync(scope: dict[str, Any]) -> bool:
                         task_id=task_id,
                         beat_num=scope.get("beat_num"),
                         scope=scope.get("scope"),
-                    )
+                    ),
+                    context=contextvars.copy_context(),
                 )
             )
         except Exception:
@@ -478,6 +479,8 @@ def run_project_subprocess(
         if restricted:
             raise EgressBoundaryError("ORG_SERVICE_EGRESS_DENIED") from None
         raise
+    # Runner creates its loop lazily, on the first cancellation query.
+    cancel_runner = asyncio.Runner()
     _register_process(task_id, proc)
     try:
         while True:
@@ -489,7 +492,7 @@ def run_project_subprocess(
                 raise TaskTimedOut(
                     timeout_seconds=timeout_seconds or int(timeout or 30 * 60)
                 )
-            if _cancel_requested_sync(scope):
+            if _cancel_requested_sync(scope, cancel_runner):
                 _kill_process_group(proc)
                 with contextlib.suppress(Exception):
                     proc.communicate(timeout=1)
@@ -524,3 +527,4 @@ def run_project_subprocess(
                 continue
     finally:
         _unregister_process(task_id, proc)
+        cancel_runner.close()
