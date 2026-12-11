@@ -179,6 +179,8 @@ def _stop_child(child: subprocess.Popen, grace: float) -> None:
 def child_is_idle() -> bool:
     from novelvideo.chat import service
 
+    if server.remote_clients_active():
+        return False
     with server.attach_shared_codex(service._codex_node_home()) as codex:
         for path in service._state_root().glob("*/active_codex_turns.json"):
             entries = json.loads(path.read_text(encoding="utf-8"))

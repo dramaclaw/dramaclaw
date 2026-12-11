@@ -53,6 +53,7 @@ from novelvideo.chat.codex_app_server import (
     CodexRuntimeError,
     attach_shared_codex,
     complete_pending_drain,
+    remote_app_server_url,
     set_active_turn_probe,
 )
 from novelvideo.chat.codex_history import HISTORY_CACHE, CodexHistoryPage, CodexHistoryUnavailable
@@ -2600,11 +2601,17 @@ def _release_chat_run_lock(username: str, project: str, lock: ChatStartLock) -> 
 
 
 def _codex_thread_snapshot(thread_id: str, *, include_turns: bool = False) -> Any | None:
+    from openai_codex.errors import TransportClosedError
+
     try:
         with attach_shared_codex(_codex_node_home()) as codex:
             return codex._client.thread_read(thread_id, include_turns=include_turns).thread
     except CodexAppServerNotRunning:
         return None
+    except TransportClosedError as exc:
+        if remote_app_server_url():
+            raise CodexAppServerUnavailable("Remote Codex snapshot connection closed") from exc
+        raise
 
 
 def _codex_thread_is_active(thread: Any) -> bool:
@@ -5725,6 +5732,8 @@ async def _stream_assistant_reply_codex(
     script_upload_guidance: bool = False,
     on_thread_registered: Callable[[], None] | None = None,
 ) -> None:
+    from openai_codex.errors import TransportClosedError
+
     from novelvideo.chat.codex_live import LiveTurnProjector
 
     assistant_text = ""
@@ -6147,8 +6156,10 @@ async def _stream_assistant_reply_codex(
                         or "音频节点执行失败，前端没有返回有效回执。"  # i18n-exempt
                     ).strip()
                     audio_notice = failure
-    except asyncio.CancelledError:
-        detached = active_turn_value is not None
+    except (asyncio.CancelledError, TransportClosedError) as exc:
+        detached = active_turn_value is not None and (
+            isinstance(exc, asyncio.CancelledError) or bool(remote_app_server_url())
+        )
         if detached:
             turn_disposition = "detached"
         raise

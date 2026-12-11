@@ -235,6 +235,25 @@ def remote_control_dir() -> Path:
     return _runtime_root() / "codex" / "control"
 
 
+def _open_remote_admission_lock():
+    control = remote_control_dir()
+    control.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Keep this inode for the lifetime of the shared volume. Closing the file
+    # (including on process death) releases the lock across PID namespaces.
+    return (control / "remote-admission.lock").open("a+b")
+
+
+def remote_clients_active() -> bool:
+    import portalocker
+
+    with _open_remote_admission_lock() as lock:
+        try:
+            portalocker.lock(lock, portalocker.LOCK_EX | portalocker.LOCK_NB)
+        except portalocker.exceptions.AlreadyLocked:
+            return True
+    return False
+
+
 def remote_token_file() -> Path:
     path = os.environ.get(_REMOTE_TOKEN_FILE_ENV, "").strip()
     return Path(path).expanduser() if path else remote_control_dir() / "ws-token"
@@ -276,8 +295,7 @@ def node_signature_digest(*, codex_bin, codex_home, config_overrides, gateway_ba
     )
 
 
-def _check_remote_configuration(config, codex_home, url) -> None:
-    codex_bin = _resolve_codex_bin(config)
+def _check_remote_drain(url: str) -> None:
     state = remote_drain_state()
     if state == "force":
         _connect_remote_websocket(url).close()
@@ -287,6 +305,11 @@ def _check_remote_configuration(config, codex_home, url) -> None:
         raise CodexAppServerRestarting(
             "Codex App Server is applying new Agent configuration; retry shortly"
         )
+
+
+def _check_remote_configuration(config, codex_home, url) -> None:
+    _check_remote_drain(url)
+    codex_bin = _resolve_codex_bin(config)
     try:
         signature = remote_signature_path().read_text(encoding="ascii", errors="replace").strip()
     except OSError:
@@ -1307,8 +1330,15 @@ def shared_codex(config) -> Iterator[object]:
         raise RuntimeError("Shared Codex App Server requires an absolute CODEX_HOME")
     url = remote_app_server_url()
     if url:
-        with _remote_codex(config, url, codex_home, check_configuration=True) as codex:
-            yield codex
+        import portalocker
+
+        # Requests already barred by a drain should not keep it busy. Recheck
+        # the marker under the lease before admitting a client.
+        _check_remote_drain(url)
+        with _open_remote_admission_lock() as lock:
+            portalocker.lock(lock, portalocker.LOCK_SH)
+            with _remote_codex(config, url, codex_home, check_configuration=True) as codex:
+                yield codex
         return
     try:
         socket_path, lease_path = _RUNTIME.acquire(

@@ -137,7 +137,7 @@ def token(tmp_path, monkeypatch):
 @pytest.fixture
 def endpoint(monkeypatch, token):
     @contextmanager
-    def start(status=None, suffix="", methods=None):
+    def start(status=None, suffix="", methods=None, drop_first_snapshot=False):
         requests = []
 
         def handshake(connection, request):
@@ -156,6 +156,9 @@ def endpoint(monkeypatch, token):
                         "serverInfo": {"name": "codex-app-server", "version": "0.149.0"},
                     }
                 elif message.get("method") == "thread/read":
+                    if drop_first_snapshot and len(requests) == 1:
+                        connection.close()
+                        return
                     result = {"thread": {
                         "id": "th1", "sessionId": "th1", "cliVersion": "0.162.0",
                         "createdAt": 1, "updatedAt": 1, "cwd": "/", "ephemeral": False,
@@ -235,7 +238,7 @@ def test_remote_never_uses_local_coordination(monkeypatch, endpoint, config, tok
         server.complete_pending_drain()
         server.stop_shared_codex_runtime()
     assert len(requests) == 2
-    assert not list(token.parent.glob("*.lock"))
+    assert [path.name for path in token.parent.glob("*.lock")] == ["remote-admission.lock"]
     assert not list(token.parent.glob("*.owner.json"))
     assert not (token.parent / "active-clients").exists()
 
@@ -381,6 +384,20 @@ def test_drain_refuses_new_clients_but_allows_attach(endpoint, config, token, ma
     assert methods.count("initialize") == 1
 
 
+def test_drain_waits_for_unregistered_remote_client(endpoint, config, token):
+    from novelvideo.chat.codex_app_server_launcher import child_is_idle
+
+    with endpoint():
+        with server.shared_codex(config):
+            server.request_remote_drain()
+            assert not child_is_idle()
+            time.sleep(5.1)  # Longer than the launcher's idle confirmation interval.
+            assert not child_is_idle()
+            with pytest.raises(server.CodexAppServerRestarting):
+                connect(config)
+        assert child_is_idle()
+
+
 def test_remote_restart_then_stop(token):
     marker = token.parent / "app-server.drain"
     assert server.restart_shared_codex_runtime_when_idle() == "draining"
@@ -467,6 +484,13 @@ def unavailable_second_read(monkeypatch):
         return SimpleNamespace(status=SimpleNamespace(type="idle"), turns=[])
 
     monkeypatch.setattr(service, "_codex_thread_snapshot", snapshot)
+
+
+def test_remote_snapshot_reconnects_after_websocket_closes(endpoint):
+    with endpoint(drop_first_snapshot=True):
+        with pytest.raises(server.CodexAppServerUnavailable):
+            service._codex_thread_snapshot("th1", include_turns=True)
+        assert service._codex_thread_snapshot("th1", include_turns=True).id == "th1"
 
 
 def test_sweep_keeps_entry_on_second_read_failure(active_index, finalized, unavailable_second_read):
