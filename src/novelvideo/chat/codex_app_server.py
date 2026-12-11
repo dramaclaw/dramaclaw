@@ -4,6 +4,8 @@ Codex threads remain project-scoped, but the Rust runtime is expensive enough
 that it must not be spawned once per chat turn.  This module owns one local
 App Server process per ``CODEX_HOME`` and gives each turn a lightweight
 WebSocket connection over its private Unix socket.
+Remote mode connects to a separate service using a shared token file.
+The service handles restarts requested through its shared control directory.
 """
 
 from __future__ import annotations
@@ -20,14 +22,22 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from enum import Enum, auto
+from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator, NamedTuple
+from urllib.parse import urlsplit
 
 from novelvideo.freezone.agent_canvas_metrics import count
 
 logger = logging.getLogger(__name__)
+
+_REMOTE_URL_ENV = "DRAMACLAW_CODEX_APP_SERVER_URL"
+_REMOTE_TOKEN_FILE_ENV = "DRAMACLAW_CODEX_APP_SERVER_TOKEN_FILE"
+# WebSocket debug traces include the Authorization header.
+_remote_transport_logger = logging.Logger(__name__ + ".transport")
+_remote_transport_logger.disabled = True
 
 _SERVER_REQUEST_REFUSALS = {
     "item/commandExecution/requestApproval": {"decision": "decline"},
@@ -108,6 +118,26 @@ class CodexRuntimeError(RuntimeError):
 
 class CodexAppServerNotRunning(CodexRuntimeError):
     """There is no accepting node socket to attach to."""
+
+
+class CodexAppServerUnreachable(CodexAppServerNotRunning):
+    pass
+
+
+class CodexAppServerTokenRejected(CodexRuntimeError):
+    pass
+
+
+class CodexAppServerTokenUnavailable(CodexRuntimeError):
+    pass
+
+
+class CodexAppServerOriginRejected(CodexRuntimeError):
+    pass
+
+
+class CodexAppServerRestarting(CodexRuntimeError):
+    pass
 
 
 def _active_turn_probe() -> bool:
@@ -191,6 +221,151 @@ def _runtime_root() -> Path:
     if data_root:
         return (Path(data_root).expanduser() / "runtime").resolve()
     return Path(__file__).resolve().parents[3] / "runtime"
+
+
+def remote_app_server_url() -> str:
+    return os.environ.get(_REMOTE_URL_ENV, "").strip()
+
+
+def remote_control_dir() -> Path:
+    return _runtime_root() / "codex" / "control"
+
+
+def remote_token_file() -> Path:
+    path = os.environ.get(_REMOTE_TOKEN_FILE_ENV, "").strip()
+    return Path(path).expanduser() if path else remote_control_dir() / "ws-token"
+
+
+def remote_signature_path() -> Path:
+    return remote_control_dir() / "app-server.signature"
+
+
+def remote_drain_path() -> Path:
+    return remote_control_dir() / "app-server.drain"
+
+
+def request_remote_drain(*, force: bool = False, reason: str = "") -> None:
+    path = remote_drain_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if force:
+        from novelvideo.utils.state_index_files import write_json_atomic
+
+        write_json_atomic(path, {"force": True, "reason": reason})
+    else:
+        with suppress(FileExistsError):
+            path.touch(mode=0o600, exist_ok=False)
+
+
+def remote_drain_state() -> str:
+    try:
+        marker = json.loads(remote_drain_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "none"
+    except (OSError, ValueError):
+        return "drain"
+    return "force" if isinstance(marker, dict) and marker.get("force") is True else "drain"
+
+
+def node_signature_digest(*, codex_bin, codex_home, config_overrides, gateway_base_url) -> str:
+    return _signature_digest(
+        (str(codex_bin), str(codex_home), tuple(config_overrides), gateway_base_url)
+    )
+
+
+def _check_remote_configuration(config, codex_home, url) -> None:
+    codex_bin = _resolve_codex_bin(config)
+    state = remote_drain_state()
+    if state == "force":
+        _connect_remote_websocket(url).close()
+        raise CodexAppServerRestarting("Codex App Server service is restarting; retry shortly")
+    if state == "drain":
+        raise CodexAppServerRestarting(
+            "Codex App Server is applying new Agent configuration; retry shortly"
+        )
+    try:
+        signature = remote_signature_path().read_text(encoding="ascii", errors="replace").strip()
+    except OSError:
+        return
+    if signature and signature != node_signature_digest(
+        codex_bin=codex_bin, codex_home=codex_home, config_overrides=config.config_overrides,
+        gateway_base_url=config.env.get("DRAMACLAW_CODEX_GATEWAY_BASE_URL", ""),
+    ):
+        request_remote_drain()
+        raise CodexAppServerRestarting(
+            "Codex App Server service is still running with the previous Agent configuration; "
+            "a restart has been requested. Retry shortly. If this persists, the service operator "
+            "must align the service configuration with the API."
+        )
+
+
+def _connect_remote_websocket(url: str):
+    from websockets.exceptions import InvalidStatus
+    from websockets.sync.client import connect
+
+    try:
+        authority = re.fullmatch(r"ws://(?:\[[^\]]+\]|[^:/@?#\s]+):[0-9]+/?", url)
+        if not authority or not urlsplit(url).port:
+            raise ValueError
+    except ValueError:
+        raise CodexRuntimeError(f"{_REMOTE_URL_ENV} must look like ws://<host>:<port>") from None
+
+    try:
+        token = remote_token_file().read_text(encoding="ascii").strip()
+        if not token or any(not 33 <= ord(char) <= 126 for char in token):
+            raise ValueError
+    except (OSError, ValueError):
+        raise CodexAppServerTokenUnavailable(
+            "Codex App Server connection token file cannot be read. The Codex App Server service "
+            "creates it in the shared runtime directory; the service operator must start the "
+            "service and share that directory with the API."
+        ) from None
+
+    socket_path = remote_control_dir() / "app-server.sock"
+    try:
+        websocket = connect(
+            url.rstrip("/") + "/rpc", additional_headers={"Authorization": f"Bearer {token}"},
+            proxy=None, compression=None, max_size=_MAX_MESSAGE_BYTES,
+            open_timeout=_CONNECT_TIMEOUT_SECONDS, logger=_remote_transport_logger,
+        )
+    except InvalidStatus as exc:
+        status = exc.response.status_code
+        if status == 401:
+            raise CodexAppServerTokenRejected(
+                "Codex App Server service rejected the connection token (HTTP 401). The service "
+                "was probably restarted with a new token, or the API and the service read "
+                "different token files; the service operator must make both sides use the same "
+                "token file."
+            ) from None
+        if status == 403:
+            raise CodexAppServerOriginRejected(
+                "Codex App Server service refused the connection (HTTP 403). It rejects requests "
+                "that carry an Origin header; the service operator must remove whatever adds that "
+                "header between the API and the service."
+            ) from None
+        raise CodexRuntimeError(
+            f"Codex App Server service refused the connection (HTTP {status}); "
+            "the service operator must check the service."
+        ) from None
+    except OSError as exc:
+        restart_notice = ""
+        if isinstance(exc, TimeoutError):
+            with suppress(OSError):
+                socket_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                now = time.time()
+                if now - _unresponsive_since(socket_path, now) >= _UNRESPONSIVE_TIMEOUT_SECONDS:
+                    request_remote_drain(force=True, reason="unresponsive")
+                    restart_notice = "; requested restart of unresponsive service"
+        logger.warning(
+            "Codex App Server service connect failed (%s) at %s%s",
+            type(exc).__name__, url, restart_notice,
+        )
+        raise CodexAppServerUnreachable(
+            "Codex App Server service is unreachable. It runs as a separate service that the API "
+            "does not start; the service operator must start or restore it, then retry."
+        ) from None
+    with suppress(OSError):
+        socket_path.with_suffix(".unresponsive").unlink(missing_ok=True)
+    return websocket
 
 
 def _control_paths(codex_home: Path) -> tuple[Path, Path, Path]:
@@ -927,6 +1102,10 @@ _RUNTIME = _SharedCodexRuntime()
 def stop_shared_codex_runtime() -> None:
     """Drop the node runtime when turn-secret cleanup cannot be proven."""
 
+    if remote_app_server_url():
+        request_remote_drain(force=True, reason="turn-secret cleanup could not be verified")
+        logger.warning("Forced Codex App Server restart requested after uncertain secret cleanup")
+        return
     _RUNTIME.stop()
 
 
@@ -945,11 +1124,16 @@ def _resolve_codex_home(codex_home: Path | None) -> Path:
 
 def restart_shared_codex_runtime_when_idle(codex_home: Path | None = None) -> str:
     """Apply new node-level configuration without interrupting active turns."""
+    if remote_app_server_url():
+        request_remote_drain()
+        return "draining"
     return _RUNTIME.request_restart(_resolve_codex_home(codex_home))
 
 
 def complete_pending_drain(codex_home: Path | None = None) -> None:
     """Stop a drained node once its leases and running turns are gone."""
+    if remote_app_server_url():
+        return
     _RUNTIME.release(_resolve_codex_home(codex_home))
 
 
@@ -968,7 +1152,7 @@ class _UnixSocketCodexClient:
     """Build the SDK client lazily so importing chat does not require Codex."""
 
     @staticmethod
-    def create(config, socket_path: Path):
+    def create(config, socket_path: Path | None = None, *, connect: Callable | None = None):
         from openai_codex.client import CodexClient as SdkCodexClient
         from openai_codex.errors import CodexError, TransportClosedError
         from websockets.exceptions import ConnectionClosed
@@ -987,7 +1171,7 @@ class _UnixSocketCodexClient:
             def start(self) -> None:
                 if self._websocket is not None:
                     return
-                self._websocket = _connect_local_websocket(
+                self._websocket = connect() if connect is not None else _connect_local_websocket(
                     self._socket_path,
                     uri="ws://localhost/rpc",
                     compression=None,
@@ -1055,6 +1239,35 @@ class _UnixSocketCodexClient:
 
 
 @contextmanager
+def _remote_codex(config, url: str, codex_home: Path, *, check_configuration: bool):
+    from openai_codex import Codex
+    from openai_codex._initialize_metadata import validate_initialize_metadata
+
+    client = None
+    try:
+        try:
+            if check_configuration:
+                _check_remote_configuration(config, codex_home, url)
+            client = _UnixSocketCodexClient.create(
+                config, connect=partial(_connect_remote_websocket, url)
+            )
+            client.start()
+            codex = object.__new__(Codex)
+            codex._client = client
+            codex._init = validate_initialize_metadata(client.initialize())
+        except CodexRuntimeError:
+            raise
+        except Exception as exc:
+            if check_configuration:
+                raise CodexRuntimeError(str(exc)) from exc
+            raise
+        yield codex
+    finally:
+        if client is not None:
+            client.close()
+
+
+@contextmanager
 def attach_shared_codex(config_or_codex_home) -> Iterator[object]:
     """Attach to a running node without leasing it or waiting for its drain."""
     from openai_codex import Codex, CodexConfig
@@ -1067,6 +1280,11 @@ def attach_shared_codex(config_or_codex_home) -> Iterator[object]:
         config = config_or_codex_home
         home_raw = str((config.env or {}).get("CODEX_HOME", "") or "").strip()
         codex_home = _resolve_codex_home(Path(home_raw).expanduser() if home_raw else None)
+    url = remote_app_server_url()
+    if url:
+        with _remote_codex(config, url, codex_home, check_configuration=False) as codex:
+            yield codex
+        return
     socket_path, _lock_path, _signature_path = _control_paths(codex_home)
     if _SharedCodexRuntime._probe_socket(socket_path) is not _SocketState.READY:
         raise CodexAppServerNotRunning("Codex app-server is not running")
@@ -1095,6 +1313,11 @@ def shared_codex(config) -> Iterator[object]:
     codex_home = Path(codex_home_raw)
     if not codex_home.is_absolute():
         raise RuntimeError("Shared Codex App Server requires an absolute CODEX_HOME")
+    url = remote_app_server_url()
+    if url:
+        with _remote_codex(config, url, codex_home, check_configuration=True) as codex:
+            yield codex
+        return
     try:
         socket_path, lease_path = _RUNTIME.acquire(
             codex_bin=_resolve_codex_bin(config),
