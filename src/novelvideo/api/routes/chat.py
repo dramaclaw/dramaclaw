@@ -151,11 +151,13 @@ _REASONING_REQUIRED_ERROR_MESSAGE = (
 def _user_facing_chat_error(exc: BaseException) -> str:
     """Turn provider/runtime failures into stable, safe chat copy."""
 
-    from novelvideo.chat.codex_app_server import CodexRuntimeError
+    from novelvideo.chat.codex_app_server import CodexAppServerUnreachable, CodexRuntimeError
     from novelvideo.chat.hermes_fork_requirement import HermesForkMissing
 
     if isinstance(exc, chat_service.RetiredHermesBackend):
         return str(exc)  # Fixed configuration guidance, never a provider payload.
+    if isinstance(exc, CodexAppServerUnreachable):
+        return "无法连接独立 Codex 服务，请联系管理员恢复服务后重试。"
     if isinstance(exc, (CodexRuntimeError, HermesForkMissing)):
         return "本地助手运行时不可用：请重启应用；若仍失败，请更新应用并导出诊断日志。"
 
