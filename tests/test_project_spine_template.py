@@ -91,6 +91,9 @@ def _legacy_resolution(tmp_path, *, username: str = "alice", project: str = "dem
 
 
 def _project_scope_resolver(tmp_path):
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(tmp_path / "state", knowledge_pipeline="structured_v1")
+
     async def resolve(*args, **kwargs):
         return _legacy_resolution(tmp_path)
 

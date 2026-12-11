@@ -2635,6 +2635,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "Nhập lại văn bản gốc",
+    "legacyProjectReimport": "Hãy tạo dự án mới và nhập văn bản gốc để tiếp tục tạo nội dung. Bạn vẫn có thể xem dự án và tư liệu cũ.",
+    "legacyProjectCreate": "Tạo dự án",
       "renameTitle": "Đổi tên asset",
       "confirmRename": "Đổi tên sẽ thay đổi ID asset. Các kế hoạch, bảng phân cảnh và kết quả đã tạo sẽ không được chuyển tự động. Sau khi lưu, bạn có thể cần lập kế hoạch và tạo lại. Bạn có muốn tiếp tục không?",
       "edit": "Sửa",

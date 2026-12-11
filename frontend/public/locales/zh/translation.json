@@ -2752,6 +2752,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "需要重新导入原文",
+    "legacyProjectReimport": "请新建项目并导入原文，再继续生成。原项目和已有素材仍可查看。",
+    "legacyProjectCreate": "新建项目",
       "renameTitle": "资产改名",
       "confirmRename": "修改名称会改变资产 ID。已有规划、分镜及生成结果不会自动迁移，保存后可能需要重新规划并生成。是否继续？",
       "edit": "编辑",

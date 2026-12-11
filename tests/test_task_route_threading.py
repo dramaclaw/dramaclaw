@@ -53,14 +53,16 @@ async def test_episode_scene_planner_reads_task_state_off_event_loop(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_episode_identity_planner_reads_task_state_off_event_loop(monkeypatch):
+async def test_episode_identity_planner_reads_task_state_off_event_loop(monkeypatch, tmp_path):
     from novelvideo.api.routes import episodes
 
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(tmp_path / "state", knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(project_id="proj_123")
     manager = RecordingTaskManager(task=SimpleNamespace(status="running"))
 
     async def resolve_project_scope(*_args, **_kwargs):
-        return SimpleNamespace(ctx=ctx)
+        return SimpleNamespace(ctx=ctx, state_dir=tmp_path / "state")
 
     monkeypatch.setattr(episodes, "resolve_project_scope", resolve_project_scope)
     monkeypatch.setattr(episodes, "get_task_manager", lambda: manager)
@@ -78,6 +80,8 @@ async def test_episode_identity_planner_reads_task_state_off_event_loop(monkeypa
 async def test_scene_build_reads_task_list_off_event_loop(monkeypatch, tmp_path: Path):
     from novelvideo.api.routes import scenes
 
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(tmp_path / "state", knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(project_id="proj_123", state_dir=tmp_path / "state")
     manager = RecordingTaskManager(
         tasks=[SimpleNamespace(task_type="episode_scene_planner", status="running")]

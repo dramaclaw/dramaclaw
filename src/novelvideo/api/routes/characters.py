@@ -13,6 +13,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Depends, UploadFile, File, Query
 from fastapi.responses import JSONResponse
 
+from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired, is_cognee_legacy
 from novelvideo.api.routes.voice_design import (
     SaveCharacterVoiceRequest,
     ApplyLibraryVoiceRequest,
@@ -902,6 +903,8 @@ async def build_characters(project: str, user: dict = Depends(get_api_user)):
     """从知识图谱补充缺失角色。"""
     logger.info("[%s] build_characters", project)
     resolved = await resolve_project_scope(project, user, required_role="editor")
+    if is_cognee_legacy(resolved.state_dir):
+        return LegacyProjectReimportRequired().response()
     ctx = resolved.ctx
     output_dir = resolved.output_dir
     if ctx is not None:

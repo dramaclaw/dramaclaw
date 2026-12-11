@@ -42,8 +42,6 @@ dependencies = [
     "fastapi>=0.128.0",
     "httpx>=0.28.0",
     "python-docx>=1.1.0",
-    "cognee==1.0.5",
-    "litellm>=1.85.0.dev1",
     "nest-asyncio>=1.5.0",
     "claude-agent-sdk>=0.1.72",
     "mcp==1.28.0",
@@ -94,10 +92,11 @@ dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-xdist>=3.5.0",
-    "fakeredis>=2.20.0",
+    "fakeredis[lua]>=2.20.0",
     "respx>=0.22.0",
     "ruff==0.15.20",
     "playwright>=1.58.0",
+    "black==26.5.1",
 ]
 
 [tool.ruff]
@@ -164,6 +163,7 @@ select = ["E4", "E7", "E9", "F"]
 "tests/test_wysiwyg_neo4j.py" = ["F401"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "-m 'not ee and not e2e'"

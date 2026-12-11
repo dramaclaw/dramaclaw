@@ -14,6 +14,15 @@ from novelvideo.novel_source import (
 )
 
 
+@pytest.fixture
+def state_dir(tmp_path):
+    from novelvideo.project_config import save_project_config_in_state_dir
+
+    state = tmp_path / "state"
+    save_project_config_in_state_dir(state, knowledge_pipeline="structured_v1")
+    return state
+
+
 class RejectEnqueueBackend:
     async def enqueue_project_task(self, *_args, **_kwargs):
         raise AssertionError("task must not be enqueued without an imported novel")
@@ -33,13 +42,13 @@ def test_imported_novel_requires_non_whitespace_content(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_build_characters_rejects_missing_novel_before_enqueue(tmp_path, monkeypatch):
+async def test_build_characters_rejects_missing_novel_before_enqueue(tmp_path, monkeypatch, state_dir):
     from novelvideo.api.routes import characters
 
-    ctx = SimpleNamespace(project_id="project-1")
+    ctx = SimpleNamespace(project_id="project-1", state_dir=state_dir)
 
     async def resolve_scope(project, user, *, required_role="viewer"):
-        return SimpleNamespace(ctx=ctx, project_dir=tmp_path, output_dir=str(tmp_path))
+        return SimpleNamespace(ctx=ctx, project_dir=tmp_path, output_dir=str(tmp_path), state_dir=state_dir)
 
     monkeypatch.setattr(characters, "resolve_project_scope", resolve_scope)
     monkeypatch.setattr(characters, "get_task_backend", RejectEnqueueBackend)
@@ -54,10 +63,10 @@ async def test_build_characters_rejects_missing_novel_before_enqueue(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_build_scenes_rejects_missing_novel_before_enqueue(tmp_path, monkeypatch):
+async def test_build_scenes_rejects_missing_novel_before_enqueue(tmp_path, monkeypatch, state_dir):
     from novelvideo.api.routes import scenes
 
-    ctx = SimpleNamespace(project_id="project-1")
+    ctx = SimpleNamespace(project_id="project-1", state_dir=state_dir)
 
     async def resolve_scene(project, user, *, required_role="editor"):
         return ctx, "alice", "demo", tmp_path, str(tmp_path), object()
@@ -75,10 +84,10 @@ async def test_build_scenes_rejects_missing_novel_before_enqueue(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_plan_episodes_rejects_missing_novel_before_enqueue(tmp_path, monkeypatch):
+async def test_plan_episodes_rejects_missing_novel_before_enqueue(tmp_path, monkeypatch, state_dir):
     from novelvideo.api.routes import episodes
 
-    ctx = SimpleNamespace(project_id="project-1")
+    ctx = SimpleNamespace(project_id="project-1", state_dir=state_dir)
 
     async def resolve_scope(project, user, *, required_role="viewer"):
         return SimpleNamespace(

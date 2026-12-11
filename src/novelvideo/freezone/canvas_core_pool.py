@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -13,7 +15,7 @@ import shutil
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 
 from novelvideo.freezone.agent_canvas_metrics import count, observe
@@ -22,7 +24,54 @@ from novelvideo.task_backend.subprocesses import (
     _has_network_argument,
 )
 
+if TYPE_CHECKING:
+    from novelvideo.freezone.canvas_core_client import CanvasCoreClient
+
 logger = logging.getLogger(__name__)
+
+# Mirrors the operations array in worker.ts and bounds metric cardinality.
+KNOWN_OPS: frozenset[str] = frozenset(
+    {
+        "plan_canvas_creation",
+        "describe_canvases",
+        "recipe_compile_request",
+        "recipe_compile_result",
+        "ping",
+        "story_attach",
+        "plan_workflow",
+        "apply_commands",
+        "answer_context",
+        "image_generation_request",
+        "image_generation_patch",
+        "video_generation_request",
+        "video_generation_patch",
+        "audio_generation_request",
+        "audio_generation_patch",
+        "text_generation_request",
+        "text_generation_patch",
+        "generation_error_describe",
+        "image_tool_request",
+        "image_tool_patch",
+        "image_tool_place",
+        "audio_translate_request",
+        "audio_translate_patch",
+        "world_generation_request",
+        "world_generation_patch",
+        "world_generation_upstream",
+    }
+)
+
+
+def metric_op_label(op: str) -> str:
+    return op if op in KNOWN_OPS else "other"
+
+
+@dataclass(frozen=True)
+class _PoolStats:
+    in_use: int
+    waiting: int
+    workers: int
+    discards: int
 
 
 class CanvasCoreError(RuntimeError):
@@ -79,6 +128,7 @@ class CanvasCorePool:
         call_timeout_seconds: float = 15,
         max_old_space_mb: int = 512,
         max_calls_per_child: int = 500,
+        observer: Callable[[str, float, float | None], None] | None = None,
     ):
         if min(size, call_timeout_seconds, max_old_space_mb, max_calls_per_child) <= 0:
             raise ValueError("canvas core pool limits must be positive")
@@ -87,11 +137,23 @@ class CanvasCorePool:
         self.call_timeout_seconds = call_timeout_seconds
         self.max_old_space_mb = max_old_space_mb
         self.max_calls_per_child = max_calls_per_child
+        self._observer = observer
         self._condition = threading.Condition()
         self._idle: list[_Child] = []
         self._children: set[_Child] = set()
         self._total = 0
+        self._waiting = 0
+        self._discards = 0
         self._closed = False
+
+    def stats(self) -> _PoolStats:
+        with self._condition:
+            in_use = self._total - len(self._idle)
+            waiting = self._waiting
+            children = tuple(self._children)
+            discards = self._discards
+        workers = sum(child.process.poll() is None for child in children)
+        return _PoolStats(in_use, waiting, workers, discards)
 
     def spawn_spec(self) -> tuple[list[str], Path, dict[str, str]]:
         node = shutil.which("node")
@@ -129,8 +191,8 @@ class CanvasCorePool:
         threading.Thread(target=_drain_stderr, args=(process,), daemon=True).start()
         return _Child(process)
 
-    def _acquire(self, timeout_seconds: float) -> _Child:
-        deadline = time.monotonic() + timeout_seconds
+    def _acquire(self, timeout_seconds: float, *, deadline: float | None = None) -> _Child:
+        wait_until = time.monotonic() + timeout_seconds if deadline is None else deadline
         with self._condition:
             while True:
                 if self._closed:
@@ -140,10 +202,16 @@ class CanvasCorePool:
                 if self._total < self.size:
                     self._total += 1
                     break
-                remaining = deadline - time.monotonic()
+                remaining = wait_until - time.monotonic()
                 if remaining <= 0:
+                    if deadline is not None:
+                        raise CanvasCoreError("canvas_core_timeout", "Canvas core call timed out")
                     raise CanvasCoreError("canvas_core_busy", "Canvas core pool is busy")
-                self._condition.wait(remaining)
+                self._waiting += 1
+                try:
+                    self._condition.wait(remaining)
+                finally:
+                    self._waiting -= 1
         try:
             child = self._spawn()
         except BaseException:
@@ -175,6 +243,7 @@ class CanvasCorePool:
         with self._condition:
             self._children.discard(child)
             self._total -= 1
+            self._discards += 1
             self._condition.notify_all()
 
     def _exchange(self, child: _Child, op: str, payload: dict, timeout_seconds: float) -> Any:
@@ -224,22 +293,37 @@ class CanvasCorePool:
             raise CanvasCoreError("canvas_core_protocol", "Invalid canvas core response") from exc
         raise _WorkerError(error["code"], error["message"], details=error.get("details"))
 
-    def call(self, op: str, payload: dict) -> dict:
-        return self._call(op, payload, any_result=False)
+    def call(self, op: str, payload: dict, *, timeout_seconds: float | None = None) -> dict:
+        """Call the worker with an optional budget shared by queueing and execution."""
+        return self._call(op, payload, any_result=False, timeout_seconds=timeout_seconds)
 
-    def call_value(self, op: str, payload: dict) -> Any:
+    def call_value(self, op: str, payload: dict, *, timeout_seconds: float | None = None) -> Any:
         """Like ``call``, but the worker result may be any JSON value (null, bool, ...)."""
-        return self._call(op, payload, any_result=True)
+        return self._call(op, payload, any_result=True, timeout_seconds=timeout_seconds)
 
-    def _call(self, op: str, payload: dict, *, any_result: bool) -> Any:
+    def _call(
+        self, op: str, payload: dict, *, any_result: bool, timeout_seconds: float | None
+    ) -> Any:
         started = time.monotonic()
-        timeout_seconds = self.call_timeout_seconds
+        if timeout_seconds is not None and not timeout_seconds > 0:
+            raise ValueError("timeout_seconds must be positive")
+        deadline = started + timeout_seconds if timeout_seconds is not None else None
+        exchange_timeout = self.call_timeout_seconds
+        label = metric_op_label(op)
+        acquired = exchange_started = None
         child = None
         discard = True
         try:
-            child = self._acquire(timeout_seconds)
+            child = self._acquire(exchange_timeout, deadline=deadline)
+            acquired = time.monotonic()
+            if deadline is not None:
+                exchange_timeout = deadline - acquired
+                if exchange_timeout <= 0:
+                    discard = False
+                    raise CanvasCoreError("canvas_core_timeout", "Canvas core call timed out")
+            exchange_started = time.monotonic()
             try:
-                result = self._exchange(child, op, payload, timeout_seconds)
+                result = self._exchange(child, op, payload, exchange_timeout)
             except _WorkerError:
                 child.calls += 1
                 discard = child.calls >= self.max_calls_per_child
@@ -252,13 +336,20 @@ class CanvasCorePool:
             discard = child.calls >= self.max_calls_per_child
             return result
         except CanvasCoreError as exc:
-            count(f"canvas_core.{op}.error.{exc.code}")
+            count(f"canvas_core.{label}.error.{exc.code}")
             _log_failure(op, exc)
             raise
         finally:
+            finished = time.monotonic()
             if child is not None:
                 self._release(child, discard=discard)
-            observe(f"canvas_core.{op}.ms", (time.monotonic() - started) * 1000)
+            observe(f"canvas_core.{label}.ms", (time.monotonic() - started) * 1000)
+            if self._observer is not None:
+                self._observer(
+                    label,
+                    (acquired or finished) - started,
+                    None if exchange_started is None else finished - exchange_started,
+                )
 
     def warm(self) -> None:
         children = []
@@ -298,7 +389,7 @@ class CanvasCorePool:
             self._release(child, discard=True)
 
 
-_pool: CanvasCorePool | None = None
+_pool: CanvasCorePool | CanvasCoreClient | None = None
 _pool_lock = threading.Lock()
 
 
@@ -310,6 +401,13 @@ def canvas_core_bundle_path() -> Path:
 
 
 def canvas_core_unavailable_reason() -> str | None:
+    url = os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip()
+    if url:
+        try:
+            _normalize_service_url(url)
+        except CanvasCoreError as exc:
+            return str(exc)
+        return None
     if shutil.which("node") is None:
         return "Node.js was not found on PATH."
     bundle = canvas_core_bundle_path()
@@ -318,9 +416,33 @@ def canvas_core_unavailable_reason() -> str | None:
     return None
 
 
-def get_canvas_core_pool() -> CanvasCorePool:
+def _normalize_service_url(url: str) -> str:
+    from novelvideo.freezone.canvas_core_client import CanvasCoreServiceError, normalize_base_url
+
+    try:
+        return normalize_base_url(url)
+    except ValueError as exc:
+        raise CanvasCoreServiceError(
+            "canvas_core_unavailable",
+            "DRAMACLAW_CANVAS_CORE_URL is not a valid canvas-core service URL: "
+            f"{exc}. Set it to http(s)://host:port, or unset it to use the in-process pool.",
+        ) from exc
+
+
+def get_canvas_core_pool() -> CanvasCorePool | CanvasCoreClient:
     global _pool
+    url = os.environ.get("DRAMACLAW_CANVAS_CORE_URL", "").strip()
     with _pool_lock:
-        if _pool is None or _pool._closed:
+        if url:
+            from novelvideo.freezone.canvas_core_client import CanvasCoreClient
+
+            base_url = _normalize_service_url(url)
+            if (
+                not isinstance(_pool, CanvasCoreClient)
+                or _pool.base_url != base_url
+                or _pool._closed
+            ):
+                _pool = CanvasCoreClient(base_url)
+        elif not isinstance(_pool, CanvasCorePool) or _pool._closed:
             _pool = CanvasCorePool(canvas_core_bundle_path())
         return _pool

@@ -489,14 +489,6 @@ def get_newapi_structured_output_model_settings() -> dict:
     return {"openai_reasoning_effort": "none"}
 
 
-def get_newapi_structured_output_litellm_kwargs() -> dict:
-    """Disable reasoning for Cognee/Instructor calls routed through LiteLLM."""
-    return {
-        "reasoning_effort": "none",
-        "allowed_openai_params": ["reasoning_effort"],
-    }
-
-
 def get_superpower_pydantic_model(
     *,
     feature_provider_env: str | None = None,

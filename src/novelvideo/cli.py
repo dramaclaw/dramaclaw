@@ -1,4 +1,8 @@
-"""NovelVideo CLI (Cognee-only)."""
+"""Legacy NovelVideo command-line entry point."""
+
+# CLI 退役前需先迁移调用方：CE 镜像和本地启动脚本通过 api 子命令启动，
+# 桌面版、便携版及发布冒烟测试直接导入本模块的 app。开源版端到端验收
+# 还使用导入和生成命令，灾备恢复手册则依赖 backup restore-cell。
 
 import asyncio
 import json
@@ -8,7 +12,6 @@ from typing import Optional
 
 import typer
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from novelvideo.backup.cli import backup_app
 from novelvideo.cognee import CogneeStore
@@ -116,82 +119,44 @@ def import_novel(
     novel: str = typer.Option(..., "--novel", "-n", help="小说文件路径"),
     project: str = typer.Option(..., "--project", "-p", help="项目名称"),
 ):
-    """导入小说到 Cognee 图谱。"""
-    _ensure_nest_asyncio()
-    console.print(f"[bold blue]导入小说[/bold blue]: {novel}")
-    console.print(f"[bold blue]项目名称[/bold blue]: {project}")
+    """使用结构化提取导入小说、生成角色并按章节分集。"""
+    from novelvideo.config import get_project_dir
+    from novelvideo.knowledge_pipeline import (
+        KNOWLEDGE_PIPELINE_STRUCTURED,
+        require_structured_pipeline,
+    )
+    from novelvideo.project_config import save_project_config_in_state_dir
+    from novelvideo.sqlite_store import SQLiteStore
+    from novelvideo.structured_builders import build_characters_structured
+    from novelvideo.structured_ingest import ingest_source_text_structured
 
-    if not os.path.exists(novel):
-        console.print(f"[red]错误: 文件不存在 {novel}[/red]")
-        raise typer.Exit(1)
+    if not Path(novel).is_file():
+        raise typer.BadParameter(f"文件不存在: {novel}")
+    output_dir = Path(get_project_dir(project))
+    state_dir = output_dir
+    if "/" in project:
+        from novelvideo.utils.project_paths import ProjectPaths
+        state_dir = ProjectPaths(*project.split("/", 1)).state_dir
 
-    ensure_project_dirs(project)
+    if state_dir.exists() or output_dir.exists():
+        require_structured_pipeline(state_dir)
+    else:
+        state_dir.mkdir(parents=True, exist_ok=False)
+        save_project_config_in_state_dir(state_dir, knowledge_pipeline=KNOWLEDGE_PIPELINE_STRUCTURED)
 
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-    ) as progress:
-        task = progress.add_task("导入小说并构建索引...", total=None)
-
-        async def do_import():
-            store = CogneeStore(project)
-            try:
-                await store.initialize()
-                return await store.ingest_novel(novel)
-            finally:
-                await store.close()
-
-        try:
-            result = asyncio.run(do_import())
-            progress.update(task, description="[green]导入完成![/green]")
-        except Exception as e:
-            console.print(f"[red]导入失败: {e}[/red]")
-            raise typer.Exit(1)
-
-    console.print("[bold green]✓ 小说导入成功！[/bold green]")
-    console.print(f"  字符数: {result['char_count']}")
-    console.print(f"  角色数: {result.get('characters', 0)}")
-    console.print(f"  剧集数: {result.get('episodes', 0)}")
-    console.print(f"  数据集: {result['dataset']}")
-    console.print(f"\n[dim]下一步: novelvideo cognee-profile -p {project}[/dim]")
-
-
-@app.command()
-def cognee_ingest(
-    project: str = typer.Option(..., "--project", "-p", help="项目名称"),
-    novel: str = typer.Option(..., "--novel", "-n", help="小说文件路径"),
-    rebuild: bool = typer.Option(False, "--rebuild", help="重建图谱（清除旧数据）"),
-    episodes: int = typer.Option(10, "--episodes", "-e", help="目标剧集数"),
-):
-    """使用 Cognee 导入小说（一次性完成：原文 + 角色 + 剧集）。"""
-    _ensure_nest_asyncio()
-    console.print(f"[bold blue]Cognee 统一导入[/bold blue]: {novel} → {project}")
-
-    async def do_ingest():
-        store = CogneeStore(project)
+    async def do_import():
+        store = SQLiteStore(project)
         try:
             await store.initialize()
-            return await store.ingest_novel(
-                novel,
-                rebuild=rebuild,
-                target_episodes=episodes,
-            )
+            result = await ingest_source_text_structured(store, novel)
+            characters = await build_characters_structured(store)
+            episodes = await store.build_episodes_from_chapters()
+            return result["char_count"], len(characters), len(episodes)
         finally:
             await store.close()
 
-    try:
-        result = asyncio.run(do_ingest())
-    except Exception as e:
-        console.print(f"[red]❌ 导入失败: {e}[/red]")
-        raise typer.Exit(1)
-
-    console.print("\n[green]✅ 导入完成[/green]")
-    console.print(f"  字符数: {result['char_count']}")
-    console.print(f"  角色数: {result.get('characters', 0)}")
-    console.print(f"  剧集数: {result.get('episodes', 0)}")
-    console.print(f"  数据集: {result['dataset']}")
-    console.print(f"\n[dim]下一步: novelvideo cognee-profile -p {project}[/dim]")
+    chars, characters, episodes = asyncio.run(do_import())
+    console.print(f"导入完成：{chars} 字，{characters} 个角色，{episodes} 集。")
 
 
 @app.command()
@@ -215,7 +180,7 @@ def cognee_profile(
         raise typer.Exit(1)
 
     if not characters:
-        console.print("[yellow]⚠️ 图谱中没有角色数据，请先运行 cognee-ingest[/yellow]")
+        console.print("[yellow]⚠️ 图谱中没有角色数据，请先运行 import-novel[/yellow]")
         raise typer.Exit(1)
 
     console.print(f"[cyan]图谱中有 {len(characters)} 个角色[/cyan]")
@@ -244,7 +209,7 @@ def cognee_plan(
         raise typer.Exit(1)
 
     if not episodes:
-        console.print("[yellow]⚠️ 图谱中没有剧集数据，请先运行 cognee-ingest[/yellow]")
+        console.print("[yellow]⚠️ 图谱中没有剧集数据，请先运行 import-novel[/yellow]")
         raise typer.Exit(1)
 
     console.print(f"[green]共 {len(episodes)} 集[/green]\n")
@@ -263,30 +228,6 @@ def cognee_plan(
                 else f"  悬念: {ep.cliffhanger}"
             )
         console.print()
-
-
-@app.command()
-def cognee_search(
-    project: str = typer.Option(..., "--project", "-p", help="项目名称"),
-    query: str = typer.Option(..., "--query", "-q", help="查询内容"),
-    mode: str = typer.Option("graph", "--mode", "-m", help="查询模式: graph, rag, chunks"),
-):
-    """使用 Cognee 进行语义检索。"""
-    _ensure_nest_asyncio()
-    console.print(f"[bold blue]Cognee 搜索[/bold blue]: {query}")
-
-    async def do_search():
-        store = CogneeStore(project)
-        await store.initialize()
-        return await store.search(query, mode=mode)
-
-    try:
-        result = asyncio.run(do_search())
-    except Exception as e:
-        console.print(f"[red]❌ 搜索失败: {e}[/red]")
-        raise typer.Exit(1)
-
-    console.print(result)
 
 
 @app.command()
