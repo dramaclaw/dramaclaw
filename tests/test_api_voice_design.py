@@ -1680,7 +1680,9 @@ def test_ce_official_voice_design_only_presets_seed(production_api, monkeypatch,
     listing = s.client.get(s.url.removesuffix("/candidates") + "/models")
     assert listing.status_code == 200
     model = "seed-audio-1.0"
-    assert [entry["id"] for entry in get_official_media_model_catalog("audio")] == [model]
+    catalog = {entry["id"]: entry for entry in get_official_media_model_catalog("audio")}
+    assert catalog[model]["request"]["endpoint"] == "audio/speech"
+    assert catalog["seed-audio-1.5"]["request"]["endpoint"] == "audio/tasks"
     (selected,) = listing.json()["data"]["models"]
     assert selected["model"] == model
     assert selected["mode"] == "prompted_speech"

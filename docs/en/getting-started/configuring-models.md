@@ -234,8 +234,13 @@ The **Model ID** is DramaClaw’s stable identifier. **Upstream Model** is the a
 | Audio purpose | When to select it | What to check |
 |---|---|---|
 | **Speech synthesis** | A model reads text aloud (`audio/speech`). | A speech-only entry does not appear under **Design a voice**. For cloning, the upstream must accept a reference recording. |
+| **Async audio tasks** | Score a video from a script, translate its dialogue, or separate mixed audio (e.g. `seed-audio-1.5`). | Both the gateway and channel must implement the DC-Media `audio/tasks` extension. Sample capabilities: `{"request":{"endpoint":"audio/tasks","parameters":[]},"audioTaskOperations":["video","dubbing","separation"]}`. A speech-only adapter is not sufficient. |
 | **Voice design via prompted speech** | One model creates a voice preview from a description and audition text. Use this for `seed-audio-1.0`. | Uses `audio/speech` with `voiceDesignMode: "prompted_speech"`. No target model or provider-issued voice ID is required. |
 | **Voice design with a target model** | The provider has a separate design model that issues a voice ID for a synthesis model. | Add the synthesis model first (e.g. `cosyvoice-v3.5-flash`, **Speech synthesis**). Then add the design model (e.g. `voice-enrollment`, `audio/voice-designs`) and select the synthesis entry as its target. Both must be enabled and the provider must support the pair. |
+
+For an async audio model, select at least one operation supported by its channel. A dubbing-only model will not appear in the scoring or separation node. For video scoring, choose a 2–30 second MP3/WAV sample from **My voices** or connect an audio node. A provider voice ID without a sample is not sufficient. Replacing a connected reference requires confirmation and does not remove the connection.
+
+Use **Add Node → Audio & video tools**, or the source node’s `+`. Video voice-over takes a full script and an optional voice reference; dubbing takes a target language instead. For stems, connect one WAV/MP3 (2–360 seconds). References use the media relay. Only running the node submits a model job. For the original mixed soundtrack, use the existing **Separate audio and video** tool; it does not call a model.
 
 To verify without starting a paid job, reopen the voice design dialog. With Seed Audio configured as above, its label appears under **Design model**. With the two-model setup, select the **design** entry there; its details should show the synthesis target. In profile JSON, `config.targetModel` is the target’s **local model ID**, not its display name or necessarily its upstream name.
 

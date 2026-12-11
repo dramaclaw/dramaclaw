@@ -84,6 +84,9 @@ export type CanvasOutlineItem = {
 };
 
 const NODE_TYPE_ICON: Record<CanvasNodeType, LucideIcon> = {
+  audioStemNode: AudioLines,
+  videoVoiceNode: AudioLines,
+  videoDubNode: Film,
   vectorSvgNode: ImageIcon,
   animatedGifNode: Film,
   [CANVAS_NODE_TYPES.upload]: Upload,
@@ -306,6 +309,8 @@ export const CANVAS_OUTLINE_FILTERS: ReadonlyArray<{
       CANVAS_NODE_TYPES.videoStory,
       CANVAS_NODE_TYPES.videoCompose,
       CANVAS_NODE_TYPES.videoBreakdown,
+      CANVAS_NODE_TYPES.videoVoice,
+      CANVAS_NODE_TYPES.dubbing,
     ],
   },
   {
@@ -313,7 +318,7 @@ export const CANVAS_OUTLINE_FILTERS: ReadonlyArray<{
     types: [CANVAS_NODE_TYPES.storyboardSplit, CANVAS_NODE_TYPES.storyboardGen],
   },
   { key: "beat", types: [CANVAS_NODE_TYPES.beatContext] },
-  { key: "audio", types: [CANVAS_NODE_TYPES.audio] },
+  { key: "audio", types: [CANVAS_NODE_TYPES.audio, CANVAS_NODE_TYPES.separation] },
   { key: "script", types: [CANVAS_NODE_TYPES.script] },
   {
     key: "world",

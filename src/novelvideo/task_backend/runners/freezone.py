@@ -1812,6 +1812,13 @@ def run_freezone_video_erase(
     return _run_cancellable(envelope, _run_freezone_video_erase_async(envelope, ctx))
 
 
+def run_freezone_audio_creation(envelope, ctx):
+    from novelvideo.freezone.audio_tasks import run_audio_task
+
+    context = _extract_trusted_egress_context(envelope)
+    return _run_cancellable(envelope, run_audio_task(ctx, envelope["payload"], context=context))
+
+
 def run_freezone_video_upscale(
     envelope: dict[str, Any], ctx: ProjectContext
 ) -> dict[str, Any]:
@@ -2475,6 +2482,9 @@ register_project_task_runner(
 )
 register_project_task_runner(
     "freezone_audio_separate", run_freezone_audio_separate, requires_home_node=False
+)
+register_project_task_runner(
+    "freezone_audio_creation", run_freezone_audio_creation, requires_home_node=True
 )
 register_project_task_runner(
     "freezone_video_compose", run_freezone_video_compose, requires_home_node=False
