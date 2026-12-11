@@ -34,7 +34,19 @@
         models, domain: params.get('domain'), selectedModelId: '0', popoverPlacement: placement,
         onChange: () => {},
       });
-      if (params.has('canvas')) {
+      if (params.has('parameters')) {
+        const {MediaModelParameterChip} = await import('/src/features/canvas/ui/MediaModelParameterChip.tsx');
+        const paramsModel = [{key:'watermark', label:'Watermark', control:'switch', requestPath:'metadata.watermark'},
+          {key:'format', label:'Format', control:'select', options:['mp4','mov'], default:'mp4', requestPath:'metadata.output_format'}];
+        function Form() {
+          const [values, setValues] = React.useState({});
+          return React.createElement('div', {style:{width:400, overflow:'hidden', transform:'translateZ(0)'}},
+            React.createElement('div', {contentEditable:true, suppressContentEditableWarning:true, role:'textbox',
+              style:{position:'relative',zIndex:100,height:200}}, 'Original prompt'),
+            React.createElement(MediaModelParameterChip, {parameters:paramsModel, values, onChange:setValues}));
+        }
+        createRoot(root).render(React.createElement(Form));
+      } else if (params.has('canvas')) {
         const {ReactFlow} = await import('@xyflow/react');
         await import('@xyflow/react/dist/style.css');
         Object.assign(root.style, {inset: '0', width: '100vw', height: '100vh'});
