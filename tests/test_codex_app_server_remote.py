@@ -1,18 +1,23 @@
+import asyncio
 import json
 import os
 import socket
 import stat
-from contextlib import contextmanager
+import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from threading import Event, Thread
+from threading import Thread
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import portalocker
 import pytest
 from openai_codex import Codex, CodexConfig
 from websockets.sync.server import serve
 
+from novelvideo.chat import backend_sdk, service
 from novelvideo.chat import codex_app_server as server
+from novelvideo.chat.store import ChatScope
 
 URL = "DRAMACLAW_CODEX_APP_SERVER_URL"
 TOKEN = "DRAMACLAW_CODEX_APP_SERVER_TOKEN_FILE"
@@ -150,7 +155,16 @@ def endpoint(monkeypatch, token):
                         "userAgent": "codex-app-server/0.149.0",
                         "serverInfo": {"name": "codex-app-server", "version": "0.149.0"},
                     }
-                    connection.send(json.dumps({"id": message["id"], "result": result}))
+                elif message.get("method") == "thread/read":
+                    result = {"thread": {
+                        "id": "th1", "sessionId": "th1", "cliVersion": "0.162.0",
+                        "createdAt": 1, "updatedAt": 1, "cwd": "/", "ephemeral": False,
+                        "modelProvider": "test", "preview": "", "source": "vscode",
+                        "status": {"type": "idle"}, "turns": [],
+                    }}
+                else:
+                    continue
+                connection.send(json.dumps({"id": message["id"], "result": result}))
 
         with serve(handle, "127.0.0.1", 0, process_request=handshake) as ws:
             port = ws.socket.getsockname()[1]
@@ -235,24 +249,24 @@ def closed_endpoint(monkeypatch, token):
     return url
 
 
-def test_forced_drain_reports_unreachable(closed_endpoint, config):
-    server.request_remote_drain(force=True)
+@pytest.mark.parametrize("force", [False, True], ids=["plain", "forced"])
+def test_drain_reports_unreachable(closed_endpoint, config, force):
+    server.request_remote_drain(force=force)
     with pytest.raises(server.CodexAppServerUnreachable) as caught:
         connect(config)
     assert str(caught.value) == UNREACHABLE
 
 
 @pytest.mark.parametrize("opener", [server.shared_codex, server.attach_shared_codex])
-def test_refusal_is_not_running(monkeypatch, config, closed_endpoint, opener, caplog):
-    monkeypatch.setattr(server, "_UNRESPONSIVE_TIMEOUT_SECONDS", 0)
+def test_refusal_is_unavailable(config, closed_endpoint, opener, caplog):
     with pytest.raises(server.CodexAppServerUnreachable) as caught:
         connect(config, opener)
     assert caplog.messages == [
         f"Codex App Server service connect failed (ConnectionRefusedError) at {closed_endpoint}"
     ]
     assert str(caught.value) == UNREACHABLE
-    assert isinstance(caught.value, server.CodexAppServerNotRunning)
-    assert isinstance(caught.value, server.CodexRuntimeError)
+    assert not isinstance(caught.value, server.CodexAppServerNotRunning)
+    assert isinstance(caught.value, server.CodexAppServerUnavailable)
     assert server.remote_drain_state() == "none"
 
 
@@ -279,6 +293,7 @@ def test_handshake_rejection(endpoint, config, status, error, message):
     with endpoint(status), pytest.raises(getattr(server, error)) as caught:
         connect(config)
     assert str(caught.value) == message
+    assert isinstance(caught.value, server.CodexAppServerUnavailable)
     assert not isinstance(caught.value, server.CodexAppServerNotRunning)
 
 
@@ -291,6 +306,7 @@ def test_missing_token(endpoint, config, token):
         "creates it in the shared runtime directory; the service operator must start the service "
         "and share that directory with the API."
     )
+    assert isinstance(caught.value, server.CodexAppServerUnavailable)
     assert requests == []
 
 
@@ -357,7 +373,7 @@ def test_drain_refuses_new_clients_but_allows_attach(endpoint, config, token, ma
         with pytest.raises(server.CodexAppServerRestarting) as caught:
             connect(config)
         assert str(caught.value) == message
-        probes = 1 if marker else 0
+        probes = 1
         assert len(requests) == probes
         assert methods == []
         connect(config, server.attach_shared_codex)
@@ -378,48 +394,150 @@ def test_remote_restart_then_stop(token):
     assert server.remote_drain_state() == "force"
 
 
-def time_out_connection(monkeypatch, config):
+@contextmanager
+def silent_listener(monkeypatch):
     monkeypatch.setattr(server, "_CONNECT_TIMEOUT_SECONDS", 0.2)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        listener.settimeout(2)
-        finished = Event()
-
-        def hold_connection():
-            conn, _ = listener.accept()
-            with conn:
-                finished.wait(2)
-
         monkeypatch.setenv(URL, f"ws://127.0.0.1:{listener.getsockname()[1]}")
-        thread = Thread(target=hold_connection, daemon=True)
-        thread.start()
-        try:
+        yield
+
+
+def test_timeouts_leave_no_restart_markers(monkeypatch, config, token):
+    monkeypatch.setattr(server, "_UNRESPONSIVE_TIMEOUT_SECONDS", 0)
+    with silent_listener(monkeypatch):
+        for _ in range(2):
             with pytest.raises(server.CodexAppServerUnreachable) as caught:
                 connect(config)
-        finally:
-            finished.set()
-            thread.join(timeout=3)
+            assert str(caught.value) == UNREACHABLE
+    assert server.remote_drain_state() == "none"
+    assert not (token.parent / "app-server.unresponsive").exists()
+
+
+@pytest.fixture
+def active_index(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    monkeypatch.setenv("NOVELVIDEO_STATE_DIR", str(state))
+    path = state / "alice" / "active_codex_turns.json"
+    path.parent.mkdir(parents=True)
+    entries = {"scope": {
+        "lock_key": service._chat_run_lock_key(""), "thread_id": "th1", "turn_id": "tu1",
+        "started_at": time.time(), "business_turn_id": "b1",
+    }}
+    path.write_text(json.dumps(entries))
+    return path, entries
+
+
+@pytest.fixture
+def finalized(monkeypatch):
+    calls = []
+
+    async def finalize(*args):
+        calls.append(args)
+
+    monkeypatch.setattr(service, "finalize_codex_turn", finalize)
+    return calls
+
+
+@pytest.mark.parametrize("failure", ["refused", "timeout", "401"])
+def test_sweep_retries_unavailable_service(
+    monkeypatch, closed_endpoint, endpoint, active_index, finalized, failure
+):
+    path, entries = active_index
+    outage = nullcontext()
+    if failure == "timeout":
+        outage = silent_listener(monkeypatch)
+    elif failure == "401":
+        outage = endpoint(401)
+    with outage:
+        asyncio.run(service.sweep_codex_turns())
+    assert finalized == []
+    assert json.loads(path.read_text()) == entries
+    with endpoint():
+        asyncio.run(service.sweep_codex_turns())
+    assert finalized == [("alice", "scope", "tu1", "interrupted")]
+
+
+@pytest.fixture
+def unavailable_second_read(monkeypatch):
+    def snapshot(thread_id, *, include_turns=False):
+        if include_turns:
+            raise server.CodexAppServerUnreachable("x")
+        return SimpleNamespace(status=SimpleNamespace(type="idle"), turns=[])
+
+    monkeypatch.setattr(service, "_codex_thread_snapshot", snapshot)
+
+
+def test_sweep_keeps_entry_on_second_read_failure(active_index, finalized, unavailable_second_read):
+    path, entries = active_index
+    asyncio.run(service.sweep_codex_turns())
+    assert finalized == []
+    assert json.loads(path.read_text()) == entries
+
+
+def test_active_turn_on_refusal(active_index, finalized, closed_endpoint):
+    active = asyncio.run(service._active_persisted_codex_turn("alice", ""))
+    assert active == service.ActiveChatTurn("b1")
+    assert finalized == []
+
+
+def test_active_turn_on_second_read_failure(active_index, finalized, unavailable_second_read):
+    active = asyncio.run(service._active_persisted_codex_turn("alice", ""))
+    assert active == service.ActiveChatTurn("b1")
+    assert finalized == []
+
+
+@pytest.fixture
+def runtime_options(config, tmp_path):
+    return dict(
+        codex_bin=Path(config.codex_bin), cwd=tmp_path, env=config.env,
+        config_overrides=config.config_overrides,
+    )
+
+
+def test_follow_propagates_refusal(
+    monkeypatch, active_index, finalized, closed_endpoint, runtime_options
+):
+    scope = ChatScope(kind="home")
+    path, entries = active_index
+    path.write_text(json.dumps({service._codex_scope_key_for_scope(scope): entries["scope"]}))
+    monkeypatch.setattr(service, "_codex_thread_runtime_options", lambda: runtime_options)
+    with pytest.raises(server.CodexAppServerUnreachable) as caught:
+        asyncio.run(service.follow_active_codex_turn("alice", scope, AsyncMock()))
+    assert str(caught.value) == UNREACHABLE
+    assert finalized == []
+
+
+@pytest.mark.parametrize("timeout", [False, True], ids=["refused", "timeout"])
+def test_idle_probe_stays_busy(monkeypatch, closed_endpoint, active_index, timeout):
+    with silent_listener(monkeypatch) if timeout else nullcontext():
+        assert service._has_active_codex_turns() is True
+
+
+@pytest.mark.parametrize("operation", ["interrupt", "history"])
+def test_backend_propagates_refusal(monkeypatch, closed_endpoint, runtime_options, operation):
+    def forbidden(*args, **kwargs):
+        pytest.fail("attempted to start a local process")
+
+    monkeypatch.setattr(server.subprocess, "Popen", forbidden)
+    with pytest.raises(server.CodexAppServerUnreachable) as caught:
+        if operation == "interrupt":
+            backend_sdk.control_codex_runtime(
+                **runtime_options, operation="interrupt", thread_id="th1", turn_id="tu1"
+            )
+        else:
+            backend_sdk.read_codex_thread_history(**runtime_options, thread_id="th1", before=None)
     assert str(caught.value) == UNREACHABLE
 
 
-@pytest.mark.parametrize("expected", ["none", "force"])
-def test_silent_listener_timeout(monkeypatch, config, token, expected):
-    if expected == "force":
-        monkeypatch.setattr(server, "_UNRESPONSIVE_TIMEOUT_SECONDS", 0)
-    time_out_connection(monkeypatch, config)
-    assert (token.parent / "app-server.unresponsive").is_file()
-    assert server.remote_drain_state() == expected
-
-
-def test_success_clears_unresponsive_marker(monkeypatch, config, endpoint, token):
-    with monkeypatch.context() as timeout_env:
-        time_out_connection(timeout_env, config)
-    marker = token.parent / "app-server.unresponsive"
-    assert marker.is_file()
-    with endpoint():
-        connect(config)
-    assert not marker.exists()
+def test_two_sweep_timeouts_leave_no_drain(monkeypatch, token, active_index, finalized):
+    monkeypatch.setattr(server, "_UNRESPONSIVE_TIMEOUT_SECONDS", 0)
+    with silent_listener(monkeypatch):
+        for _ in range(2):
+            asyncio.run(service.sweep_codex_turns())
+    assert server.remote_drain_state() == "none"
+    assert finalized == []
 
 
 @pytest.mark.parametrize("url", ["http://x:1", "ws://"])

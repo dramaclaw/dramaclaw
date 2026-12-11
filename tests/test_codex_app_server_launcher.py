@@ -163,8 +163,6 @@ def test_build_plan(options, tmp_path, monkeypatch, override):
 def test_prepare_runtime_publishes_client_signature_and_clears_markers(options):
     plan = launcher.build_plan(options, listen=("0.0.0.0", 8791))
     client.request_remote_drain(force=True, reason="unresponsive")
-    unresponsive = client.remote_control_dir() / "app-server.unresponsive"
-    unresponsive.touch()
     launcher.prepare_runtime(plan)
     assert plan.codex_home.is_dir()
     assert plan.token_file.is_file()
@@ -172,7 +170,6 @@ def test_prepare_runtime_publishes_client_signature_and_clears_markers(options):
     assert signature.read_text() == plan.signature == digest(options)
     assert stat.S_IMODE(signature.stat().st_mode) == 0o600
     assert not client.remote_drain_path().exists()
-    assert not unresponsive.exists()
 
 
 def wait_for(predicate, proc):

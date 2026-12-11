@@ -120,19 +120,23 @@ class CodexAppServerNotRunning(CodexRuntimeError):
     """There is no accepting node socket to attach to."""
 
 
-class CodexAppServerUnreachable(CodexAppServerNotRunning):
+class CodexAppServerUnavailable(CodexRuntimeError):
+    """The separate service could not be asked."""
+
+
+class CodexAppServerUnreachable(CodexAppServerUnavailable):
     pass
 
 
-class CodexAppServerTokenRejected(CodexRuntimeError):
+class CodexAppServerTokenRejected(CodexAppServerUnavailable):
     pass
 
 
-class CodexAppServerTokenUnavailable(CodexRuntimeError):
+class CodexAppServerTokenUnavailable(CodexAppServerUnavailable):
     pass
 
 
-class CodexAppServerOriginRejected(CodexRuntimeError):
+class CodexAppServerOriginRejected(CodexAppServerUnavailable):
     pass
 
 
@@ -279,6 +283,7 @@ def _check_remote_configuration(config, codex_home, url) -> None:
         _connect_remote_websocket(url).close()
         raise CodexAppServerRestarting("Codex App Server service is restarting; retry shortly")
     if state == "drain":
+        _connect_remote_websocket(url).close()
         raise CodexAppServerRestarting(
             "Codex App Server is applying new Agent configuration; retry shortly"
         )
@@ -320,9 +325,8 @@ def _connect_remote_websocket(url: str):
             "service and share that directory with the API."
         ) from None
 
-    socket_path = remote_control_dir() / "app-server.sock"
     try:
-        websocket = connect(
+        return connect(
             url.rstrip("/") + "/rpc", additional_headers={"Authorization": f"Bearer {token}"},
             proxy=None, compression=None, max_size=_MAX_MESSAGE_BYTES,
             open_timeout=_CONNECT_TIMEOUT_SECONDS, logger=_remote_transport_logger,
@@ -347,25 +351,13 @@ def _connect_remote_websocket(url: str):
             "the service operator must check the service."
         ) from None
     except OSError as exc:
-        restart_notice = ""
-        if isinstance(exc, TimeoutError):
-            with suppress(OSError):
-                socket_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                now = time.time()
-                if now - _unresponsive_since(socket_path, now) >= _UNRESPONSIVE_TIMEOUT_SECONDS:
-                    request_remote_drain(force=True, reason="unresponsive")
-                    restart_notice = "; requested restart of unresponsive service"
         logger.warning(
-            "Codex App Server service connect failed (%s) at %s%s",
-            type(exc).__name__, url, restart_notice,
+            "Codex App Server service connect failed (%s) at %s", type(exc).__name__, url
         )
         raise CodexAppServerUnreachable(
             "Codex App Server service is unreachable. It runs as a separate service that the API "
             "does not start; the service operator must start or restore it, then retry."
         ) from None
-    with suppress(OSError):
-        socket_path.with_suffix(".unresponsive").unlink(missing_ok=True)
-    return websocket
 
 
 def _control_paths(codex_home: Path) -> tuple[Path, Path, Path]:

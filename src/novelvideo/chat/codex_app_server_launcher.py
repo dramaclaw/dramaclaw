@@ -118,7 +118,6 @@ def prepare_runtime(plan: LaunchPlan) -> None:
     ensure_token_file(plan.token_file)
     _write_private_file(server.remote_signature_path(), plan.signature)
     server.remote_drain_path().unlink(missing_ok=True)
-    (control / "app-server.unresponsive").unlink(missing_ok=True)
     server._sanitize_legacy_turn_metadata(plan.codex_home)
 
 

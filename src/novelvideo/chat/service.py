@@ -49,6 +49,7 @@ from novelvideo.chat.backend_sdk import (
 )
 from novelvideo.chat.codex_app_server import (
     CodexAppServerNotRunning,
+    CodexAppServerUnavailable,
     CodexRuntimeError,
     attach_shared_codex,
     complete_pending_drain,
@@ -2640,6 +2641,8 @@ async def _finalize_stale_codex_turn(username: str, scope_key: str, entry: dict)
                     "completed": "completed", "interrupted": "cancelled", "failed": "failed",
                 }.get(turn.status, "interrupted")
                 break
+    except CodexAppServerUnavailable:
+        raise
     except Exception:
         pass
     await finalize_codex_turn(username, scope_key, entry["turn_id"], disposition)
@@ -2659,7 +2662,10 @@ async def _active_persisted_codex_turn(
                 return active
         except Exception:
             return active
-        await _finalize_stale_codex_turn(username, scope_key, entry)
+        try:
+            await _finalize_stale_codex_turn(username, scope_key, entry)
+        except CodexAppServerUnavailable:
+            return active
     return None
 
 
