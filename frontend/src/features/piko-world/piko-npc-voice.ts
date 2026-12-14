@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import type { PikoResidentId } from "./piko-residents";
 
 let stopCurrent: (() => void) | undefined;
@@ -8,7 +9,7 @@ export function playNpcGreeting(residentId: PikoResidentId): () => void {
   stopCurrent?.();
   if (typeof Audio === "undefined") return () => {};
   const gender = residentId.startsWith("f") ? "female" : "male";
-  const clip = new Audio(`/piko/world/audio/npc-${gender}-greeting-v1.mp3`);
+  const clip = new Audio(pikoAssetUrl(`world/audio/npc-${gender}-greeting-v1.mp3`));
   clip.volume = 0.7;
   let stopped = false;
   const stop = () => {

@@ -31,7 +31,7 @@ function metaString(t: TaskState, key: string): string {
  * 词条里有 `tasks.types.<task_type>` 就以词条为准，没有才退回后端那份（新任务类型上线
  * 时前端还没补词条，宁可显示中文也别显示裸 key）。
  */
-export const taskTypeLabel = (t: TaskState, tFn: TFn): string =>
+export const taskTypeLabel = (t: Pick<TaskState, "task_type" | "task_type_label">, tFn: TFn): string =>
   tFn(`tasks.types.${t.task_type}`, { defaultValue: t.task_type_label || t.task_type });
 
 export const displayLabel = (t: TaskState, tFn: TFn): string => {

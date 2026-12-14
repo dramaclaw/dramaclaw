@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { Play, Pause } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,7 @@ import { PikoMusicPetals } from "./PikoMusicPetals";
 import { playPikoUiSound } from "./piko-audio";
 import iconStyles from "./piko-icon-button.module.css";
 
-const ROOT = "/piko/world/ui/music-player/";
+const ROOT = pikoAssetUrl("world/ui/music-player/");
 const formatTime = (value = 0) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 export function PikoMusicDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation();
@@ -75,7 +76,7 @@ export function PikoMusicDialog({ open, onOpenChange }: { open: boolean; onOpenC
           </button></li>)}
         </ol>
       </div></div>
-      <DialogClose render={<button type="button" className={`${styles.close} ${iconStyles.button}`} aria-label={t("pikoWorld.music.close")} />}><img src="/piko/world/ui/piko-world-close-icon-v1.png" alt="" /></DialogClose>
+      <DialogClose render={<button type="button" className={`${styles.close} ${iconStyles.button}`} aria-label={t("pikoWorld.music.close")} />}><img src={pikoAssetUrl("world/ui/piko-world-close-icon-v1.png")} alt="" /></DialogClose>
     </DialogContent>
   </Dialog>;
 }

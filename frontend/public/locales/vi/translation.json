@@ -1,6 +1,7 @@
 {
   "chatSnapshot": {
     "historyIncomplete": "Một phần lịch sử của cuộc trò chuyện này quá lớn để tải đầy đủ. Nội dung tin nhắn vẫn có thể xem. Vui lòng liên hệ quản trị viên để thu gọn lịch sử.",
+    "historyUnavailable": "Tạm thời không thể tải lịch sử của trợ lý. Cuộc trò chuyện đang hiển thị trên thiết bị này đã được giữ lại. Khi trợ lý hoạt động trở lại, phần còn thiếu sẽ được bổ sung khi bạn mở lại cuộc trò chuyện hoặc gửi tin nhắn tiếp theo.",
     "ceHistory": {
       "title": "Một phần lịch sử trò chuyện chưa được tải đầy đủ",
       "description": "Cuộc trò chuyện này có bản ghi lớn hoặc không hợp lệ nên một phần suy nghĩ và bản ghi công cụ chưa được tải. Nội dung tin nhắn vẫn có thể xem. Điều này không có nghĩa là lệnh gọi mô hình bị lỗi.",
@@ -520,7 +521,8 @@
       },
       "setPassword": "Đặt mật khẩu",
       "languagePortuguese": "Português",
-      "languageBurmese": "မြန်မာဘာသာ"
+      "languageBurmese": "မြန်မာဘာသာ",
+      "languageKorean": "한국어"
     },
     "pikoHub": {
       "play": "Piko một chút",
@@ -2633,6 +2635,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "Nhập lại văn bản gốc",
+    "legacyProjectReimport": "Hãy tạo dự án mới và nhập văn bản gốc để tiếp tục tạo nội dung. Bạn vẫn có thể xem dự án và tư liệu cũ.",
+    "legacyProjectCreate": "Tạo dự án",
       "renameTitle": "Đổi tên asset",
       "confirmRename": "Đổi tên sẽ thay đổi ID asset. Các kế hoạch, bảng phân cảnh và kết quả đã tạo sẽ không được chuyển tự động. Sau khi lưu, bạn có thể cần lập kế hoạch và tạo lại. Bạn có muốn tiếp tục không?",
       "edit": "Sửa",
@@ -2979,7 +2984,7 @@
     },
     "logsPanel": "Log nhập truyện",
     "logCompleted": "Nhập xong",
-    "fileDeleted": "Đã xoá file",
+    "fileDeleted": "Đã gỡ tệp đã chọn",
     "buildHint": "Dựng sơ đồ ngữ nghĩa trước, sau đó tạo nhân vật và tập phim ở các trang tương ứng.",
     "emptyPreview": "Chưa có nội dung để xem trước. Hãy tải file lên để xem cấu trúc.",
     "chapterTitleFallback": "Chương {{n}}",
@@ -6692,6 +6697,7 @@
     },
     "upload": {
       "uploadedAlt": "Tài nguyên đã tải lên",
+      "unsupportedHeif": "Hiện chưa hỗ trợ ảnh HEIC/HEIF. Vui lòng tải ảnh JPEG hoặc PNG lên.",
       "hint": "Kéo vào đây hoặc bấm tải lên để thêm ảnh hoặc video",
       "uploadImage": "Tải ảnh lên",
       "uploading": "Đang tải lên",
@@ -10234,6 +10240,7 @@
       "collapsePanels": "Collapse panels",
       "expandPanels": "Expand panels",
       "sceneTooLarge": "The scene is too large to save. Remove some objects and try again.",
+      "externalSceneAdopted": "Agent đã thay đổi cảnh này và cảnh đã được tải lại. Hoàn tác để lấy lại chỉnh sửa của bạn.",
       "limitReached": "This object type has reached its limit",
       "noProject": "No project in the current URL — cannot upload a model",
       "propUpload": {

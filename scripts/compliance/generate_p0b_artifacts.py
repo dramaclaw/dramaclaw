@@ -32,12 +32,6 @@ THIRD_PARTY_PATH_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "upstream MIT license text",
     ),
     (
-        "src/novelvideo/assets/ladybug-json/",
-        "MIT",
-        "2022-2025 Kùzu Inc.; 2025-2026 Ladybug Memory Inc.; 2020 YaoYuan",
-        "unmodified upstream Ladybug JSON extension (links yyjson); see bundled LICENSE.txt and SHA256SUMS",
-    ),
-    (
         "LICENSES/OFL-1.1.txt",
         "OFL-1.1",
         "SIL International",
@@ -129,6 +123,14 @@ MANUAL_LICENSES = {
 
 
 LOCKED_LICENSE_OVERRIDES = {
+    "filelock": ("MIT", "package metadata recorded for locked optional dependency"),
+    "fsspec": ("BSD-3-Clause", "package metadata recorded for locked optional dependency"),
+    "huggingface-hub": ("Apache-2.0", "package metadata recorded for locked optional dependency"),
+    "jinja2": ("BSD-3-Clause", "package metadata recorded for locked optional dependency"),
+    "markupsafe": ("BSD-3-Clause", "package metadata recorded for locked optional dependency"),
+    "networkx": ("BSD-3-Clause", "package metadata recorded for locked optional dependency"),
+    "pyparsing": ("MIT", "package metadata recorded for locked optional dependency"),
+    "tokenizers": ("Apache-2.0", "package metadata recorded for locked optional dependency"),
     "async-timeout": ("Apache-2.0", "package metadata published for locked dependency"),
     "colorama": ("BSD-3-Clause", "package metadata published for locked dependency"),
     "contourpy": ("BSD-3-Clause", "package metadata recorded for locked optional dependency"),
@@ -402,7 +404,6 @@ SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = [
-    "src/novelvideo/assets/ladybug-json/**",
     "LICENSES/MIT.txt",
 ]
 precedence = "override"
@@ -650,7 +651,6 @@ def write_dependency_reports(packages: list[PackageLicense]) -> None:
 def write_notice(packages: list[PackageLicense]) -> None:
     attribution_names = [
         "certifi",
-        "cognee",
         "da2",
         "edge-tts",
         "fastapi",
@@ -696,7 +696,6 @@ def write_notice(packages: list[PackageLicense]) -> None:
         [
             "- @playcanvas/splat-transform ^2.0.3: MIT; optional world asset conversion tool",
             "- ffmpeg/ffprobe: external system executables; license depends on the user's system build",
-            "- Ladybug JSON extension 0.16.0 (links yyjson): MIT; unmodified upstream libraries, notices in src/novelvideo/assets/ladybug-json",
             "- OpenFilm Studio v0.2.7 (vendor/openfilm): MIT; bundled video editor runtime",
             "- playwright-core 1.61.1: Apache-2.0; drives the editor's headless browser",
             "- Inter, Noto CJK: SIL OFL 1.1; editor and container fonts",
@@ -776,11 +775,16 @@ def write_sbom(packages: list[PackageLicense]) -> None:
         }
     ]
     relationships = []
+    from collections import Counter
+
+    name_counts = Counter(canonical_package_name(package.name) for package in packages)
     seen_spdx_ids = {root_spdx_id}
     for package in packages:
         if canonical_package_name(package.name) == canonical_package_name(root_package_name):
             continue
         spdx_id = "SPDXRef-Package-" + package.name.lower().replace("_", "-").replace(".", "-")
+        if name_counts[canonical_package_name(package.name)] > 1:
+            spdx_id += "-" + re.sub(r"[^A-Za-z0-9.-]", "-", package.version)
         if spdx_id in seen_spdx_ids:
             raise ValueError(f"Duplicate SPDX package id generated for {package.name}: {spdx_id}")
         seen_spdx_ids.add(spdx_id)

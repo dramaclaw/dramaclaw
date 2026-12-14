@@ -1,6 +1,7 @@
 {
   "chatSnapshot": {
     "historyIncomplete": "此对话的部分历史内容过大，已限制加载；正文仍可查看，请联系管理员整理历史记录。",
+    "historyUnavailable": "助手历史暂时读取失败，已保留本地显示的对话；助手恢复后，重新打开对话或发送下一条消息时会补全。",
     "ceHistory": {
       "title": "部分聊天历史暂未完整加载",
       "description": "此对话的历史记录较大或部分记录异常，部分思考过程和工具记录已限制加载。聊天正文仍可查看；这不代表模型调用失败。",
@@ -541,7 +542,8 @@
         "error": "密码修改失败，请重试。"
       },
       "languagePortuguese": "Português",
-      "languageBurmese": "မြန်မာဘာသာ"
+      "languageBurmese": "မြန်မာဘာသာ",
+      "languageKorean": "한국어"
     },
     "pikoHub": {
       "play": "Piko 一下",
@@ -2750,6 +2752,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "需要重新导入原文",
+    "legacyProjectReimport": "请新建项目并导入原文，再继续生成。原项目和已有素材仍可查看。",
+    "legacyProjectCreate": "新建项目",
       "renameTitle": "资产改名",
       "confirmRename": "修改名称会改变资产 ID。已有规划、分镜及生成结果不会自动迁移，保存后可能需要重新规划并生成。是否继续？",
       "edit": "编辑",
@@ -3096,7 +3101,7 @@
     },
     "logsPanel": "导入日志",
     "logCompleted": "导入完成",
-    "fileDeleted": "文件已删除",
+    "fileDeleted": "已移除所选文件",
     "buildHint": "构建语义图谱，然后在角色 / 剧集页面分别构建",
     "emptyPreview": "上传文件后，这里会显示小说结构预览",
     "chapterTitleFallback": "第 {{n}} 章",
@@ -6818,6 +6823,7 @@
     },
     "upload": {
       "uploadedAlt": "已上传资源",
+      "unsupportedHeif": "暂不支持 HEIC/HEIF 图片，请改用 JPEG 或 PNG 上传。",
       "hint": "拖拽到此或点击右上角上传资源",
       "uploadImage": "上传图片",
       "uploading": "上传中",
@@ -10234,6 +10240,7 @@
       "collapsePanels": "收起面板",
       "expandPanels": "展开面板",
       "sceneTooLarge": "场景数据过大，本次未保存；请减少对象后重试",
+      "externalSceneAdopted": "Agent 改了这个预演台的场景，已同步进来；按撤销可以找回你刚才的改动",
       "limitReached": "该类型对象已达数量上限",
       "noProject": "当前页面没有项目上下文，无法上传模型",
       "propUpload": {

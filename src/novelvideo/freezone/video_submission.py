@@ -5,19 +5,89 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
+import logging
 import re
+import threading
 from contextlib import contextmanager
 from functools import wraps
-from pathlib import Path
+from typing import Any
 
-import portalocker
-
-from novelvideo.utils.state_index_files import (
-    VIDEO_RECEIPT_MAX_BYTES,
-    read_video_receipt_bytes,
-    write_json_atomic,
+from novelvideo.ports import get_video_receipt_store
+from novelvideo.ports.video_receipts import (
+    VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS,
+    VideoReceiptClaim,
+    VideoReceiptLeaseLost,
+    VideoReceiptRef,
+    VideoReceiptUnreadable,
+    VideoSubmissionInProgress as VideoSubmissionInProgress,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class _SerializedClaim:
+    def __init__(self, claim: VideoReceiptClaim) -> None:
+        self.job_id = claim.job_id
+        self._claim = claim
+        self._lock = threading.Lock()
+
+    def renew(self) -> None:
+        with self._lock:
+            self._claim.renew()
+
+    def read(self) -> dict[str, Any] | None:
+        with self._lock:
+            return self._claim.read()
+
+    def write(self, receipt: dict[str, Any]) -> None:
+        with self._lock:
+            self._claim.write(receipt)
+
+    def discard(self) -> None:
+        with self._lock:
+            self._claim.discard()
+
+    def release(self) -> None:
+        with self._lock:
+            self._claim.release()
+
+    def __enter__(self) -> _SerializedClaim:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
+
+@contextmanager
+def _keep_alive(claim: VideoReceiptClaim):
+    held = _SerializedClaim(claim)
+    stop = threading.Event()
+    interval = VIDEO_RECEIPT_RENEW_INTERVAL_SECONDS
+
+    def renew_until_stopped():
+        while not stop.wait(interval):
+            try:
+                held.renew()
+            except VideoReceiptLeaseLost:
+                return
+            except Exception as exc:
+                logger.warning(
+                    "Receipt renewal failed for %s (%s)",
+                    held.job_id,
+                    type(exc).__name__,
+                )
+
+    thread = threading.Thread(
+        target=renew_until_stopped,
+        name=f"video-receipt-keepalive-{held.job_id}",
+        daemon=True,
+    )
+    thread.start()
+    try:
+        yield held
+    finally:
+        stop.set()
+        thread.join()
 
 
 def single_video_job_id(run_task_id: str, episode: int, beat_num: int) -> str:
@@ -54,21 +124,17 @@ def video_route_fingerprints(base_url: str, model: str, api_key: str) -> dict[st
     }
 
 
-class VideoSubmissionInProgress(RuntimeError):
-    """Another live worker is submitting or delivering this exact job."""
-
-
 class VideoSubmissionUnknown(RuntimeError):
     code = "VIDEO_SUBMISSION_UNKNOWN"
 
     def __init__(
         self,
-        path: Path,
+        job_id: str,
         reason: str,
         reservation_id: str = "",
         provider_task_id: str = "",
     ) -> None:
-        self.operation_id = path.stem
+        self.operation_id = job_id
         self.provider_task_id = provider_task_id
         self.route_metadata: dict[str, str] = {}
         self.reason = reason
@@ -91,20 +157,9 @@ class VideoSubmissionUnknown(RuntimeError):
         }
 
 
-@contextmanager
-def exclusive_video_job(path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Only the advisory lock's ownership expires on worker death. Unlinking
-    # the lock file would let two processes lock different inodes for one job.
-    with path.with_suffix(".lock").open("a+b") as stream:
-        try:
-            portalocker.lock(stream, portalocker.LOCK_EX | portalocker.LOCK_NB)
-        except portalocker.exceptions.AlreadyLocked as exc:
-            raise VideoSubmissionInProgress(path.stem) from exc
-        yield
-
-
-async def _register_local_history_ticket(path, context, kwargs):
+async def _register_local_history_ticket(
+    ref: VideoReceiptRef, claim: VideoReceiptClaim, context, kwargs
+):
     if context is None or context.billing_principal.kind != "local":
         return
     if not kwargs.get("video_resume"):
@@ -114,26 +169,35 @@ async def _register_local_history_ticket(path, context, kwargs):
     try:
         remember = getattr(get_task_backend(), "remember_video_history_ticket", None)
         if remember is not None:
-            await asyncio.to_thread(remember, context, context.root_task_id, path.stem)
+            await asyncio.to_thread(remember, context, context.root_task_id, ref.job_id)
     except Exception:
         # An older order may already be paid. A local index failure cannot
         # settle it as a failed generation or authorize another submission.
-        if path.exists() or not kwargs.get("allow_new_video_submission", True):
-            raise VideoSubmissionUnknown(path, "history_ticket_unavailable") from None
+        try:
+            exists = claim.read() is not None
+        except VideoReceiptUnreadable:
+            exists = True
+        if exists or not kwargs.get("allow_new_video_submission", True):
+            raise VideoSubmissionUnknown(
+                ref.job_id, "history_ticket_unavailable"
+            ) from None
         raise
 
 
 def serialize_video_job(generate):
     @wraps(generate)
     async def guarded(self, *args, **kwargs):
-        path = kwargs.get("accepted_job_receipt")
-        context = self._request_egress_context(kwargs) if path else None
-        if not path or (context is not None and context.is_organization):
+        ref = kwargs.get("accepted_job_receipt")
+        context = self._request_egress_context(kwargs) if ref else None
+        if not ref or (context is not None and context.is_organization):
             return await generate(self, *args, **kwargs)
-        with exclusive_video_job(path):
-            await _register_local_history_ticket(path, context, kwargs)
+        with (
+            get_video_receipt_store().claim(ref.project, ref.job_id) as raw_claim,
+            _keep_alive(raw_claim) as claim,
+        ):
+            await _register_local_history_ticket(ref, claim, context, kwargs)
             try:
-                return await generate(self, *args, **kwargs)
+                return await generate(self, *args, video_receipt_claim=claim, **kwargs)
             except VideoSubmissionUnknown as exc:
                 if kwargs.get("task_type") != "single_video" and exc.reason not in {
                     "legacy_job_without_receipt",
@@ -149,46 +213,31 @@ def serialize_video_job(generate):
     return guarded
 
 
-def read_video_submission(path: Path, route: str, *, allow_new: bool) -> dict | None:
+def read_video_submission(
+    claim: VideoReceiptClaim, route: str, *, allow_new: bool
+) -> dict | None:
     try:
-        receipt = json.loads(read_video_receipt_bytes(path))
-    except FileNotFoundError:
+        receipt = claim.read()
+    except VideoReceiptUnreadable as exc:
+        reason = (
+            "invalid_receipt" if exc.reason == "not_object" else "unreadable_receipt"
+        )
+        raise VideoSubmissionUnknown(claim.job_id, reason) from exc
+    if receipt is None:
         if allow_new:
             return None
-        raise VideoSubmissionUnknown(path, "legacy_job_without_receipt") from None
-    except (OSError, ValueError, RecursionError) as exc:
-        raise VideoSubmissionUnknown(path, "unreadable_receipt") from exc
-    if not isinstance(receipt, dict):
-        raise VideoSubmissionUnknown(path, "invalid_receipt")
+        raise VideoSubmissionUnknown(claim.job_id, "legacy_job_without_receipt")
     reservation = receipt.get("reservation_id")
     reservation = reservation if isinstance(reservation, str) else ""
     if receipt.get("route") != route:
-        raise VideoSubmissionUnknown(path, "route_changed")
+        raise VideoSubmissionUnknown(claim.job_id, "route_changed")
     if receipt.get("state") == "submitting":
-        raise VideoSubmissionUnknown(path, "no_acceptance_receipt", reservation)
+        raise VideoSubmissionUnknown(claim.job_id, "no_acceptance_receipt", reservation)
     if not all(
         isinstance(receipt.get(k), str)
         for k in ("provider_request_id", "reservation_id")
     ):
-        raise VideoSubmissionUnknown(path, "invalid_receipt", reservation)
+        raise VideoSubmissionUnknown(claim.job_id, "invalid_receipt", reservation)
     if not isinstance(receipt.get("task_id"), str) or not receipt["task_id"]:
-        raise VideoSubmissionUnknown(path, "invalid_receipt", reservation)
+        raise VideoSubmissionUnknown(claim.job_id, "invalid_receipt", reservation)
     return receipt
-
-
-def persist_video_submission(path: Path, receipt: dict) -> None:
-    # Reserve space for provider identifiers and final delivery fields before submission.
-    limit = (
-        VIDEO_RECEIPT_MAX_BYTES // 2
-        if receipt.get("state") == "submitting"
-        else VIDEO_RECEIPT_MAX_BYTES
-    )
-    write_json_atomic(path, receipt, max_bytes=limit)
-    # This record is a precondition for sending a paid POST. Sync the rename
-    # as well as the file so a host restart cannot lose a committed intent.
-    if os.name == "posix":
-        fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)

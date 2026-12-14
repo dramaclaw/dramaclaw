@@ -87,6 +87,10 @@ async def test_log_updates_do_not_reset_progress(
         return store
 
     monkeypatch.setattr(graph_build, "get_task_manager", lambda: manager)
+    from novelvideo import structured_builders
+    async def emit(store, *, on_progress, on_log):
+        return await store._emit(on_progress, on_log)
+    monkeypatch.setattr(structured_builders, task_type + "_structured", emit)
     monkeypatch.setattr(graph_build, "_load_store", fake_load_store)
     monkeypatch.setattr(graph_build, "require_imported_novel", lambda _dir: None)
 

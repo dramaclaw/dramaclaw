@@ -11,6 +11,7 @@ import anyio
 from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 
+from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired, is_cognee_legacy
 from novelvideo.api.auth import get_api_user, require_scope
 from novelvideo.api.chapter_preview import (
     build_chapter_preview,
@@ -41,7 +42,6 @@ from novelvideo.utils.document_parsers import (
 from novelvideo.utils.screenplay_quality import build_import_format_check
 from novelvideo.utils.async_ops import run_sync_bounded
 from novelvideo.utils.upload_safety import (
-    MAX_NOVEL_IMPORT_BYTES,
     MAX_NOVEL_UPLOAD_BYTES,
     MAX_STRUCTURED_NOVEL_BYTES,
     UploadTooLargeError,
@@ -181,6 +181,8 @@ def _upload_novel_sync(
 ) -> dict:
     """Stage, parse, preview, and atomically persist one novel upload."""
 
+    if is_cognee_legacy(state_dir):
+        return LegacyProjectReimportRequired().response()
     uploads_dir = project_dir / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
 
@@ -199,15 +201,8 @@ def _upload_novel_sync(
     )
     try:
         try:
-            structured = is_structured_pipeline(state_dir)
-            byte_limit = (
-                MAX_STRUCTURED_NOVEL_BYTES if structured else MAX_NOVEL_UPLOAD_BYTES
-            )
-            char_limit = (
-                MAX_STRUCTURED_NOVEL_IMPORT_CHARS
-                if structured
-                else MAX_NOVEL_IMPORT_CHARS
-            )
+            byte_limit = MAX_STRUCTURED_NOVEL_BYTES
+            char_limit = MAX_STRUCTURED_NOVEL_IMPORT_CHARS
             size = stream_to_file_with_limit(
                 upload_stream, staged_path, max_bytes=byte_limit
             )
@@ -309,9 +304,11 @@ async def upload_novel(
 async def start_ingest(
     project: str, body: IngestStart, user: dict = Depends(require_scope("tasks:submit"))
 ):
-    """触发小说导入（构建知识图谱）。"""
+    """Validate the source and queue a structured import."""
     logger.info("[%s] start_ingest: %s (rebuild=%s)", project, body.filename, body.rebuild)
     resolved = await resolve_project_scope(project, user, required_role="editor")
+    if is_cognee_legacy(resolved.state_dir):
+        return LegacyProjectReimportRequired().response()
     ctx = resolved.ctx
     project_dir = resolved.project_dir
     uploads_dir = project_dir / "uploads"
@@ -322,11 +319,7 @@ async def start_ingest(
         return _unsupported_format_response(safe_name)
     novel_path = uploads_dir / safe_name
 
-    # Historical projects may only retain the canonical, already-parsed
-    # ``novel.txt`` and have no original file under ``uploads/``.  Preserve a
-    # durable copy before queuing the rebuild: the Cognee rebuild deliberately
-    # removes the canonical marker early, so passing that marker itself to the
-    # worker would make a failed rebuild impossible to retry.
+    # Some structured projects retain only the canonical source text.
     if not novel_path.exists() and safe_name == "novel.txt":
         imported_novel_path = project_dir / "novel.txt"
         if imported_novel_path.is_file():
@@ -340,11 +333,8 @@ async def start_ingest(
     if not novel_path.exists():
         return {"ok": False, "error": f"File '{body.filename}' not found in uploads/"}
 
-    structured = is_structured_pipeline(resolved.state_dir)
-    byte_limit = MAX_STRUCTURED_NOVEL_BYTES if structured else MAX_NOVEL_IMPORT_BYTES
-    char_limit = (
-        MAX_STRUCTURED_NOVEL_IMPORT_CHARS if structured else MAX_NOVEL_IMPORT_CHARS
-    )
+    byte_limit = MAX_STRUCTURED_NOVEL_BYTES
+    char_limit = MAX_STRUCTURED_NOVEL_IMPORT_CHARS
     try:
         if novel_path.stat().st_size > byte_limit:
             return _file_too_large_response(byte_limit)

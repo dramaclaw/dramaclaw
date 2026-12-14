@@ -462,8 +462,8 @@ function StyleDetailPanel({
         config: configPayload,
       });
       toast.success(t("styles.styleSaved"));
-    } catch {
-      toast.error(t("common.error"));
+    } catch (error) {
+      toast.error(backendErrorToastMessage(error, t));
     }
   };
 
@@ -525,8 +525,8 @@ function StyleDetailPanel({
       });
       setEditingName(trimmed);
       toast.success(t("styles.styleSaved"));
-    } catch {
-      toast.error(t("common.error"));
+    } catch (error) {
+      toast.error(backendErrorToastMessage(error, t));
     }
     setNameEditOpen(false);
   };
@@ -874,7 +874,7 @@ function CreateStyleDialog({
       return;
     }
     try {
-      const result = await createStyle.mutateAsync({
+      await createStyle.mutateAsync({
         id: trimmedId,
         name: trimmedName,
         project,
@@ -883,15 +883,11 @@ function CreateStyleDialog({
           : {},
         preview_path: previewPathRef.current ?? previewPath,
       });
-      if (!result.ok) {
-        toast.error(result.error);
-        return;
-      }
       toast.success(t("styles.styleCreated"));
       onCreated(trimmedId);
       onOpenChange(false);
-    } catch {
-      toast.error(t("common.error"));
+    } catch (error) {
+      toast.error(backendErrorToastMessage(error, t));
     }
   };
 

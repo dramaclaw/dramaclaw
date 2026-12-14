@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 export const PIKO_MAYOR_POSITION = { x: 1060, y: 450 };
-export const PIKO_MAYOR_IDLE_SRC = "/piko/world/characters/mayor-idle-v1/mayor-idle-sheet.png";
+export const PIKO_MAYOR_IDLE_SRC = pikoAssetUrl("world/characters/mayor-idle-v1/mayor-idle-sheet.png");
 export const MAYOR_FRAME_SIZE = 64;
 export const MAYOR_FRAME_COUNT = 7;
 export const MAYOR_PIVOT = { x: 32, y: 57 };

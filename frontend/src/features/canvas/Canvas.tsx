@@ -86,7 +86,7 @@ import {
   setCanvasGestureActive,
   setCanvasLowDetail,
 } from '@/features/canvas/application/canvasLod';
-import { isSupportedMediaFile } from '@/features/canvas/application/videoFileTypes';
+import { acceptCanvasMediaFile } from '@/features/canvas/application/canvasUploadValidation';
 import { uploadLocalImageToBackend } from '@/features/canvas/application/uploadToolOutput';
 import {
   buildGenerationErrorReport,
@@ -525,14 +525,13 @@ function resolveClipboardImageFile(event: ClipboardEvent): File | null {
   return null;
 }
 
-// 从一次 OS 文件拖放里挑出图片 / 视频 / 音频文件，口径见 isSupportedMediaFile
-// （与 UploadNode 的媒体分流一致）。非媒体文件被忽略。
+// 在创建节点前挑出可上传的素材，并提示已知无法预览的图片格式。
 function collectDroppedMediaFiles(dataTransfer: DataTransfer): File[] {
   const files = dataTransfer.files;
   if (!files || files.length === 0) {
     return [];
   }
-  return Array.from(files).filter(isSupportedMediaFile);
+  return Array.from(files).filter(acceptCanvasMediaFile);
 }
 
 function resolveAllowedNodeTypes(

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import { afterEach, expect, it, vi } from "vitest";
 import { Ticker, Texture, TextureSource } from "pixi.js";
 import {
@@ -9,7 +10,9 @@ import {
   TREE_CANOPY_SEQUENCE,
 } from "./tree-canopy-breeze";
 import { pointInPolygon } from "./navigation-geometry";
-import occlusion from "../../../../public/piko/world/maps/welcome-courtyard/data/occlusion.json";
+import { PikoOcclusionSchema } from "./map-package-schema";
+
+const occlusion = PikoOcclusionSchema.parse(readPikoFixtureJson("world/maps/welcome-courtyard/data/occlusion.json"));
 
 vi.mock("./canopy-atlas", async importOriginal => {
   const actual = await importOriginal<typeof import("./canopy-atlas")>();
@@ -25,7 +28,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const definition = () => structuredClone(occlusion.occluders.find(item => item.id === "east-canopy-tree")!);
 it("splits the original tree without losing or adding pixels at rest", () => {
   const tree = definition();
-  const points = tree.outline.map(p => ({ x: p.x + tree.position.x, y: p.y + tree.position.y }));
+  const points = tree.outline!.map(p => ({ x: p.x + tree.position.x, y: p.y + tree.position.y }));
   const upper = clipTreeOutline(points, true), lower = clipTreeOutline(points, false);
   // Preserve branch attachment behind the new crown, not only the bare trunk below 435.
   for (const point of [{ x: 1515, y: 412 }, { x: 1530, y: 427 }, { x: 1520, y: 440 }]) {

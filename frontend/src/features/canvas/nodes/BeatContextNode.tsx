@@ -375,12 +375,13 @@ async function restoreCurrentMainlinePresetCanvas(
     projectId,
     canvasId,
     remote,
-    (remoteNodes, remoteEdges) =>
+    (remoteNodes, remoteEdges, liveNodes) =>
       mergeRestoredCanvasWithLocalUserWork(
         remoteNodes,
         remoteEdges,
         localNodes,
         localEdges,
+        liveNodes,
       ),
   );
   if (appliedBySyncRuntime === false) {
@@ -393,6 +394,7 @@ async function restoreCurrentMainlinePresetCanvas(
       (remote.edges ?? []) as CanvasEdge[],
       localNodes,
       localEdges,
+      useCanvasStore.getState().nodes,
     );
     setCanvasData(merged.nodes, merged.edges);
   }
@@ -409,20 +411,29 @@ function isBadAutoProjectionEdge(edge: CanvasEdge): boolean {
   return data.autoBeatContextProjection === true;
 }
 
+/**
+ * `localNodes` 是发请求前抓的快照，决定保留哪些用户节点；保留下来的节点取 `liveNodes`
+ * 里此刻那一份。同步要串好几次网络往返，这期间用户还在编辑（比如预演台编辑器自动保存），
+ * 拿快照里的旧数据放回去会把这些编辑悄悄换掉。
+ */
 function mergeRestoredCanvasWithLocalUserWork(
   remoteNodes: CanvasNode[],
   remoteEdges: CanvasEdge[],
   localNodes: CanvasNode[],
   localEdges: CanvasEdge[],
+  liveNodes: CanvasNode[],
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
   const remoteNodeIds = new Set(remoteNodes.map((node) => node.id));
   const remoteEdgeIds = new Set(remoteEdges.map((edge) => edge.id));
-  const preservedNodes = localNodes.filter(
-    (node) =>
-      !remoteNodeIds.has(node.id) &&
-      !isPresetManagedNode(node) &&
-      !isBadAutoProjectionNode(node),
-  );
+  const liveNodeById = new Map(liveNodes.map((node) => [node.id, node]));
+  const preservedNodes = localNodes
+    .filter(
+      (node) =>
+        !remoteNodeIds.has(node.id) &&
+        !isPresetManagedNode(node) &&
+        !isBadAutoProjectionNode(node),
+    )
+    .map((node) => liveNodeById.get(node.id) ?? node);
   const finalNodeIds = new Set([
     ...remoteNodes.map((node) => node.id),
     ...preservedNodes.map((node) => node.id),

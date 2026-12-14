@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useMemo, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronUp, Zap, Circle } from "lucide-react";
@@ -190,7 +191,7 @@ export function TaskStatusBar({ onOpenPikoStation }: TaskStatusBarProps) {
             }}
           >
             <img
-              src="/piko/entry/piko-game-launcher.png"
+              src={pikoAssetUrl("entry/piko-game-launcher.png")}
               alt=""
               aria-hidden="true"
               draggable={false}

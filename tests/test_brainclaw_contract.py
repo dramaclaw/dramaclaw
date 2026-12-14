@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -71,38 +70,6 @@ def test_mixed_mode_routes_llm_to_relayclaw_without_changing_media(
     assert llm.is_brainclaw is True
     assert media.base_url == "http://local-newapi:3000/v1"
     assert media.api_key == "sk-custom-media-secret"
-
-
-def test_cognee_legacy_llm_and_embedding_ignore_brainclaw_selector(
-    monkeypatch, tmp_path
-):
-    _isolate_settings_db(monkeypatch, tmp_path)
-    _configure_custom_media()
-    save_relayclaw_brainclaw_key(api_key="sk-relay-secret")
-
-    from novelvideo.cognee import config as cognee_config
-
-    assert cognee_config._effective_newapi_gateway() == (
-        "sk-custom-media-secret",
-        "http://local-newapi:3000/v1",
-    )
-    assert (
-        cognee_config._get_endpoint_env(
-            "newapi", "COGNEE_LLM_ENDPOINT", "LLM_ENDPOINT"
-        )
-        == "http://local-newapi:3000/v1"
-    )
-    assert (
-        cognee_config._get_endpoint_env(
-            "newapi", "COGNEE_EMBEDDING_ENDPOINT", "EMBEDDING_ENDPOINT"
-        )
-        == "http://local-newapi:3000/v1"
-    )
-    assert (
-        cognee_config._resolve_llm_api_key("newapi", "DC-cognee-LLM")
-        == "sk-custom-media-secret"
-    )
-    assert cognee_config._resolve_llm_model("newapi") == "openai/DC-cognee-LLM"
 
 
 def test_advanced_mode_preserves_custom_llm_model_and_has_no_profile_headers(
@@ -486,37 +453,6 @@ def test_hermes_brainclaw_has_no_fixed_profile(monkeypatch, tmp_path):
     assert merge_brainclaw_headers({"X-Caller": "kept"}, brainclaw_active=True) == {
         "X-Caller": "kept"
     }
-
-
-@pytest.mark.asyncio
-async def test_cognee_litellm_request_has_no_brainclaw_profile(monkeypatch):
-    from novelvideo import brainclaw_contract, llm_instrumentation
-
-    captured: dict[str, object] = {}
-
-    async def fake_acompletion(*args, **kwargs):
-        captured.update(kwargs)
-        return "response"
-
-    fake_litellm = SimpleNamespace(acompletion=fake_acompletion)
-    monkeypatch.setattr(llm_instrumentation, "_litellm_acompletion_patched", False)
-    monkeypatch.setattr(brainclaw_contract, "is_brainclaw_runtime", lambda: True)
-    llm_instrumentation._patch_litellm_acompletion(fake_litellm)
-
-    result = await fake_litellm.acompletion(
-        model="openai/DC-cognee-LLM",
-        messages=[{"role": "user", "content": "hello"}],
-        tools=[{"type": "function", "function": {"name": "lookup"}}],
-        response_format={"type": "json_object"},
-        stream=True,
-        extra_headers={"X-Caller": "kept"},
-    )
-
-    assert result == "response"
-    assert captured["tools"] == [{"type": "function", "function": {"name": "lookup"}}]
-    assert captured["response_format"] == {"type": "json_object"}
-    assert captured["stream"] is True
-    assert captured["extra_headers"] == {"X-Caller": "kept"}
 
 
 def test_brainclaw_api_accepts_custom_newapi_endpoint_and_masks_key(

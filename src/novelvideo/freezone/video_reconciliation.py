@@ -7,16 +7,14 @@ import hashlib
 import json
 import re
 from dataclasses import asdict
-from pathlib import Path
 
-from novelvideo.freezone.video_submission import (
+from novelvideo.freezone.video_submission import video_task_coordinates
+from novelvideo.ports import get_video_receipt_store
+from novelvideo.ports.video_receipts import (
+    VideoReceiptUnreadable,
     VideoSubmissionInProgress,
-    exclusive_video_job,
-    persist_video_submission,
-    video_task_coordinates,
 )
 from novelvideo.project_context import require_project_home_node, require_project_role
-from novelvideo.utils.state_index_files import read_video_receipt_bytes
 
 _TASK = "freezone_video_gen"
 _SAFE_ID = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,199}\Z")
@@ -117,6 +115,20 @@ def video_resume_spec(delivery):
     }
 
 
+def _read_recovery_receipt(claim):
+    try:
+        receipt = claim.read()
+    except VideoReceiptUnreadable as exc:
+        if exc.reason == "unavailable":
+            if isinstance(exc.__cause__, OSError):
+                raise exc.__cause__
+            raise OSError(str(exc)) from exc
+        raise ValueError("video submission lacks a verified recovery binding") from exc
+    if receipt is None:
+        raise ValueError("video submission lacks a verified recovery binding")
+    return receipt
+
+
 async def reconcile_freezone_video_job(
     *,
     ctx,
@@ -138,9 +150,7 @@ async def reconcile_freezone_video_job(
     if not _SAFE_ID.fullmatch(job_id) or not _SAFE_ID.fullmatch(provider_task_id):
         raise ValueError("invalid video reconciliation identity")
     manager = get_task_manager()
-    receipt_path = (
-        Path(ctx.state_dir) / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
-    )
+    store = get_video_receipt_store()
     task_type, episode, coordinates = video_task_coordinates(job_id, run_task_id)
     task = await asyncio.to_thread(
         manager.get_task_for_project, ctx, task_type, episode, **coordinates
@@ -153,9 +163,8 @@ async def reconcile_freezone_video_job(
     ):
         raise ValueError("video reconciliation task identity changed")
     try:
-        with exclusive_video_job(receipt_path):
-            original = read_video_receipt_bytes(receipt_path)
-            receipt = json.loads(original)
+        with store.claim(ctx, job_id) as claim:
+            receipt = _read_recovery_receipt(claim)
             if (
                 not re.fullmatch("[a-f0-9]{64}", route_fingerprint)
                 or receipt.get("route") != route_fingerprint
@@ -221,8 +230,8 @@ async def reconcile_freezone_video_job(
     if video_resume_spec(verified) != spec:
         raise ValueError("original video authority no longer matches")
     try:
-        with exclusive_video_job(receipt_path):
-            if original != read_video_receipt_bytes(receipt_path):
+        with store.claim(ctx, job_id) as claim:
+            if receipt != _read_recovery_receipt(claim):
                 return {
                     "status": "pending",
                     "task_id": run_task_id,
@@ -237,7 +246,7 @@ async def reconcile_freezone_video_job(
                     reservation_id=receipt.get("reservation_id", ""),
                 )
                 receipt.pop("state")
-                persist_video_submission(receipt_path, receipt)
+                claim.write(receipt)
     except VideoSubmissionInProgress:
         return {"status": "pending", "task_id": run_task_id, "attempt_started": False}
 

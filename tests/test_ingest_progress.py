@@ -10,9 +10,9 @@ pytestmark = pytest.mark.m07
 
 
 def test_ingest_store_progress_milestones_are_strictly_increasing() -> None:
-    from novelvideo.cognee.store import INGEST_PROGRESS_MILESTONES
+    from novelvideo.structured_ingest import _PROGRESS
 
-    milestones = list(INGEST_PROGRESS_MILESTONES.values())
+    milestones = list(_PROGRESS.values())
     assert milestones == sorted(set(milestones))
     assert milestones[0] > 0
     assert milestones[-1] == 1.0
@@ -45,65 +45,20 @@ class _RecordingTaskManager:
         self.updates.append({"task_type": task_type, "episode": episode, **kwargs})
 
 
-class _FakeStore:
-    instance: "_FakeStore | None" = None
-
-    def __init__(self, *args, **kwargs) -> None:
-        self.initialized = False
-        self.closed = False
-        type(self).instance = self
-
-    async def initialize(self) -> None:
-        self.initialized = True
-
-    async def ingest_novel_fast(
-        self, novel_path, rebuild=False, spine_template=None, on_progress=None, on_log=None
-    ):
-        on_progress(0.02, "读取并校验原文...")
-        on_log("文件读取完成")
-        on_progress(0.3, "构建知识图谱...")
-        on_log("正在处理实体")
-        on_progress(0.7, "创建向量索引...")
-        on_log("正在写入索引")
-        on_progress(1.0, "导入完成")
-        return {"status": "graph_ready"}
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-async def test_ingest_logs_preserve_intermediate_progress(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ordinary Cognee logs must not send the progress bar back to zero."""
-    from novelvideo import cognee
+async def test_ingest_logs_preserve_intermediate_progress(tmp_path, monkeypatch):
+    from novelvideo.project_config import save_project_config_in_state_dir
     from novelvideo.task_backend.runners import ingest
 
+    ctx = _ctx(tmp_path)
+    save_project_config_in_state_dir(ctx.state_dir, knowledge_pipeline="structured_v1")
+    source = tmp_path / "source.txt"
+    source.write_text("第一章 归来\n他回到了故乡。")
     manager = _RecordingTaskManager()
     monkeypatch.setattr(ingest, "get_task_manager", lambda: manager)
-    monkeypatch.setattr(cognee, "CogneeStore", _FakeStore)
-
-    result = await ingest._run_ingest_fast(
-        {"payload": {"novel_path": str(tmp_path / "novel.txt")}}, _ctx(tmp_path)
-    )
-
-    assert result == {"status": "graph_ready"}
-    assert _FakeStore.instance is not None
-    assert _FakeStore.instance.initialized
-    assert _FakeStore.instance.closed
-    assert [update["progress"] for update in manager.updates] == [
-        0.02,
-        None,
-        0.3,
-        None,
-        0.7,
-        None,
-        1.0,
-    ]
-    assert [
-        update["progress"] for update in manager.updates if update["progress"] is not None
-    ] == sorted(
-        update["progress"]
-        for update in manager.updates
-        if update["progress"] is not None
-    )
+    result = await ingest._run_ingest_fast({"payload": {"novel_path": str(source)}}, ctx)
+    assert result["status"] == "source_ready"
+    progress = [update["progress"] for update in manager.updates]
+    assert None in progress
+    values = [value for value in progress if value is not None]
+    assert values == sorted(values)
+    assert values[-1] == 1.0

@@ -3317,10 +3317,19 @@ async def test_codex_prompt_construction_failure_cleans_turn_credentials(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exit_kind", ["cancel_after_start", "cancel_before_start", "complete"])
+@pytest.mark.parametrize(
+    "exit_kind",
+    ["cancel_after_start", "cancel_before_start", "complete", "remote_disconnect", "local_disconnect"],
+)
 async def test_codex_turn_credentials_follow_turn_lifetime(monkeypatch, tmp_path, exit_kind):
+    from openai_codex.errors import TransportClosedError
+
     from novelvideo.chat.backend_sdk import ChatBackendEvent
 
+    if exit_kind == "remote_disconnect":
+        monkeypatch.setenv("DRAMACLAW_CODEX_APP_SERVER_URL", "ws://codex")
+    else:
+        monkeypatch.delenv("DRAMACLAW_CODEX_APP_SERVER_URL", raising=False)
     state_root = tmp_path / "state"
     monkeypatch.setattr(chat_service, "time", SimpleNamespace(time=lambda: 1234.5))
     monkeypatch.setenv("NOVELVIDEO_STATE_DIR", str(state_root))
@@ -3355,6 +3364,8 @@ async def test_codex_turn_credentials_follow_turn_lifetime(monkeypatch, tmp_path
             started.set()
             if exit_kind == "cancel_after_start":
                 await asyncio.Future()
+            if exit_kind.endswith("disconnect"):
+                raise TransportClosedError("connection closed")
             yield ChatBackendEvent(type="complete", text="Done")
 
     def build_thread(*args, **kwargs):
@@ -3385,7 +3396,10 @@ async def test_codex_turn_credentials_follow_turn_lifetime(monkeypatch, tmp_path
         )
     )
     await asyncio.wait_for(started.wait(), timeout=2)
-    if exit_kind != "complete":
+    if exit_kind.endswith("disconnect"):
+        with pytest.raises(TransportClosedError):
+            await task
+    elif exit_kind != "complete":
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=2)
@@ -3394,7 +3408,7 @@ async def test_codex_turn_credentials_follow_turn_lifetime(monkeypatch, tmp_path
 
     active_path = state_root / "test-user" / "active_codex_turns.json"
     active = json.loads(active_path.read_text()) if active_path.exists() else {}
-    if exit_kind == "cancel_after_start":
+    if exit_kind in {"cancel_after_start", "remote_disconnect"}:
         entry = active['["main","project","project-a","session"]']
         assert entry == {
             "thread_id": "thread-lifetime", "turn_id": "turn-lifetime",
@@ -3408,6 +3422,18 @@ async def test_codex_turn_credentials_follow_turn_lifetime(monkeypatch, tmp_path
         assert token_files[0].read_text() == "agent-token"
         assert revoked == []
         assert dispositions == ["detached"]
+        if exit_kind == "remote_disconnect":
+            snapshot = SimpleNamespace(status=SimpleNamespace(type="active"), turns=[])
+            monkeypatch.setattr(chat_service, "_codex_thread_snapshot", lambda *a, **kw: snapshot)
+            await chat_service.sweep_codex_turns(now=1235)
+            assert revoked == []
+            snapshot.status.type = "idle"
+            snapshot.turns.append(SimpleNamespace(id="turn-lifetime", status="completed"))
+            await chat_service.sweep_codex_turns(now=1236)
+            await chat_service.sweep_codex_turns(now=1237)
+            assert revoked == ["agent-token"]
+            assert not token_files[0].exists()
+            assert not chat_service._load_active_codex_turns("test-user")
     else:
         assert active == {}
         assert token_files[0].exists() is False
@@ -5188,6 +5214,25 @@ def test_codex_env_uses_effective_gateway_and_isolates_codex_home(
     )
 
 
+@pytest.mark.parametrize("tool_url", ["  http://api.example.test:8780/  ", "  ", None])
+def test_codex_tool_api_url(monkeypatch, tmp_path, tool_url):
+    api_url = "http://127.0.0.1:9876"
+    monkeypatch.setenv("DRAMACLAW_API_URL", api_url)
+    if tool_url is None:
+        monkeypatch.delenv("DRAMACLAW_CODEX_TOOL_API_URL", raising=False)
+    else:
+        monkeypatch.setenv("DRAMACLAW_CODEX_TOOL_API_URL", tool_url)
+    monkeypatch.setattr(chat_service, "ensure_user_codex_workspace", lambda *a, **kw: (tmp_path, tmp_path))
+    monkeypatch.setattr(chat_service, "_codex_turn_gateway_credentials",
+                        lambda *_: ("test-only", "https://gateway.example/v1"))
+
+    env = chat_service._build_codex_env("alice", "")
+
+    expected = "http://api.example.test:8780" if tool_url and tool_url.strip() else api_url
+    assert env["DRAMACLAW_API_URL"] == env["SUPERTALE_API_URL"] == expected
+    assert chat_service._load_api_url() == api_url
+
+
 def test_wheel_codex_env_preserves_mcp_runtime_plugin_fallback(monkeypatch, tmp_path):
     from novelvideo.chat import dramaclaw_mcp
 
@@ -5998,7 +6043,7 @@ def test_freezone_prompt_defaults_canvas_execution_mode_to_manual_confirmation(
     assert "approval card is where the user reviews and adjusts" in prompt
 
 
-@pytest.mark.parametrize("locale", ["vi", "zh", "en", "pt"])
+@pytest.mark.parametrize("locale", ["vi", "zh", "en", "pt", "ko"])
 def test_freezone_turn_includes_ui_locale_with_foreign_language_brief(locale):
     prompt = chat_service._prompt_with_user_context(
         "admin", "project-a", "Brief bilingue pour une publicité",

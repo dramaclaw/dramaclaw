@@ -129,6 +129,20 @@ def get_canvas_write_mutex():
         return FileLockCanvasWriteMutex()
 
 
+def get_video_receipt_store():
+    # The local file store is the complete answer on a single machine.
+    # Workers without a shared project state directory use another implementation
+    # registered under video_receipts.
+    try:
+        return get_port("video_receipts")
+    except Exception as exc:
+        if exc.__class__.__name__ != "PortNotRegistered":
+            raise
+        from novelvideo.ports.local.video_receipts import FileVideoReceiptStore
+
+        return FileVideoReceiptStore()
+
+
 def get_product_surface_access():
     return get_port("product_surface_access")
 
@@ -189,5 +203,6 @@ __all__ = [
     "get_task_envelope_consumer",
     "get_task_projection",
     "get_usage_meter",
+    "get_video_receipt_store",
     "get_video_result_delivery",
 ]

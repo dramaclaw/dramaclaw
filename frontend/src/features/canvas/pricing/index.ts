@@ -72,6 +72,7 @@ export function pricingLocale(language: string): string {
   if (language.startsWith('pt')) return 'pt-PT';
   if (language.startsWith('vi')) return 'vi-VN';
   if (language.startsWith('my')) return 'my-MM';
+  if (language.startsWith('ko')) return 'ko-KR';
   return 'en-US';
 }
 

@@ -133,14 +133,14 @@ function localeValue(root: unknown, path: string): unknown {
   return value;
 }
 
-it("preserves interpolation variables in Burmese", () => {
+it.each(SUPPORTED.filter(language => language !== "en" && language !== "zh"))("preserves interpolation variables in %s", (language) => {
   const en = loadLocale("en");
-  const my = loadLocale("my");
+  const other = loadLocale(language);
   const placeholders = (value: unknown) =>
     (JSON.stringify(value)?.match(/\{\{[^{}]+\}\}/g) ?? []).sort();
 
   for (const key of collectKeys(en)) {
-    expect(placeholders(localeValue(my, key)), key).toEqual(placeholders(localeValue(en, key)));
+    expect(placeholders(localeValue(other, key)), key).toEqual(placeholders(localeValue(en, key)));
   }
 });
 

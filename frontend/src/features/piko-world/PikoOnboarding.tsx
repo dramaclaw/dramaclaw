@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -161,10 +162,10 @@ export function PikoOnboarding({ initialNickname, onSave, onEnter, onMusicStart 
   const showVideo = stage === "intro" || stage === "hold" || stage === "invitation" || stage === "out";
   const art = PIKO_PLAYER_ART[gender];
   return <main id="main-content" className={styles.screen}>
-    <link rel="preload" as="image" href="/piko/world/onboarding/invitation-wordmark.png" />
+    <link rel="preload" as="image" href={pikoAssetUrl("world/onboarding/invitation-wordmark.png")} />
     <div className={styles.scene} aria-hidden={stage !== "create"} inert={stage !== "create"}>
       <PikoCreationBackground active={stage === "reveal" || stage === "create" || stage === "depart"} />
-      <h1 className={styles.title}><img src="/piko/world/onboarding/create-character-title-v3.png" alt={t("pikoWorld.onboarding.createTitle")} /></h1>
+      <h1 className={styles.title}><img src={pikoAssetUrl("world/onboarding/create-character-title-v3.png")} alt={t("pikoWorld.onboarding.createTitle")} /></h1>
       <Link to="/" className={styles.back}>{t("pikoWorld.returnToWorkbench")}</Link>
 
       <div className={styles.creation}>
@@ -201,7 +202,7 @@ export function PikoOnboarding({ initialNickname, onSave, onEnter, onMusicStart 
         <button type="button" onClick={play} className={styles.primary}>{t(mediaError ? "pikoWorld.onboarding.retry" : "pikoWorld.onboarding.resume")}</button>
         {mediaError && <button type="button" className={styles.primary} onClick={finishVideo}>{t("pikoWorld.onboarding.join")}</button>}
       </div>}
-      <video ref={loopVideo} src="/piko/world/onboarding/invitation-loop-v1.mp4"
+      <video ref={loopVideo} src={pikoAssetUrl("world/onboarding/invitation-loop-v1.mp4")}
         className={`${styles.video} ${styles.invitationVideo}`} data-ready={loopPlaying}
         playsInline preload="auto" muted loop aria-hidden="true"
         onPlaying={() => setLoopPlaying(true)} onError={() => setLoopPlaying(false)} />
@@ -216,7 +217,7 @@ export function PikoOnboarding({ initialNickname, onSave, onEnter, onMusicStart 
         <button type="button" onClick={() => { soundMuted.current = !muted; setMuted(value => !value); }}>{t(muted ? "pikoWorld.onboarding.unmute" : "pikoWorld.onboarding.mute")}</button>
 
       </div>
-      {stage === "invitation" && <div className={styles.invitation}><button ref={invitation} type="button" className={styles.invitationButton} onClick={finishVideo} aria-label={t("pikoWorld.onboarding.join")}><img src="/piko/world/onboarding/invitation-wordmark.png" alt="" width={1019} height={233} draggable={false} /></button></div>}
+      {stage === "invitation" && <div className={styles.invitation}><button ref={invitation} type="button" className={styles.invitationButton} onClick={finishVideo} aria-label={t("pikoWorld.onboarding.join")}><img src={pikoAssetUrl("world/onboarding/invitation-wordmark.png")} alt="" width={1019} height={233} draggable={false} /></button></div>}
       </div>
     </div>}
     <div className={styles.blackout} data-visible={stage === "out" || stage === "depart"} aria-hidden="true" />

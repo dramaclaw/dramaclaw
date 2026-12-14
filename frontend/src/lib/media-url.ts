@@ -31,19 +31,21 @@ export function resolveMediaUrl(
   return withMediaVariant(resolved, options.variant);
 }
 
-// The single downscaled copy the frontend may request.
-// The frontend intentionally requests only the variant prewarmed by the
-// production history write path. Larger display budgets use the original.
-export type MediaVariant = "thumb";
+// Downscaled copies the backend can serve, smallest first. Names and edges
+// mirror VARIANTS in novelvideo/utils/thumbnails.py; any of them can be served
+// cold (rendered by OSS image processing, or built on demand without OSS).
+export type MediaVariant = "thumb" | "thumb2x" | "card";
 
 export const MEDIA_VARIANT_MAX_EDGE: Record<MediaVariant, number> = {
   thumb: 320,
+  thumb2x: 640,
+  card: 1280,
 };
 
-const MEDIA_VARIANT_LADDER: MediaVariant[] = ["thumb"];
+const MEDIA_VARIANT_LADDER: MediaVariant[] = ["thumb", "thumb2x", "card"];
 
 /**
- * Return ``thumb`` when its 320px edge can fill the requested device pixels,
+ * Return the smallest variant whose edge can fill the requested device pixels,
  * or ``null`` so the caller uses the original.
  *
  * Device pixels, not CSS pixels: a 320px copy in a 315 CSS px box is crisp on a
@@ -51,8 +53,8 @@ const MEDIA_VARIANT_LADDER: MediaVariant[] = ["thumb"];
  * a fixed budget per call site cannot express. Callers compute the requirement
  * as `displayEdge * zoom * devicePixelRatio` and let this pick.
  *
- * `null` means "serve the original". Upscaling the 320px thumbnail is avoided
- * because its decode saving would come with visible blur.
+ * `null` means "serve the original": the display needs more than the top of the
+ * ladder, and upscaling a copy would trade the decode saving for visible blur.
  */
 export function pickMediaVariant(requiredEdge: number): MediaVariant | null {
   if (!Number.isFinite(requiredEdge) || requiredEdge <= 0) return null;

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { readPikoFixtureJson } from "@/__tests__/piko-asset-fixture";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Sprite, Texture, TextureSource, type Ticker } from "pixi.js";
-import environment from "../../../../public/piko/world/maps/welcome-courtyard/data/environment.json";
-import canalEnvironment from "../../../../public/piko/world/maps/lantern-canal-street/data/environment.json";
 import { createMapRiverFish, LANTERN_CANAL_FISH } from "./map-river-fish";
 import { createRiverFishMotion } from "./river-fish-motion";
 import { pointInPolygon } from "./navigation-geometry";
+import { PikoEnvironmentSchema } from "./map-package-schema";
+
+const environment = PikoEnvironmentSchema.parse(readPikoFixtureJson("world/maps/welcome-courtyard/data/environment.json"));
+const canalEnvironment = PikoEnvironmentSchema.parse(readPikoFixtureJson("world/maps/lantern-canal-street/data/environment.json"));
 const mocks = vi.hoisted(() => ({ acquire: vi.fn() }));
 vi.mock("./shared-texture", () => ({ acquireSharedTexture: mocks.acquire }));
-const regions = environment.effects.filter(effect => effect.id.startsWith("river-water-")).map(effect => ({ id: effect.id, points: effect.region.points }));
-const canalRegions = canalEnvironment.effects.filter(effect => effect.layer === "water").map(effect => ({ id: effect.id, points: effect.region.points }));
+const regions = environment.effects.filter(effect => effect.id.startsWith("river-water-")).map(effect => ({ id: effect.id, points: effect.region!.points }));
+const canalRegions = canalEnvironment.effects.filter(effect => effect.layer === "water").map(effect => ({ id: effect.id, points: effect.region!.points }));
 beforeEach(() => { vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })); });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 // Check every simulated frame without Vitest matcher bookkeeping in the hot loops.

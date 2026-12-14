@@ -673,6 +673,14 @@ def test_unavailable_key_service_is_not_a_rejection(monkeypatch, fake_api, caplo
     assert_secret_free(caplog.text)
 
 
+async def test_codex_tool_api_url_does_not_affect_key_check(monkeypatch, fake_api):
+    monkeypatch.setenv("DRAMACLAW_CODEX_TOOL_API_URL", "http://api.example.test:8780")
+    async with client_for(entry_app(monkeypatch)) as client:
+        response = await client.post("/mcp/tools", json=rpc("tools/list"), headers=bearer(KEY_A))
+    assert response.status_code == 200
+    assert fake_api.port.checks == 1
+
+
 def test_insecure_api_address_is_refused_before_the_key_check(monkeypatch, fake_api):
     monkeypatch.setenv("DRAMACLAW_API_URL", "http://api.example.test:8780")
 
@@ -1393,6 +1401,7 @@ def test_plugin_loaded_for_the_process_is_not_reused_for_requests(monkeypatch, f
 
     # A plugin fixes host-dependent tools when it loads; this one loads for the process.
     process_tools = dramaclaw_mcp._plugin_tools("freezone")
+    assert "freezone_get_canvas_link" not in process_tools
     assert "freezone_get_upload_address" not in process_tools
 
     async def scenario():
@@ -1402,7 +1411,8 @@ def test_plugin_loaded_for_the_process_is_not_reused_for_requests(monkeypatch, f
             )
             return {tool["name"] for tool in response.json()["result"]["tools"]}
 
-    assert "freezone_get_upload_address" in asyncio.run(scenario())
+    published = asyncio.run(scenario())
+    assert {"freezone_get_upload_address", "freezone_get_canvas_link"} <= set(published)
     assert dramaclaw_mcp._plugin_tools("freezone") is process_tools
 
 

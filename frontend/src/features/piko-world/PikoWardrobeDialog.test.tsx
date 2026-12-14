@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { PikoWardrobeDialog } from "./PikoWardrobeDialog";
 it("matches the base outfit to gender, disables unavailable clothes and confirms by closing", () => {
   const close = vi.fn(); const { rerender } = render(<PikoWardrobeDialog open gender="female" nickname="小花" onOpenChange={close} />);
-  expect(screen.getByRole("img", { name: "女生" })).toHaveAttribute("src", "/piko/world/onboarding/player-female-v2.png");
+  expect(screen.getByRole("img", { name: "女生" })).toHaveAttribute("src", pikoAssetUrl("world/onboarding/player-female-v2.png"));
   expect(screen.queryByText("还没有其他服装")).toBeNull();
   expect(screen.queryByText("还没有可替换的配饰")).toBeNull();
-  expect(screen.getByRole("img", { name: "当前基础服饰" })).toHaveAttribute("src", "/piko/world/ui/wardrobe/base-outfit-female-v2.png");
+  expect(screen.getByRole("img", { name: "当前基础服饰" })).toHaveAttribute("src", pikoAssetUrl("world/ui/wardrobe/base-outfit-female-v2.png"));
   const unavailable = screen.getAllByRole("button", { name: "服饰暂未开放" });
   expect(unavailable).toHaveLength(5);
   unavailable.forEach(slot => expect(slot).toBeDisabled());
   fireEvent.click(unavailable[0]);
   expect(close).not.toHaveBeenCalled();
   rerender(<PikoWardrobeDialog open gender="male" nickname="小花" onOpenChange={close} />);
-  expect(screen.getByRole("img", { name: "当前基础服饰" })).toHaveAttribute("src", "/piko/world/ui/wardrobe/base-outfit-male-v2.png");
+  expect(screen.getByRole("img", { name: "当前基础服饰" })).toHaveAttribute("src", pikoAssetUrl("world/ui/wardrobe/base-outfit-male-v2.png"));
   fireEvent.click(screen.getByRole("button", { name: "确认" })); expect(close).toHaveBeenCalledWith(false);
 });
 

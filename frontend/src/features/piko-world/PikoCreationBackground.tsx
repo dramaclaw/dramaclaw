@@ -1,7 +1,8 @@
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useRef } from "react";
 import { PIKO_ONBOARDING_BACKGROUND } from "./piko-player";
 import styles from "./piko-onboarding.module.css";
-const VIDEO = "/piko/world/onboarding/welcome-hillside-loop-v1.mp4";
+const VIDEO = pikoAssetUrl("world/onboarding/welcome-hillside-loop-v1.mp4");
 const CROSSFADE_SECONDS = 1.2;
 
 /** Two silent decoders overlap only at the loop seam; the poster covers failures. */

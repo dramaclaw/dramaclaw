@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 export const GRASS_STEP_SOURCES = [1, 2, 3].map(index =>
-  `/piko/world/audio/grass-step-${index}-v1.wav`);
+  pikoAssetUrl(`world/audio/grass-step-${index}-v1.wav`));
 
 /** Separate from UI sounds: short contact events, not a looping recording. */
 export function createGrassFootsteps() {

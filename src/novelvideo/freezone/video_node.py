@@ -23,6 +23,7 @@ from typing import Any
 
 import portalocker
 
+from novelvideo.ports.video_receipts import VideoReceiptRef
 from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.freezone.paths import freezone_root
 from novelvideo.video_backend import RETIRED_SEEDANCE_MODELS
@@ -763,7 +764,9 @@ def effective_video_human_review(
     )
 
 
-def create_freezone_video_generator(*, poll_once, accepted_job_receipt, **settings):
+def create_freezone_video_generator(
+    *, poll_once, accepted_job_receipt: VideoReceiptRef | None, **settings
+):
     from novelvideo.generators.video_generator import create_video_generator
 
     try:
@@ -773,7 +776,9 @@ def create_freezone_video_generator(*, poll_once, accepted_job_receipt, **settin
             raise
         from novelvideo.freezone.video_submission import VideoSubmissionUnknown
 
-        raise VideoSubmissionUnknown(accepted_job_receipt, "poll_configuration_unavailable") from exc
+        raise VideoSubmissionUnknown(
+            accepted_job_receipt.job_id, "poll_configuration_unavailable"
+        ) from exc
 
 
 async def run_trusted_freezone_video_gen(
@@ -799,7 +804,7 @@ async def run_trusted_freezone_video_gen(
     gen_mode: str | None = None,
     model_params: dict[str, Any] | None = None,
     request_schema: dict[str, Any] | None = None,
-    accepted_job_receipt: Path | None = None,
+    accepted_job_receipt: VideoReceiptRef | None = None,
     allow_new_video_submission: bool = True,
     video_resume: dict | None = None,
     poll_once: bool = False,

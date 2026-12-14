@@ -12,7 +12,7 @@
  * add its label key to `LANGUAGE_LABEL_KEYS` in the settings dialog, and register
  * the translation in `features/canvas/server/i18n.ts` for the canvas worker.
  */
-export const SUPPORTED = ["zh", "en", "vi", "pt", "my"] as const;
+export const SUPPORTED = ["zh", "en", "vi", "pt", "my", "ko"] as const;
 export type Supported = (typeof SUPPORTED)[number];
 
 export function normalize(lng: string | undefined): Supported {

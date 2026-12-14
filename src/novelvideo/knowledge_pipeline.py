@@ -1,32 +1,4 @@
-"""Project-bound knowledge pipeline selection (dual-track).
-
-Two tracks coexist permanently:
-
-``cognee_legacy``
-    Everything created before structured extraction existed.  These projects are
-    bound to a Cognee dataset and an embedding model, and their behaviour must
-    not change.
-
-``structured_v1``
-    Deterministic extraction straight from the imported source text into SQLite.
-    No embedding model, no vector index, no graph search.
-
-The track is a permanent property of a project, chosen at creation time and
-never migrated.  It is stored under ``knowledge_pipeline`` in
-``project_config.json``.
-
-Two rules make the dual track safe:
-
-1. The track is read from the *raw* configuration file, never from the effective
-   configuration.  ``_effective_project_config`` merges
-   ``_default_project_config()`` over the stored values, so a default entry would
-   silently reclassify every legacy project that predates the field.
-
-2. A missing field means ``cognee_legacy``.  Absence of the embedding keys is not
-   a usable signal either: ``ensure_cognee_embedding_binding_in_state_dir``
-   backfills them for legacy projects, so only the explicit
-   ``knowledge_pipeline`` field can be trusted.
-"""
+"""Select the knowledge format recorded in the raw project configuration."""
 
 from __future__ import annotations
 
@@ -67,3 +39,18 @@ def is_structured_pipeline(state_dir: str | Path | None) -> bool:
 
 def is_cognee_legacy(state_dir: str | Path | None) -> bool:
     return not is_structured_pipeline(state_dir)
+
+
+class LegacyProjectReimportRequired(KnowledgePipelineUnsupported):
+    error_code = "LEGACY_PROJECT_REIMPORT_REQUIRED"
+
+    def __init__(self):
+        super().__init__("该项目使用已退役的知识图谱。请新建项目并重新导入原文。")
+
+    def response(self):
+        return {"ok": False, "code": self.error_code, "error": str(self)}
+
+
+def require_structured_pipeline(state_dir: str | Path) -> None:
+    if not is_structured_pipeline(state_dir):
+        raise LegacyProjectReimportRequired()

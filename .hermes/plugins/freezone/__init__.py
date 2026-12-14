@@ -10356,6 +10356,50 @@ def _handle_get_upload_address(args: dict[str, Any], **_: Any) -> str:
     })
 
 
+def _request_canvas_agent_view(project: str, bound: str) -> dict[str, Any]:
+    return _request(
+        "GET", f"/api/v1/projects/{quote(project, safe='')}/freezone/canvases:agent-view",
+        query={"chat_canvas_id": bound} if bound else None,
+    )
+
+
+def _handle_get_canvas_link(args: dict[str, Any], **_: Any) -> str:
+    try:
+        project = _project_from_args(args)
+    except ValueError:
+        return _project_id_required()
+    mismatch = _bound_scope_mismatch(project, None)
+    if mismatch:
+        return tool_result(mismatch)
+    try:
+        canvas = _canvas_from_args(args)
+    except ValueError:
+        return tool_result({
+            "ok": False, "status": "failed", "code": "canvas_id_required",
+            "retryable": True, "next_action": "retry",
+            "agent_instruction": "Call freezone_list_canvases and pass the target canvas_id.",
+        })
+    result = _request_canvas_agent_view(project, _default_canvas_id())
+    if not result.get("ok"):
+        return tool_result(_canvas_management_failure(result, args))
+    row = next((row for row in result["data"]["canvases"] if row["canvas_id"] == canvas), None)
+    if row is None:
+        return tool_result(_canvas_management_failure({
+            "ok": False, "status_code": 404, "error": "Canvas unavailable in this project.",
+        }, args))
+    identity = {"project_id": project, "canvas_id": canvas, "display_name": row["display_name"]}
+    if not row.get("canvas_url"):
+        return tool_result({
+            **identity, "ok": False, "status": "unavailable", "code": "canvas_link_unavailable",
+            "retryable": False, "next_action": "tell_user",
+            "agent_instruction": "The canvas exists but has no public page URL. Give its name and ID.",
+        })
+    return tool_result({
+        **identity, "ok": True, "status": "ready", "canvas_url": row["canvas_url"],
+        "agent_instruction": "Give canvas_url to the user exactly as returned.",
+    })
+
+
 def _handle_list_canvases(args: dict[str, Any], **_: Any) -> str:
     try:
         project = _project_from_args(args)
@@ -10365,10 +10409,7 @@ def _handle_list_canvases(args: dict[str, Any], **_: Any) -> str:
     if preamble is not None:
         return tool_result(preamble)
     bound = _default_canvas_id()
-    result = _request(
-        "GET", f"/api/v1/projects/{quote(project, safe='')}/freezone/canvases:agent-view",
-        query={"chat_canvas_id": bound} if bound else None,
-    )
+    result = _request_canvas_agent_view(project, bound)
     if not result.get("ok"):
         return tool_result(_canvas_management_failure(result, args))
     data = result["data"]
@@ -15428,6 +15469,24 @@ def _bind_structured_result_input(handler, tool_name=""):
 
 # Listed for external MCP hosts only; the handler refuses under the browser executor.
 if _turnless_external_mcp_host():
+    _RESULT_FIELDS["freezone_get_canvas_link"] = (
+        "project_id", "canvas_id", "display_name", "canvas_url", "example", "errors",
+    )
+    _RESULT_SUCCESS_REQUIRED["freezone_get_canvas_link"] = (
+        "project_id", "canvas_id", "display_name", "canvas_url",
+    )
+    _RESULT_SCHEMA_OVERRIDES["freezone_get_canvas_link"] = {"display_name": {"type": "string"}}
+    TOOLS += ((
+        "freezone_get_canvas_link",
+        _schema(
+            "freezone_get_canvas_link",
+            "Get the official browser link for a specific project canvas. Use when a link is "
+            "missing or broken. If a tool already returned canvas_url for that canvas, reuse it. "
+            "Pass the target IDs, for example project_id='p' and canvas_id='c'.",
+            _SCOPE_PROPS, [], reject_unknown=True,
+        ),
+        _handle_get_canvas_link,
+    ),)
     _RESULT_FIELDS["freezone_get_upload_address"] = (
         "project_id", *_UPLOAD_ADDRESS_FIELDS, "usage_example",
     )

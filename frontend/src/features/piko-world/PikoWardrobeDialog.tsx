@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { PLAYER_ACCESSORIES, accessoryDefinition, accessoryPose, accessorySrc, type PlayerAccessorySelection } from "./piko-player-accessories";
@@ -36,9 +37,9 @@ export function PikoWardrobeDialog({ open, onOpenChange, gender, nickname, acces
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent showCloseButton={false} initialFocus={() => confirmRef.current} overlayClassName="!bg-black/25 !backdrop-blur-none" className={`dark ${styles.dialog}`} finalFocus={() => document.getElementById("piko-world-wardrobe")}>
       <PikoThreeSlicePanelSkin blendSeams
-        topSrc="/piko/world/ui/wardrobe/wardrobe-top-v1.png"
-        middleSrc="/piko/world/ui/wardrobe/wardrobe-middle-v1.png"
-        bottomSrc="/piko/world/ui/wardrobe/wardrobe-bottom-v1.png" />
+        topSrc={pikoAssetUrl("world/ui/wardrobe/wardrobe-top-v1.png")}
+        middleSrc={pikoAssetUrl("world/ui/wardrobe/wardrobe-middle-v1.png")}
+        bottomSrc={pikoAssetUrl("world/ui/wardrobe/wardrobe-bottom-v1.png")} />
       <div className={styles.content}>
       <DialogTitle className={styles.title}>{t("pikoWorld.wardrobe.title")}</DialogTitle>
       <DialogDescription className="sr-only">{t("pikoWorld.wardrobe.description")}</DialogDescription>
@@ -46,7 +47,7 @@ export function PikoWardrobeDialog({ open, onOpenChange, gender, nickname, acces
         <section aria-label={t("pikoWorld.wardrobe.clothes")}>
           <div className={styles.slots}>
             <div className={styles.current} title={t("pikoWorld.wardrobe.base")}>
-              <img className={styles.outfitIcon} src={`/piko/world/ui/wardrobe/base-outfit-${gender}-v2.png`} alt={t("pikoWorld.wardrobe.base")} draggable={false} />
+              <img className={styles.outfitIcon} src={pikoAssetUrl(`world/ui/wardrobe/base-outfit-${gender}-v2.png`)} alt={t("pikoWorld.wardrobe.base")} draggable={false} />
             </div>
             {Array.from({ length: 5 }, (_, i) => <button key={i} type="button" disabled className={`${styles.slot} ${styles.unavailable}`} aria-label={t("pikoWorld.wardrobe.unavailable")} title={t("pikoWorld.wardrobe.unavailable")}><Ban size={14} strokeWidth={1.5} aria-hidden="true" /></button>)}
           </div>
@@ -73,7 +74,7 @@ export function PikoWardrobeDialog({ open, onOpenChange, gender, nickname, acces
       </footer>
       </div>
       <DialogClose render={<button type="button" className={`${popupStyles.close} ${styles.close} ${iconStyles.button}`} aria-label={t("common.close")} />}>
-        <img src="/piko/world/ui/piko-world-close-icon-v1.png" alt="" draggable={false} />
+        <img src={pikoAssetUrl("world/ui/piko-world-close-icon-v1.png")} alt="" draggable={false} />
       </DialogClose>
     </DialogContent>
   </Dialog>;

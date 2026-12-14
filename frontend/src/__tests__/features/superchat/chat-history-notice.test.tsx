@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-l
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SUPPORTED } from "@/i18n/languages";
 import { ChatHistoryNotice } from "@/features/superchat/chat-history-notice";
 import { useSuperChat } from "@/features/superchat/use-superchat";
 
@@ -96,7 +97,7 @@ describe("CE history loading warning", () => {
     expect(render(<ChatHistoryNotice />).container).toBeEmptyDOMElement();
   });
 
-  it.each(["zh", "en", "pt", "vi"])("offers localized, non-destructive help in %s", async (language) => {
+  it.each(SUPPORTED)("offers localized, non-destructive help in %s", async (language) => {
     const translations = JSON.parse(readFileSync(`public/locales/${language}/translation.json`, "utf8"));
     const i18n = createInstance();
     await i18n.init({

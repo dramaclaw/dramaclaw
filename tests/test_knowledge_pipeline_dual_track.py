@@ -132,16 +132,10 @@ async def test_structured_initialize_never_binds_an_embedding_model(
     structured_store, monkeypatch
 ):
     """The sentinel: initialize() must not reach any Cognee/embedding entry."""
-    import novelvideo.cognee.store as store_module
+    import sys
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("structured_v1 must not touch Cognee or embeddings")
-
-    monkeypatch.setattr(
-        store_module, "ensure_cognee_embedding_binding_in_state_dir", _boom
-    )
-    monkeypatch.setattr(store_module, "init_cognee", _boom)
-    monkeypatch.setattr(store_module, "setup", _boom)
+    monkeypatch.setitem(sys.modules, "cognee", None)
+    monkeypatch.setitem(sys.modules, "litellm", None)
 
     try:
         await structured_store.initialize()
@@ -226,7 +220,8 @@ def test_uninitialized_structured_store_is_still_gated(structured_store):
         structured_store.embedding_model_scope()
 
 
-def test_legacy_store_keeps_graph_capabilities(legacy_store):
-    """The gate must be invisible to legacy projects."""
-    assert legacy_store._cognee_enabled
-    legacy_store._require_cognee("graph search")
+def test_legacy_graph_operation_requires_reimport(legacy_store):
+    from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired
+
+    with pytest.raises(LegacyProjectReimportRequired, match="重新导入原文"):
+        legacy_store.embedding_model_scope()

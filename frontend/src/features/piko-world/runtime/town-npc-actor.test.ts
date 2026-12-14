@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { Texture, TextureSource, type Ticker } from "pixi.js";
 import { afterEach, expect, it, vi } from "vitest";
@@ -15,7 +16,7 @@ import { PIKO_PLAYER_IDLE_CYCLE_MS } from "../piko-player";
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it.each(PIKO_TOWN_NPCS)("renders $residentId at a reachable standing position", npc => {
-  const read = (name: string) => JSON.parse(readFileSync(`public/piko/world/maps/${npc.mapId}/data/${name}.json`, "utf8"));
+  const read = (name: string) => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${npc.mapId}/data/${name}.json`), "utf8"));
   const nav = PikoNavigationSchema.parse(read("navigation"));
   const occlusion = PikoOcclusionSchema.parse(read("occlusion"));
   expect(canStand(npc.position, nav)).toBe(true);
@@ -25,7 +26,7 @@ it.each(PIKO_TOWN_NPCS)("renders $residentId at a reachable standing position", 
     const path = findClickPath(spawn.position, npc.position, nav);
     expect(path[path.length - 1], spawn.id).toEqual(npc.position);
   }
-  const png = readFileSync(`public${townNpcIdleSrc(npc)}`);
+  const png = readFileSync(pikoAssetFixturePath(townNpcIdleSrc(npc)));
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([768, 256]);
 });
 

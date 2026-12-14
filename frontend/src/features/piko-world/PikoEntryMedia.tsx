@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 
-const BASE = "/piko/world/entry/piko-entry-b1a";
+const BASE = pikoAssetUrl("world/entry/piko-entry-b1a");
 
 export function PikoEntryMedia({ active }: { active: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);

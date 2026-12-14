@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 type UiSound = "open" | "close" | "notification";
 const sources: Record<UiSound, string> = {
-  open: "/piko/world/audio/ui-open-v1.wav",
-  close: "/piko/world/audio/ui-close-v1.wav",
-  notification: "/piko/world/audio/private-message-notification-v1.mp3",
+  open: pikoAssetUrl("world/audio/ui-open-v1.wav"),
+  close: pikoAssetUrl("world/audio/ui-close-v1.wav"),
+  notification: pikoAssetUrl("world/audio/private-message-notification-v1.mp3"),
 };
 let current: HTMLAudioElement | undefined;
 let notificationUnlocked = false;

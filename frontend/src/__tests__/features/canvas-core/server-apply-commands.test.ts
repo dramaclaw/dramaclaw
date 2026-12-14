@@ -9,6 +9,7 @@ import { createServerTranslate } from '@/features/canvas/server/i18n';
 import { normalizeCanvasChatCommandEnvelopesForValidation, validateCanvasChatCommandEnvelopes } from '@/features/canvas/serverEntry';
 import { structuralEnvelopes } from './structuralEnvelopes';
 import { envelope, initialCanvas, deterministicIds } from './parityFixtures';
+import { nodeAgentSceneDigest } from '@/features/previz/agentScenePlanning';
 
 const env = () => ({ locale: 'en', catalogs: {}, ids: deterministicIds(), now: () => 1730000000000 });
 
@@ -31,6 +32,22 @@ describe('server applyCommands', () => {
     expect(result.canvas.nodes.find(n => n.id === 'generated')?.data).toMatchObject({ workflowResultStale: true, workflowInvalidatedAt: new Date(1730000000000).toISOString(), workflowInvalidationReason: 'upstream_input_changed' });
     expect(result.changes.updated_node_ids).toContain('generated');
     expect(canvas).toEqual(before);
+  });
+
+  it('lands a previz sceneEdit into node data', async () => {
+    const canvas = { nodes: [{ id: 'pv', type: 'previzNode', position: { x: 0, y: 0 }, data: { scene: null } }], edges: [] } as never;
+    const add = (name: string) => ({ type: 'update_node_data' as const, node_id: 'pv', data: {
+      sceneEdit: { add: [{ kind: 'prop', shape: 'cube', name, position: [2, 0, 0] }] },
+    } as Record<string, unknown> });
+    // 同一批里的第二条要在第一条落地后的场景上继续改。
+    const result = await applyCommands(canvas, envelope([add('Wall'), add('Door')]), env());
+    expect(result.status).toBe('applied');
+    expect(result.receipt.errors).toEqual([]);
+    const data = result.canvas.nodes.find(n => n.id === 'pv')?.data as Record<string, unknown>;
+    expect(data).not.toHaveProperty('sceneEdit');
+    expect(data.summary).toMatchObject({ objectCount: 2 });
+    expect(nodeAgentSceneDigest('pv', data)?.objects.map(o => o.name)).toEqual(['Wall', 'Door']);
+    expect(result.changes.updated_node_ids).toEqual(['pv']);
   });
 
   it('defers an entire batch containing a host command', async () => {

@@ -1,0 +1,13 @@
+{
+  "route": "a011ad359a3f67153d62615df5c7a3886fe9a3988b768eebc7aaddde9d1b72b3",
+  "task_id": "task-legacy-2",
+  "provider_request_id": "req-legacy-2",
+  "reservation_id": "res-legacy-2",
+  "resume": {
+    "root_task_id": "run-2",
+    "project_id": "p1"
+  },
+  "delivery_state": "completed",
+  "delivery_size": 3,
+  "delivery_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}

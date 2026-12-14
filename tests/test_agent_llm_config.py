@@ -215,7 +215,7 @@ def test_codex_rotation_stops_owner_recorded_by_another_worker(
     )
     signature_path.write_text("route-signature", encoding="ascii")
     owner_path.write_text(
-        json.dumps({"pid": 424242, "signature": "route-signature"}),
+        json.dumps({"pid": 424242, "signature": "route-signature", "processStart": "recorded"}),
         encoding="utf-8",
     )
     socket_path.touch()
@@ -224,8 +224,12 @@ def test_codex_rotation_stops_owner_recorded_by_another_worker(
     requester_runtime = codex_app_server._SharedCodexRuntime()
     monkeypatch.setattr(
         requester_runtime,
-        "_socket_accepting",
-        lambda _path: socket_state["accepting"],
+        "_probe_socket",
+        lambda _path: (
+            codex_app_server._SocketState.READY
+            if socket_state["accepting"]
+            else codex_app_server._SocketState.ABSENT
+        ),
     )
     signals: list[tuple[int, int]] = []
 
@@ -235,6 +239,8 @@ def test_codex_rotation_stops_owner_recorded_by_another_worker(
             socket_state["accepting"] = False
 
     monkeypatch.setattr(codex_app_server.os, "kill", fake_kill)
+    monkeypatch.setattr(codex_app_server, "_pid_alive", lambda _pid: socket_state["accepting"])
+    monkeypatch.setattr(codex_app_server, "_process_start_identity", lambda _pid: ("recorded", False))
 
     assert requester_runtime.request_restart(codex_home) == "stopped"
     assert signals == [(424242, 15)]
@@ -282,8 +288,8 @@ def test_old_owner_worker_accepts_peer_replacement(
     old_owner_runtime._signature_path = signature_path
     monkeypatch.setattr(
         old_owner_runtime,
-        "_socket_accepting",
-        lambda _path: True,
+        "_probe_socket",
+        lambda _path: codex_app_server._SocketState.READY,
     )
 
     resolved_socket = old_owner_runtime.ensure(

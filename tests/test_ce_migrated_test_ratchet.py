@@ -17,7 +17,8 @@ def _rows() -> list[dict[str, str]]:
 
 def test_ee_split_migrated_nodes_remain_present_in_ce() -> None:
     rows = _rows()
-    assert len(rows) == 36
+    # Four Cognee-only cases retired with the graph runtime.
+    assert len(rows) == 32
     assert len({row["id"] for row in rows}) == len(rows)
     assert len({row["source_node"] for row in rows}) == len(rows)
     assert len({row["target_node"] for row in rows}) == len(rows)

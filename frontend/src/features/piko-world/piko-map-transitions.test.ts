@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { existsSync } from "node:fs";
+import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { describe, expect, it } from "vitest";
 
 import { enTranslation, zhT, zhTranslation } from "@/__tests__/helpers/i18n-fixtures";
@@ -19,9 +19,9 @@ describe("Piko map transition definitions", () => {
     );
   });
 
-  it("keeps every registered title in the public runtime bundle", () => {
+  it("keeps every registered title among the source assets", () => {
     for (const definition of Object.values(PIKO_MAP_TRANSITIONS)) {
-      expect(existsSync(`public${definition.src}`), definition.src).toBe(true);
+      expect(Boolean(pikoPublishedAsset(definition.src)), definition.src).toBe(true);
     }
   });
 

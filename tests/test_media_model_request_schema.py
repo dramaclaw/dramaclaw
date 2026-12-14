@@ -19,6 +19,7 @@ from novelvideo.media_model_request_schema import (
 def test_picker_guide_is_optional_localized_catalog_metadata(kind):
     config = {"pickerGuide": {
         "zh": {"summary": "分镜试稿", "detail": "先确定构图。", "tags": ["分镜"]},
+        "ko": {"summary": "Sketch", "detail": "Choose the composition"},
         "my": {"summary": "ပုံကြမ်း", "detail": "ဖွဲ့စည်းပုံကို အရင်သတ်မှတ်ပါ"},
     }}
     assert validate_media_model_catalog_config(config, kind) == config

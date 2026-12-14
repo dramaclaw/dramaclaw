@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import {
@@ -20,7 +21,7 @@ import {
 } from "./west-garden-canopy-breeze";
 
 it("keeps the west-garden canopy atlas contract internally consistent", () => {
-  const png = readFileSync(`public/piko/world/maps/welcome-courtyard/${WEST_GARDEN_CANOPY_ATLAS_SRC}`);
+  const png = readFileSync(pikoAssetFixturePath(`world/maps/welcome-courtyard/${WEST_GARDEN_CANOPY_ATLAS_SRC}`));
   expect(png.subarray(1, 4).toString()).toBe("PNG");
   expect(png.readUInt32BE(16)).toBe(2172);
   expect(png.readUInt32BE(20)).toBe(724);
@@ -30,7 +31,7 @@ it("keeps the west-garden canopy atlas contract internally consistent", () => {
     WEST_GARDEN_CANOPY_ATLAS_COLUMNS * WEST_GARDEN_CANOPY_ATLAS_ROWS,
   );
   expect(WEST_GARDEN_CANOPY_PLACEMENT).toEqual({ x: 478, y: 523, width: 188, height: 149 });
-  const plate = readFileSync(`public/piko/world/maps/welcome-courtyard/${WEST_GARDEN_CANOPY_CLEAN_PLATE_SRC}`);
+  const plate = readFileSync(pikoAssetFixturePath(`world/maps/welcome-courtyard/${WEST_GARDEN_CANOPY_CLEAN_PLATE_SRC}`));
   expect(plate.subarray(1, 4).toString()).toBe("PNG");
   expect(plate.readUInt32BE(16)).toBe(1672);
   expect(plate.readUInt32BE(20)).toBe(941);
@@ -45,7 +46,7 @@ it("copies the shrub to the east lawn while keeping the original in place", () =
   expect(eastWillowCanopyWindStepAt(1050)).not.toBe(westGardenCanopyWindStepAt(1050));
 
   const occlusion = JSON.parse(readFileSync(
-    "public/piko/world/maps/welcome-courtyard/data/occlusion.json", "utf8"));
+    pikoAssetFixturePath("world/maps/welcome-courtyard/data/occlusion.json"), "utf8"));
   const shrub = occlusion.occluders.find((item: { id: string }) => item.id === "east-willow-canopy");
   expect(shrub.depthY).toBe(800);
 });

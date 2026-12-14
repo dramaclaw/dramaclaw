@@ -20,6 +20,7 @@ def result(text="你好", target="zh"):
     ("en", "zh", "zh"), ("en-US", "zh", "zh"), ("en", "en", "en"),
     ("en", "vi", "vi"), ("vi", "vi", "en"),
     ("en", "my", "my"), ("my", "my", "en"),
+    ("en", "ko", "ko"), ("ko", "ko", "en"),
 ])
 async def test_detected_language_controls_translation_direction(monkeypatch, source, interface, target):
     import pydantic_ai
@@ -100,7 +101,7 @@ def client(monkeypatch):
         yield client
 
 
-@pytest.mark.parametrize("language, translated", [("zh", "你好"), ("my", "မင်္ဂလာပါ")])
+@pytest.mark.parametrize("language, translated", [("zh", "你好"), ("my", "မင်္ဂလာပါ"), ("ko", "안녕")])
 def test_route_contract_and_validation(client, monkeypatch, language, translated):
     calls = []
     async def translate(text, target):

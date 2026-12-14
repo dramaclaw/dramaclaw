@@ -1,6 +1,7 @@
 {
   "chatSnapshot": {
     "historyIncomplete": "Some history in this conversation is too large to load fully. Message text is still available. Please ask an administrator to compact the history.",
+    "historyUnavailable": "Assistant history is temporarily unavailable. Your locally displayed conversation has been preserved. Once the assistant is available again, the conversation will be filled in when you reopen it or send your next message.",
     "ceHistory": {
       "title": "Some chat history could not be fully loaded",
       "description": "This conversation has large or invalid history records, so some reasoning and tool records were not loaded. Message text is still available. This does not mean a model call failed.",
@@ -541,7 +542,8 @@
         "error": "Could not change the password. Try again."
       },
       "languagePortuguese": "Português",
-      "languageBurmese": "မြန်မာဘာသာ"
+      "languageBurmese": "မြန်မာဘာသာ",
+      "languageKorean": "한국어"
     },
     "pikoHub": {
       "play": "Piko Play",
@@ -2750,6 +2752,9 @@
   },
   "assets": {
     "common": {
+    "legacyProjectTitle": "Reimport the source text",
+    "legacyProjectReimport": "Create a new project and import the original text to continue generating. Your existing project and media stay available.",
+    "legacyProjectCreate": "Create project",
       "renameTitle": "Rename asset",
       "confirmRename": "Changing the name changes the asset ID. Existing plans, storyboards, and generated results will not migrate automatically. You may need to plan and generate again after saving. Continue?",
       "edit": "Edit",
@@ -6818,6 +6823,7 @@
     },
     "upload": {
       "uploadedAlt": "Uploaded resource",
+      "unsupportedHeif": "HEIC/HEIF images are currently unsupported. Please upload a JPEG or PNG.",
       "hint": "Drag here or click upload to add an image or video",
       "uploadImage": "Upload image",
       "uploading": "Uploading",
@@ -10234,6 +10240,7 @@
       "collapsePanels": "Collapse panels",
       "expandPanels": "Expand panels",
       "sceneTooLarge": "The scene is too large to save. Remove some objects and try again.",
+      "externalSceneAdopted": "The agent changed this scene and it has been loaded. Undo to get your edits back.",
       "limitReached": "This object type has reached its limit",
       "noProject": "No project in the current URL — cannot upload a model",
       "propUpload": {

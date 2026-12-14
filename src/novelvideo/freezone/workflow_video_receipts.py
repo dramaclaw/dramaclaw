@@ -1,15 +1,15 @@
 """Recover parked workflow videos from the original home after task snapshot expiry."""
 
-import json
 import re
 from contextlib import closing
 from pathlib import Path
 
 from novelvideo.freezone.history import HistoryScanLimit, HistoryScanLimits, iter_canvas_history_records
 from novelvideo.freezone.paths import outputs_dir
+from novelvideo.ports import get_video_receipt_store
+from novelvideo.ports.video_receipts import VideoReceiptUnreadable
 from novelvideo.task_identity import project_task_state_key
 from novelvideo.utils.ref_image_hash import file_sha256
-from novelvideo.utils.state_index_files import read_video_receipt_bytes
 
 
 # Typical retained video histories contain 500 entries with at most 4,000 prompt characters.
@@ -34,19 +34,14 @@ def _history_confirms_job(project_dir, canvas_id, action):
 def _bound_receipt(ctx, canvas_id, action):
     """A legacy job may have no receipt. A conflicting or unreadable receipt cannot prove delivery."""
     job_id = action["job_id"]
-    path = Path(ctx.state_dir) / "freezone" / "accepted_video_jobs" / f"{job_id}.json"
     try:
-        data = read_video_receipt_bytes(path)
-    except FileNotFoundError:
+        receipt = get_video_receipt_store().read(ctx, job_id)
+    except VideoReceiptUnreadable as exc:
+        if exc.reason == "too_large":
+            raise ValueError(str(exc)) from exc
+        return None
+    if receipt is None:
         return {}
-    except OSError:
-        return None
-    try:
-        receipt = json.loads(data)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(receipt, dict):
-        return None
     spec = receipt.get("resume")
     if spec is None and not receipt.get("delivery_state"):
         return receipt

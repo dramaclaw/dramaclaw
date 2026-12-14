@@ -2213,7 +2213,7 @@ class FreezoneStageAssetAcceptedResponse(BaseModel):
     data: FreezoneStageAssetAcceptedData
 
 
-CanvasLocale = Literal["zh", "en", "vi", "pt", "my"]
+CanvasLocale = Literal["zh", "en", "vi", "pt", "my", "ko"]
 
 
 class AgentCanvasCommandsRequest(BaseModel):

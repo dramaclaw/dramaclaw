@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from support.video_receipts import receipt_file, receipt_ref
+
 pytestmark = pytest.mark.m09
 
 
@@ -658,7 +660,8 @@ async def test_newapi_replacement_resumes_the_accepted_freezone_job(monkeypatch,
 
     output = tmp_path / "video.mp4"
     kwargs = dict(image_path=None, prompt="Red cup", output_path=str(output),
-                  accepted_job_receipt=tmp_path / "accepted.json", poll_interval=0, max_polls=1)
+                  accepted_job_receipt=receipt_ref(tmp_path, "accepted"),
+                  poll_interval=0, max_polls=1)
     with pytest.raises(module.VideoSubmissionUnknown, match="accepted_poll_incomplete"):
         await first.generate(**kwargs)
 
@@ -689,7 +692,7 @@ async def _accept_freezone_job_then_lose_the_worker(monkeypatch, module, receipt
     with pytest.raises(module.VideoSubmissionUnknown, match="accepted_poll_incomplete"):
         await first.generate(image_path=None, prompt="Red cup", output_path=str(output),
                              accepted_job_receipt=receipt, poll_interval=0, max_polls=1)
-    assert receipt.exists()
+    assert receipt_file(receipt).exists()
 
 
 async def _redeliver_freezone_job(monkeypatch, module, receipt, output, *, api_key):
@@ -719,7 +722,7 @@ async def _redeliver_freezone_job(monkeypatch, module, receipt, output, *, api_k
     poll.assert_not_awaited()
     reserve.assert_not_awaited()
     refund.assert_not_awaited()
-    assert receipt.exists()
+    assert receipt_file(receipt).exists()
     assert not output.exists()
     return pending.value
 
@@ -730,7 +733,7 @@ async def test_newapi_redelivery_preserves_credits_when_receipt_route_changed(
 ):
     from novelvideo.generators import video_generator as module
 
-    receipt = tmp_path / "accepted.json"
+    receipt = receipt_ref(tmp_path, "accepted")
     output = tmp_path / "video.mp4"
     await _accept_freezone_job_then_lose_the_worker(monkeypatch, module, receipt, output)
 
@@ -775,11 +778,11 @@ async def test_newapi_redelivery_preserves_evidence_when_receipt_is_corrupt(
 
     from novelvideo.generators import video_generator as module
 
-    receipt = tmp_path / "accepted.json"
+    receipt = receipt_ref(tmp_path, "accepted")
     output = tmp_path / "video.mp4"
     await _accept_freezone_job_then_lose_the_worker(monkeypatch, module, receipt, output)
-    content = corrupt(json.loads(receipt.read_text()))
-    receipt.write_text(content if isinstance(content, str) else json.dumps(content))
+    content = corrupt(json.loads(receipt_file(receipt).read_text()))
+    receipt_file(receipt).write_text(content if isinstance(content, str) else json.dumps(content))
 
     pending = await _redeliver_freezone_job(
         monkeypatch, module, receipt, output, api_key="test-key"
@@ -810,7 +813,7 @@ async def test_freezone_video_lost_response_stops_duplicate_submit_and_preserves
         image_path=None,
         prompt="cup",
         output_path=str(tmp_path / "cup.mp4"),
-        accepted_job_receipt=tmp_path / "job.json",
+        accepted_job_receipt=receipt_ref(tmp_path, "job"),
     )
     for _ in range(2):
         with pytest.raises(RuntimeError, match="VIDEO_SUBMISSION_UNKNOWN"):

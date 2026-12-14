@@ -7,7 +7,7 @@ import {
   type PrevizAgentSceneDigest,
 } from './domain/agentEdit';
 import { createDefaultScene, type PrevizScene } from './domain/scene';
-import { buildNodeScenePatch, loadNodeScene } from './nodeScene';
+import { buildNodeScenePatch, loadNodeScene, type NodeScenePatch } from './nodeScene';
 
 let sceneReader: ((nodeId: string) => PrevizScene | undefined) | undefined;
 
@@ -50,5 +50,18 @@ export function planNodeAgentSceneEdit(
     return { ok: false, error: 'scene would become too large to save' };
   }
   return result;
+}
+
+/** 规划编辑并算出要写回节点的补丁；不能执行时抛错。浏览器和服务端共用。 */
+export function planNodeAgentScenePatch(
+  nodeId: string,
+  nodeData: Record<string, unknown>,
+  edit: unknown,
+): Extract<PrevizAgentEditResult, { ok: true }> & { patch: NodeScenePatch } {
+  const result = planNodeAgentSceneEdit(nodeId, nodeData, edit);
+  if (!result.ok) throw new Error(result.error);
+  const flush = buildNodeScenePatch(result.scene);
+  if (!flush.ok) throw new Error('scene would become too large to save');
+  return { ...result, patch: flush.patch };
 }
 

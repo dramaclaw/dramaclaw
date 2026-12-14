@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 import numpy as np
 from PIL import Image
 
+from novelvideo.ports.video_receipts import VideoReceiptRef
 from novelvideo.shared.failure_signals import with_upstream_status
 from novelvideo.freezone.paths import output_path_for_job, outputs_dir
 from novelvideo.freezone.video_slowdown import slowdown_factor
@@ -1832,7 +1833,7 @@ async def run_freezone_video_gen(
     gen_mode: Optional[str] = None,
     model_params: Optional[dict[str, Any]] = None,
     request_schema: Optional[dict[str, Any]] = None,
-    accepted_job_receipt: Path | None = None,
+    accepted_job_receipt: VideoReceiptRef | None = None,
     allow_new_video_submission: bool = True,
     video_resume: dict | None = None,
     poll_once: bool = False,

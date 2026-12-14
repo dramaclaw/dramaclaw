@@ -1082,7 +1082,13 @@ function ProjectDashboard() {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortKey>("updated-desc");
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(() => window.location.hash === "#create-project");
+  const closeCreateDialog = () => {
+    setCreateOpen(false);
+    if (window.location.hash === "#create-project") {
+      void navigate({ to: "/", replace: true });
+    }
+  };
   const [newName, setNewName] = useState("");
   const [recentlyCreatedProject, setRecentlyCreatedProject] = useState<
     string | null
@@ -1196,6 +1202,10 @@ function ProjectDashboard() {
       window.localStorage.setItem(RECENTLY_CREATED_PROJECT_KEY, createdName);
       setNewName("");
       setCreateOpen(false);
+      const projectId = res.data.project_id ?? res.data.id;
+      if (window.location.hash === "#create-project" && projectId) {
+        void navigate({ to: "/projects/$project/ingest", params: { project: projectId }, replace: true });
+      }
     } catch {
       toast.error(t("project.toasts.createFailed"));
     }
@@ -1329,7 +1339,7 @@ function ProjectDashboard() {
               />
             </div>
           )}
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <Dialog open={createOpen} onOpenChange={(open) => open ? setCreateOpen(true) : closeCreateDialog()}>
             <DialogContent className="gap-4 overflow-hidden rounded-2xl border border-white/8 bg-background/68 p-7 shadow-none backdrop-blur-3xl sm:max-w-md">
               <DialogHeader className="gap-2">
                 <DialogTitle className="flex items-center gap-2 text-lg font-medium tracking-tight">
@@ -1381,7 +1391,7 @@ function ProjectDashboard() {
               <DialogFooter className="-mx-7 -mb-7 border-t-0 bg-transparent p-7 pt-3 sm:flex-row sm:justify-end">
                 <Button
                   variant="outline"
-                  onClick={() => setCreateOpen(false)}
+                  onClick={closeCreateDialog}
                   className="h-10 w-18 rounded-md border-white/18 bg-white/[0.06] px-0 text-sm font-normal text-foreground/80 hover:border-white/28 hover:bg-white/[0.1] hover:text-foreground"
                 >
                   {t("common.cancel")}

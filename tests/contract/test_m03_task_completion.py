@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 
 import pytest
+
+from novelvideo.project_config import save_project_config_in_state_dir
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -60,6 +62,7 @@ def _completion_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     runtime_dir = tmp_path / "runtime" / "alice" / "m03_completion"
     for path in (output_dir, state_dir, runtime_dir):
         path.mkdir(parents=True, exist_ok=True)
+    save_project_config_in_state_dir(state_dir, knowledge_pipeline="structured_v1")
     (output_dir / "novel.txt").write_text("测试原文", encoding="utf-8")
     return ProjectContext(
         project_id="proj_m03_completion",

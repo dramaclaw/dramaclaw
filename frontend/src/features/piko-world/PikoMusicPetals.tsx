@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useEffect, useRef } from "react";
 import styles from "./piko-music.module.css";
 
@@ -52,7 +53,7 @@ export function PikoMusicPetals({ emitting }: { emitting: boolean }) {
       frame = requestAnimationFrame(draw);
     };
     sheet.onload = () => { if (!disposed) frame = requestAnimationFrame(draw); };
-    sheet.src = "/piko/world/ui/music-player/pink-petal-sequence-v1.png";
+    sheet.src = pikoAssetUrl("world/ui/music-player/pink-petal-sequence-v1.png");
     return () => { disposed = true; cancelAnimationFrame(frame); sheet.onload = null; };
   }, []);
   return <canvas ref={canvasRef} className={styles.petals} width={600} height={600} aria-hidden="true" />;
