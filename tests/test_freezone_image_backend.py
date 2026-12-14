@@ -4915,7 +4915,7 @@ async def test_scene_360_endpoint_caps_mainline_image_size_to_2k(
         return SimpleNamespace(
             task_state=SimpleNamespace(task_id="task_scene_360"),
             backend="celery",
-            queue="node.node_a.world",
+            queue=f"node.node_a.{kwargs['queue_kind']}",
         )
 
     monkeypatch.setattr(freezone_routes, "_resolve_freezone_project", fake_resolve_freezone_project)
@@ -4968,7 +4968,7 @@ async def test_scene_360_endpoint_keeps_image_size_below_the_cap(
         return SimpleNamespace(
             task_state=SimpleNamespace(task_id="task_scene_360"),
             backend="celery",
-            queue="node.node_a.world",
+            queue=f"node.node_a.{kwargs['queue_kind']}",
         )
 
     async def fake_resolve_catalog_request(*_args, **_kwargs):
@@ -5059,7 +5059,7 @@ def _patch_scene_360_enqueue(
         return SimpleNamespace(
             task_state=SimpleNamespace(task_id="task_scene_360"),
             backend="celery",
-            queue="node.node_a.world",
+            queue=f"node.node_a.{kwargs['queue_kind']}",
         )
 
     monkeypatch.setattr(freezone_routes, "_resolve_freezone_project", fake_resolve_freezone_project)
@@ -7786,7 +7786,7 @@ async def test_skill_run_scene_360_uses_reverse_master_and_scene_slot_target(
         return SimpleNamespace(
             task_state=SimpleNamespace(task_id="task_scene_360"),
             backend="celery",
-            queue="node.node_a.world",
+            queue=f"node.node_a.{kwargs['queue_kind']}",
         )
 
     monkeypatch.setattr(freezone_routes, "get_task_backend", lambda: SimpleNamespace(enqueue_project_task=fake_enqueue_project_task))
@@ -7931,7 +7931,7 @@ async def test_skill_run_scene_360_infers_scene_id_from_mainline_context(
         return SimpleNamespace(
             task_state=SimpleNamespace(task_id="task_scene_360"),
             backend="celery",
-            queue="node.node_a.world",
+            queue=f"node.node_a.{kwargs['queue_kind']}",
         )
 
     monkeypatch.setattr(freezone_routes, "get_task_backend", lambda: SimpleNamespace(enqueue_project_task=fake_enqueue_project_task))
@@ -7985,7 +7985,7 @@ async def test_preset_managed_scene_360_auto_commits_to_canonical_slot(
         return SimpleNamespace(
             task_state=SimpleNamespace(task_id="task_scene_360"),
             backend="celery",
-            queue="node.node_a.world",
+            queue=f"node.node_a.{kwargs['queue_kind']}",
         )
 
     monkeypatch.setattr(freezone_routes, "get_task_backend", lambda: SimpleNamespace(enqueue_project_task=fake_enqueue_project_task))

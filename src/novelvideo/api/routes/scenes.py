@@ -27,6 +27,7 @@ from novelvideo.api.deps import (
     make_sqlite_store_for_context,
     make_static_url_for_context,
 )
+from novelvideo.api.routes.product_surfaces import require_world_generation_access
 from novelvideo.api.schemas import (
     PanoViewerCorrection,
     SceneCreate,
@@ -271,7 +272,7 @@ async def _start_or_enqueue_scene_pano(
         ctx,
         product_surface="mainline",
         task_type="scene_pano_generation",
-        queue_kind="world",
+        queue_kind="default",
         episode=0,
         scope=scope,
         payload={
@@ -1655,6 +1656,8 @@ async def _start_3gs_single_face_task(
     ctx, username, project_name, project_dir, output_dir, store = (
         await _resolve_scene_project(project, user)
     )
+    if ctx is not None:
+        await require_world_generation_access(ctx.requester_user_id)
     scene = await _require_scene(store, name)
     if scene is None:
         return {"ok": False, "error": f"Scene '{name}' not found"}
@@ -1747,6 +1750,8 @@ async def generate_scene_3gs_pano_ply(
     ctx, username, project_name, project_dir, output_dir, store = (
         await _resolve_scene_project(project, user)
     )
+    if ctx is not None:
+        await require_world_generation_access(ctx.requester_user_id)
     scene = await _require_scene(store, name)
     if scene is None:
         return {"ok": False, "error": f"Scene '{name}' not found"}

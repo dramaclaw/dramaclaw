@@ -917,6 +917,27 @@ async def test_world_request_dispatch_and_media_link(host, monkeypatch):
     assert get_server_workflow_media_link() is None
 
 
+async def test_world_action_respects_disabled_surface(host, context, monkeypatch):
+    from novelvideo.ports import registry
+
+    async def resolve(project, user):
+        return context, "", project, context.state_dir, str(context.output_dir)
+
+    async def access(user_id):
+        assert user_id == context.requester_user_id
+        return [{"surface_code": "world", "available": False, "unavailable_message": "维护中"}]
+
+    monkeypatch.setattr(routes, "_resolve_freezone_project", resolve)
+    monkeypatch.setitem(
+        registry._PORTS, "product_surface_access", SimpleNamespace(get_effective_access=access)
+    )
+    with pytest.raises(ServerActionHttpError, match="HTTP 403: 维护中"):
+        await host.request(
+            "POST", "projects/project/freezone/image-to-3gs",
+            {"source_url": "/static/source.png", "source_kind": "master"},
+        )
+
+
 @pytest.mark.parametrize("linked,action", [
     (True, "generate_3gs_world"), (False, "generate_3gs_world"), (True, "generate_image"),
 ])

@@ -11,7 +11,8 @@ export type ProductSurfaceCode =
   | "freezone"
   | "assistant"
   | "freezone_assistant"
-  | "payment";
+  | "payment"
+  | "world";
 
 export interface ProductSurfaceAccess {
   surface_code: ProductSurfaceCode;
@@ -39,4 +40,11 @@ export function surfaceAccess(
   surfaceCode: ProductSurfaceCode,
 ): ProductSurfaceAccess | undefined {
   return data?.data.items.find((item) => item.surface_code === surfaceCode);
+}
+
+export function useWorldGenerationUnavailableMessage(): string | undefined {
+  const { data } = useProductSurfaces();
+  const world = surfaceAccess(data, "world");
+  // CE and older control planes do not list this surface.
+  return world?.available === false ? world.unavailable_message : undefined;
 }

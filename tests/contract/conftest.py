@@ -2,17 +2,43 @@
 
 from datetime import datetime, timezone
 from itertools import count
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from novelvideo.ports import registry
 from novelvideo.ports.authz import AdmissionContext, BillingPrincipal
 from novelvideo.ports.local.tasks import InlineTaskBackend
 from novelvideo.ports.model_credentials import CredentialReference
 from novelvideo.task_backend.consumer import TaskEnvelopeConsumer
 from novelvideo.task_backend.producer import TaskEnvelopeProducer
+from tests.recording_usage_meter import RecordingUsageMeter
 
 _ENVELOPE_NOW = datetime(2026, 8, 3, 4, 5, 6, tzinfo=timezone.utc)
 _ENVELOPE_SIGNING_KEY = b"contract-task-envelope-test-key1"
+
+
+@pytest.fixture
+def world_surface(monkeypatch):
+    def configure(available):
+        access = AsyncMock(
+            return_value=[
+                {
+                    "surface_code": "world",
+                    "available": available,
+                    "unavailable_message": "世界模型维护中",
+                }
+            ]
+        )
+        meter = RecordingUsageMeter()
+        monkeypatch.setitem(
+            registry._PORTS, "product_surface_access", SimpleNamespace(get_effective_access=access)
+        )
+        monkeypatch.setitem(registry._PORTS, "usage_meter", meter)
+        return access, meter
+
+    return configure
 
 
 class _StubAuthz:
