@@ -69,6 +69,17 @@ describe("AvatarUploadForm", () => {
     expect(save).toBeDisabled();
   });
 
+  it("prevents replacing the selected image while its upload is pending", () => {
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(() => {}));
+    render(<AvatarUploadForm avatarInitial="A" displayName="admin" onOpenChange={vi.fn()} />);
+
+    selectFile();
+    fireEvent.click(screen.getByRole("button", { name: "header.account.avatarDialog.save" }));
+
+    expect(screen.getByRole("button", { name: /header.account.avatarDialog.replace/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "common.cancel" })).toBeDisabled();
+  });
+
   it("uploads the selected file and updates the store", async () => {
     const onOpenChange = vi.fn();
     render(

@@ -45,6 +45,7 @@ function DialogContent({
   className,
   children,
   closeButtonClassName,
+  forceRenderBackdrop,
   overlayClassName,
   overlayStyle,
   portalContainer,
@@ -52,6 +53,7 @@ function DialogContent({
   ...props
 }: DialogPrimitive.Popup.Props & {
   closeButtonClassName?: string
+  forceRenderBackdrop?: boolean
   overlayClassName?: string
   overlayStyle?: React.CSSProperties
   portalContainer?: HTMLElement | ShadowRoot | null | React.RefObject<HTMLElement | ShadowRoot | null>
@@ -59,7 +61,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal container={portalContainer}>
-      <DialogOverlay className={overlayClassName} style={overlayStyle} />
+      <DialogOverlay className={overlayClassName} style={overlayStyle} forceRender={forceRenderBackdrop} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

@@ -3,6 +3,7 @@
 import {
   useMemo,
   useEffect,
+  useId,
   useRef,
   useState,
   type Dispatch,
@@ -22,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -45,6 +47,9 @@ import { validateFreezoneAgentConfigPayload } from "@/lib/freezone-agent-config-
 import { cn } from "@/lib/utils";
 import { SkillImportDialog } from "@/features/skill-imports/SkillImportDialog";
 import { useTaskCenterStore } from "@/task-center/store";
+import styles from "./settings-surface.module.css";
+import { SETTINGS_ACTION_CLASS, SETTINGS_CONTROL_RADIUS } from "./settings-control-styles";
+import { SettingsDialogContent } from "./settings-dialog-content";
 import { RECIPE_OUTPUT_CHOICES, recipeOutputChoice, recipeOutputFields, type RecipeOutputChoice } from "@/lib/recipe-output";
 
 type FreezoneCatalogKind = "skills" | "recipes";
@@ -139,12 +144,41 @@ interface DimensionDraft {
 
 interface FreezoneSkillRecipeSettingsProps {
   kind: FreezoneCatalogKind;
-  onBackToSkills?: () => void;
-  onOpenRecipes?: () => void;
-  open: boolean;
+  onBackToSkills: () => void;
+  onOpenRecipes: () => void;
 }
 
-export function FreezoneSkillRecipeSettings({
+export function FreezoneSkillsDialog({
+  initialKind,
+  onClose,
+  returnFocus,
+}: {
+  initialKind: FreezoneCatalogKind;
+  onClose: () => void;
+  returnFocus?: () => HTMLElement | true;
+}) {
+  const { t } = useTranslation();
+  const [kind, setKind] = useState(initialKind);
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <SettingsDialogContent
+        title={t(kind === "skills" ? "settings.pages.freezoneSkills" : "settings.pages.freezoneRecipes")}
+        finalFocus={returnFocus}
+        className="h-[min(86dvh,760px)] sm:max-w-[1120px]"
+      >
+        <ScrollArea className="min-h-0 min-w-0 flex-1">
+          <FreezoneSkillRecipeSettings
+            kind={kind}
+            onBackToSkills={() => setKind("skills")}
+            onOpenRecipes={() => setKind("recipes")}
+          />
+        </ScrollArea>
+      </SettingsDialogContent>
+    </Dialog>
+  );
+}
+
+function FreezoneSkillRecipeSettings({
   kind,
   onBackToSkills,
   onOpenRecipes,
@@ -167,18 +201,20 @@ export function FreezoneSkillRecipeSettings({
   const catalogQuery = useFreezoneAgentConfigItems(kind);
   const recipesCatalogQuery = useFreezoneAgentConfigItems("recipes");
   const isSkills = kind === "skills";
+  const searchLabel = t(isSkills ? "settings.freezoneCatalog.searchSkills" : "settings.freezoneCatalog.searchRecipes");
   const exportBundle = useExportFreezoneAgentBundle();
   const installBundle = useInstallFreezoneAgentBundle();
   const saveCatalogItem = useSaveFreezoneAgentConfigItem();
   const deleteCatalogItem = useDeleteFreezoneAgentConfigItem();
+  const searchTerm = query.trim();
   const catalogItems = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = searchTerm.toLowerCase();
     const items = (catalogQuery.data ?? []).map((item) => toManagedCatalogItem(item, kind));
     if (!needle) return items;
     return items.filter((item) =>
       [item.id, item.title, item.description, ...item.tags].join(" ").toLowerCase().includes(needle),
     );
-  }, [catalogQuery.data, query, kind]);
+  }, [catalogQuery.data, searchTerm, kind]);
   const recipeItems = useMemo(
     () => (recipesCatalogQuery.data ?? []).map((item) => toManagedCatalogItem(item, "recipes")),
     [recipesCatalogQuery.data],
@@ -186,7 +222,6 @@ export function FreezoneSkillRecipeSettings({
   const itemCount = catalogItems.length;
   const selectedItems = catalogItems.filter((item) => selectedIds.has(item.id));
   const selectedCount = selectedItems.length;
-  const allVisibleSelected = itemCount > 0 && selectedCount === itemCount;
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -440,27 +475,21 @@ export function FreezoneSkillRecipeSettings({
   return (
     <>
       <section ref={sectionRef} className="px-5 py-5">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h3 className="font-heading text-sm font-medium text-foreground">
-              {t(isSkills ? "settings.pages.freezoneSkills" : "settings.pages.freezoneRecipes")}
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              {t(
-                isSkills
-                  ? "settings.freezoneCatalog.skills.description"
-                  : "settings.freezoneCatalog.recipes.description",
-              )}
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t(isSkills ? "settings.freezoneCatalog.skills.description" : "settings.freezoneCatalog.recipes.description")}
+          </p>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {isSkills && <>
               <Button type="button" variant="outline" size="sm" onClick={() => setExternalImportOpen(true)}>
-                <Download className="size-3.5" />{t("skillImport.title", { defaultValue: "Convert external skills" })}
+                <Download className="size-3.5" />{t("skillImport.title", { defaultValue: "Convert external skills" })} (MD / ZIP)
               </Button>
-              <SkillImportDialog open={externalImportOpen} onOpenChange={setExternalImportOpen} project={importProject ?? ""} />
+              {!importProject ? (
+                <span className="text-xs text-muted-foreground">{t("settings.freezoneCatalog.projectRequiredHint")}</span>
+              ) : null}
+              <SkillImportDialog className={styles.surface} open={externalImportOpen} onOpenChange={setExternalImportOpen} project={importProject ?? ""} />
             </>}
-            {isSkills && onOpenRecipes ? (
+            {isSkills ? (
               <Button
                 type="button"
                 variant="outline"
@@ -471,7 +500,7 @@ export function FreezoneSkillRecipeSettings({
                 {t("settings.freezoneCatalog.advancedManagement")}
               </Button>
             ) : null}
-            {!isSkills && onBackToSkills ? (
+            {!isSkills ? (
               <Button
                 type="button"
                 variant="outline"
@@ -520,7 +549,7 @@ export function FreezoneSkillRecipeSettings({
                 isSkills
                   ? "settings.freezoneCatalog.importBundle"
                   : "settings.freezoneCatalog.import",
-              )}
+              )} (JSON)
             </Button>
             <Button
               type="button"
@@ -547,11 +576,8 @@ export function FreezoneSkillRecipeSettings({
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={t(
-                isSkills
-                  ? "settings.freezoneCatalog.searchSkills"
-                  : "settings.freezoneCatalog.searchRecipes",
-              )}
+              aria-label={searchLabel}
+              placeholder={searchLabel}
               className="h-9 rounded-md border-input/80 pl-9 focus-visible:border-ring/70 focus-visible:ring-1 focus-visible:ring-ring/30"
             />
           </div>
@@ -566,23 +592,19 @@ export function FreezoneSkillRecipeSettings({
         </div>
 
         <CatalogSelectionBar
-          allSelected={allVisibleSelected}
+          scope={searchTerm}
+          kind={kind}
           count={itemCount}
           selectedCount={selectedCount}
-          label={t("settings.freezoneCatalog.selectAll")}
           onDeleteSelected={() => void deleteSelectedItems()}
           onExport={() => void exportSelectedSkillBundle()}
           onToggleAll={toggleAllSelected}
           onBackToTop={scrollToCatalogTop}
-          exportLabel={t(
-            isSkills
-              ? "settings.freezoneCatalog.exportBundle"
-              : "settings.freezoneCatalog.export",
-          )}
           showBackToTop={showBackToTop}
         />
         <CatalogList
           kind={kind}
+          filtered={Boolean(searchTerm)}
           items={catalogItems}
           loading={catalogQuery.isLoading}
           error={catalogQuery.isError}
@@ -703,7 +725,7 @@ function NewRecipeEditor({
       <DialogContent
         showCloseButton={false}
         portalContainer={getBodyPortalContainer()}
-        className="grid h-[min(86vh,704px)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-lg border border-border bg-black p-0 text-foreground ring-0 sm:max-w-[720px]"
+        className={cn(styles.surface, "grid h-[min(86vh,704px)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-lg border border-border bg-background p-0 text-foreground ring-0 sm:max-w-[720px]")}
         overlayClassName="bg-black/35"
       >
         <DialogHeader className="flex-row items-center justify-between gap-4 border-b border-border px-6 py-5">
@@ -752,7 +774,7 @@ function NewRecipeEditor({
               <SelectTrigger className="h-9 w-full rounded-md border-input/80 bg-input/20 text-foreground focus-visible:ring-1 focus-visible:ring-ring/30">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent align="start" className="min-w-40">
+              <SelectContent align="start" className={cn(styles.surface, "min-w-40")}>
                 {RECIPE_OUTPUT_CHOICES.map((type) => (
                   <SelectItem key={type} value={type}>
                     {t(`settings.freezoneCatalog.newRecipe.outputKinds.${type}`)}
@@ -815,7 +837,7 @@ function NewRecipeEditor({
           <RawJsonDisclosure
             open={rawJsonOpen}
             onOpenChange={setRawJsonOpen}
-            label={t("settings.freezoneCatalog.newRecipe.rawJson")}
+            label={t("settings.freezoneCatalog.viewRawJson")}
             collapseLabel={t("settings.freezoneCatalog.newRecipe.collapseRawJson")}
             ariaLabel={t("settings.freezoneCatalog.newRecipe.rawJsonAria")}
             hint={t("settings.freezoneCatalog.newRecipe.rawJsonSyncHint")}
@@ -826,7 +848,12 @@ function NewRecipeEditor({
           />
         </div>
 
-        <DialogFooter className="border-t border-border bg-black px-6 py-4">
+        <DialogFooter className="items-center border-t border-border bg-background px-6 py-3">
+          {!canSave ? (
+            <p role="status" className="text-xs text-muted-foreground sm:mr-auto">
+              {t(saving ? "settings.freezoneCatalog.savingEditor" : "settings.freezoneCatalog.requiredEditorFields")}
+            </p>
+          ) : null}
           <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
             {t("settings.freezoneCatalog.newRecipe.cancel")}
           </Button>
@@ -861,23 +888,8 @@ function NewSkillEditor({
   saving: boolean;
 }) {
   const { t } = useTranslation();
-  const [skillDraft, setSkillDraft] = useState<SkillDraft>({
-    id: "",
-    name: "",
-    schemaVersion: "",
-    version: "",
-    category: "general",
-    description: "",
-    keywords: [],
-    nodeScopes: [],
-    allowedRecipeIds: [],
-    inputParameters: [],
-    planningNotes: "",
-    promptGuide: "",
-    conductRules: [],
-    qualityThreshold: "",
-    domainConstraints: "",
-  });
+  const sectionId = useId();
+  const [skillDraft, setSkillDraft] = useState(() => skillDraftFromPayload(null).draft);
   const [ratingBands, setRatingBands] = useState<RatingBandDraft[]>([]);
   const [visualReviewItems, setVisualDimensions] = useState<DimensionDraft[]>([]);
   const [textReviewItems, setTextDimensions] = useState<DimensionDraft[]>([]);
@@ -898,28 +910,8 @@ function NewSkillEditor({
   }, [initialPayload, open]);
 
   const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && saving) return;
     if (!nextOpen) {
-      setSkillDraft({
-        id: "",
-        name: "",
-        schemaVersion: "",
-        version: "",
-        category: "general",
-        description: "",
-        keywords: [],
-        nodeScopes: [],
-        allowedRecipeIds: [],
-        inputParameters: [],
-        planningNotes: "",
-        promptGuide: "",
-        conductRules: [],
-        qualityThreshold: "",
-        domainConstraints: "",
-      });
-      setRatingBands([]);
-      setVisualDimensions([]);
-      setTextDimensions([]);
-      setRawJsonOpen(false);
       setRecipePickerOpen(false);
       setRecipeDetail(null);
     }
@@ -966,7 +958,9 @@ function NewSkillEditor({
   );
   const rawSkillJson = useMemo(
     () => {
-      const basePayload = { ...(initialPayload ?? {}) };
+      const basePayload = stripCatalogMetadata(initialPayload ?? {});
+      delete basePayload.allowedRecipeIds;
+      delete basePayload.inputParameters;
       return {
         ...basePayload,
         id: skillDraft.id,
@@ -979,12 +973,8 @@ function NewSkillEditor({
           keywords: skillDraft.keywords,
           node_scopes: skillDraft.nodeScopes,
         },
-        ...(skillDraft.allowedRecipeIds.length > 0
-          ? { allowed_recipe_ids: skillDraft.allowedRecipeIds }
-          : {}),
-        ...(inputParameters.length > 0
-          ? { input_parameters: inputParameters }
-          : {}),
+        allowed_recipe_ids: skillDraft.allowedRecipeIds,
+        input_parameters: inputParameters.length ? inputParameters : undefined,
         planning: {
           planning_notes: skillDraft.planningNotes,
           prompt_guide: skillDraft.promptGuide,
@@ -1013,69 +1003,101 @@ function NewSkillEditor({
     [initialPayload, inputParameters, ratingBands, skillDraft, textReviewItems, visualReviewItems],
   );
   const rawSkillJsonText = useMemo(() => JSON.stringify(rawSkillJson, null, 2), [rawSkillJson]);
-  const canSave = isValidSkillDraft(skillDraft) && !saving;
-  const isEditing = Boolean(initialPayload);
+  const validation = validateFreezoneAgentConfigPayload("skills", rawSkillJson);
+  const issue = validation.ok ? undefined : skillEditorIssue(validation.field);
+  const canSave = validation.ok && !saving;
+  const isEditing = initialPayload !== null;
+  const originalName = getString(initialPayload?.name) || getString(initialPayload?.id);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
+        forceRenderBackdrop
         portalContainer={getBodyPortalContainer()}
-        className="grid h-[min(86vh,704px)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-lg border border-border bg-black p-0 text-foreground ring-0 sm:max-w-[720px]"
-        overlayClassName="bg-black/35"
+        className={cn(styles.surface, "grid h-[min(86dvh,704px)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-lg border border-border bg-background p-0 text-foreground ring-0 sm:max-w-[720px]")}
+        overlayClassName="bg-black/50 supports-backdrop-filter:backdrop-blur-none"
       >
         <DialogHeader className="flex-row items-center justify-between gap-4 border-b border-border px-6 py-5">
-          <DialogTitle className="text-lg font-semibold text-foreground">
+          <DialogTitle className="min-w-0 truncate text-lg font-semibold text-foreground" title={originalName || undefined}>
             {t(
               isEditing
                 ? "settings.freezoneCatalog.newSkill.editTitle"
                 : "settings.freezoneCatalog.newSkill.title",
             )}
+            {isEditing && originalName ? ` · ${originalName}` : null}
           </DialogTitle>
           <button
             type="button"
-            aria-label={t("settings.freezoneCatalog.newSkill.close")}
+            aria-label={t("settings.close")}
+            disabled={saving}
             onClick={() => handleOpenChange(false)}
-            className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground"
+            className="grid size-8 shrink-0 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground"
           >
             <X className="size-4" />
           </button>
         </DialogHeader>
 
         <div className="min-h-0 overflow-y-auto px-6 py-5">
-          <div className="grid gap-3 md:grid-cols-3">
-            <EditorField
-              required
-              label={t("settings.freezoneCatalog.newSkill.id")}
-              placeholder="my-skill"
-              value={skillDraft.id}
-              onChange={(value) => updateSkillDraft({ id: value })}
-              hint={t("settings.freezoneCatalog.newSkill.idHint")}
-            />
-            <EditorField
-              label={t("settings.freezoneCatalog.newSkill.name")}
-              placeholder={t("settings.freezoneCatalog.newSkill.namePlaceholder")}
-              value={skillDraft.name}
-              onChange={(value) => updateSkillDraft({ name: value })}
-            />
-            <EditorField
-              required
-              label={t("settings.freezoneCatalog.newSkill.category")}
-              placeholder="general"
-              value={skillDraft.category}
-              onChange={(value) => updateSkillDraft({ category: value })}
-            />
-            <EditorField
-              required
-              className="md:col-span-3"
-              label={t("settings.freezoneCatalog.newSkill.description")}
-              placeholder={t("settings.freezoneCatalog.newSkill.descriptionPlaceholder")}
-              value={skillDraft.description}
-              onChange={(value) => updateSkillDraft({ description: value })}
-            />
-          </div>
+          <section id={`${sectionId}-basics`} aria-labelledby={`${sectionId}-basics-title`} tabIndex={-1}>
+            <h3 id={`${sectionId}-basics-title`} className="mb-4 text-sm font-medium">{t("settings.freezoneCatalog.newSkill.basics")}</h3>
+            <div className="grid gap-x-3 gap-y-5 md:grid-cols-3">
+              <EditorField
+                required
+                label={t("settings.freezoneCatalog.newSkill.id")}
+                placeholder="my-skill"
+                value={skillDraft.id}
+                onChange={(value) => updateSkillDraft({ id: value })}
+                hint={t("settings.freezoneCatalog.newSkill.idHint")}
+              />
+              <EditorField
+                label={t("settings.freezoneCatalog.newSkill.name")}
+                placeholder={t("settings.freezoneCatalog.newSkill.namePlaceholder")}
+                value={skillDraft.name}
+                onChange={(value) => updateSkillDraft({ name: value })}
+              />
+              <EditorField
+                label={t("settings.freezoneCatalog.newSkill.category")}
+                placeholder="general"
+                value={skillDraft.category}
+                onChange={(value) => updateSkillDraft({ category: value })}
+              />
+              <EditorTextarea
+                required
+                containerClassName="md:col-span-3"
+                label={t("settings.freezoneCatalog.newSkill.description")}
+                placeholder={t("settings.freezoneCatalog.newSkill.descriptionPlaceholder")}
+                value={skillDraft.description}
+                onChange={(value) => updateSkillDraft({ description: value })}
+              />
+            </div>
+            {isEditing && skillDraft.id !== initialPayload.id ? (
+              <p className="mt-3 text-xs text-muted-foreground">{t("settings.freezoneCatalog.newSkill.idChangeHint")}</p>
+            ) : null}
+          </section>
 
           <EditorSection
+            id={`${sectionId}-triggers`}
+            title={t("settings.freezoneCatalog.newSkill.triggerTitle")}
+            description={t("settings.freezoneCatalog.newSkill.triggerDescription")}
+          >
+            <TagInputField
+              required
+              label={t("settings.freezoneCatalog.newSkill.keywords")}
+              placeholder={t("settings.freezoneCatalog.newSkill.keywordsPlaceholder")}
+              value={skillDraft.keywords}
+              onChange={(value) => updateSkillDraft({ keywords: value })}
+              hint={t("settings.freezoneCatalog.newSkill.keywordsHint")}
+            />
+            <NodeScopeOptionsField
+              label={t("settings.freezoneCatalog.newSkill.nodeScopes")}
+              value={skillDraft.nodeScopes}
+              onChange={(value) => updateSkillDraft({ nodeScopes: value })}
+            />
+          </EditorSection>
+
+          <EditorSection
+            id={`${sectionId}-workflow`}
             title={t("settings.freezoneCatalog.newSkill.workflow2Title")}
             description={t("settings.freezoneCatalog.newSkill.workflow2Description")}
           >
@@ -1083,7 +1105,7 @@ function NewSkillEditor({
               availableRecipes={recipes}
               detailRecipe={recipeDetail}
               pickerOpen={recipePickerOpen}
-              label={t("settings.freezoneCatalog.newSkill.allowedRecipeIds")}
+              label={`${t("settings.freezoneCatalog.newSkill.allowedRecipeIds")} *`}
               value={skillDraft.allowedRecipeIds}
               onChange={(value) => updateSkillDraft({ allowedRecipeIds: value })}
               onDetailChange={setRecipeDetail}
@@ -1140,44 +1162,15 @@ function NewSkillEditor({
                 })
               }
             />
-            <div className="flex flex-wrap gap-2 text-[10px] text-muted-foreground">
-              <span>
-                {t("settings.freezoneCatalog.newSkill.schemaVersion")}
-                {": "}
-                {skillDraft.schemaVersion || "dramaclaw.workflow-skill.v1"}
-              </span>
-              <span>
-                {t("settings.freezoneCatalog.newSkill.version")}
-                {": "}
-                {skillDraft.version || "1.0.0"}
-              </span>
-            </div>
           </EditorSection>
 
           <EditorSection
-            title={t("settings.freezoneCatalog.newSkill.triggerTitle")}
-            description={t("settings.freezoneCatalog.newSkill.triggerDescription")}
-          >
-            <TagInputField
-              required
-              label={t("settings.freezoneCatalog.newSkill.keywords")}
-              placeholder={t("settings.freezoneCatalog.newSkill.keywordsPlaceholder")}
-              value={skillDraft.keywords}
-              onChange={(value) => updateSkillDraft({ keywords: value })}
-              hint={t("settings.freezoneCatalog.newSkill.keywordsHint")}
-            />
-            <NodeScopeOptionsField
-              label={t("settings.freezoneCatalog.newSkill.nodeScopes")}
-              value={skillDraft.nodeScopes}
-              onChange={(value) => updateSkillDraft({ nodeScopes: value })}
-            />
-          </EditorSection>
-
-          <EditorSection
+            id={`${sectionId}-rules`}
             title={t("settings.freezoneCatalog.newSkill.planningTitle")}
             description={t("settings.freezoneCatalog.newSkill.planningDescription")}
           >
             <EditorTextarea
+              required
               label={t("settings.freezoneCatalog.newSkill.planningNotes")}
               placeholder={t("settings.freezoneCatalog.newSkill.planningNotesPlaceholder")}
               value={skillDraft.planningNotes}
@@ -1190,6 +1183,7 @@ function NewSkillEditor({
               onChange={(value) => updateSkillDraft({ promptGuide: value })}
             />
             <TagInputField
+              required
               layout="stacked"
               label={t("settings.freezoneCatalog.newSkill.conductRules")}
               placeholder={t("settings.freezoneCatalog.newSkill.conductRulesPlaceholder")}
@@ -1199,17 +1193,19 @@ function NewSkillEditor({
           </EditorSection>
 
           <EditorSection
+            id={`${sectionId}-evaluation`}
             title={t("settings.freezoneCatalog.newSkill.evaluationTitle")}
             description={t("settings.freezoneCatalog.newSkill.evaluationDescription")}
           >
             <EditorField
+              required
               label={t("settings.freezoneCatalog.newSkill.qualityThreshold")}
               placeholder={t("settings.freezoneCatalog.newSkill.qualityThresholdPlaceholder")}
-              className="max-w-[320px]"
               value={skillDraft.qualityThreshold}
               onChange={(value) => updateSkillDraft({ qualityThreshold: value })}
             />
             <EditorField
+              required
               label={t("settings.freezoneCatalog.newSkill.domainConstraints")}
               placeholder={t("settings.freezoneCatalog.newSkill.domainConstraintsPlaceholder")}
               value={skillDraft.domainConstraints}
@@ -1246,7 +1242,7 @@ function NewSkillEditor({
           <RawJsonDisclosure
             open={rawJsonOpen}
             onOpenChange={setRawJsonOpen}
-            label={t("settings.freezoneCatalog.newSkill.rawJson")}
+            label={t("settings.freezoneCatalog.viewRawJson")}
             collapseLabel={t("settings.freezoneCatalog.newSkill.collapseRawJson")}
             ariaLabel={t("settings.freezoneCatalog.newSkill.rawJsonAria")}
             hint={t("settings.freezoneCatalog.newSkill.rawJsonSyncHint")}
@@ -1254,20 +1250,42 @@ function NewSkillEditor({
             copyLabel={t("settings.freezoneCatalog.newSkill.copyRawJson")}
             copiedMessage={t("settings.freezoneCatalog.newSkill.rawJsonCopied")}
             copyFailedMessage={t("settings.freezoneCatalog.newSkill.rawJsonCopyFailed")}
-          />
+          >
+            <div className="flex flex-wrap gap-2 text-[10px] text-muted-foreground">
+              <span>
+                {t("settings.freezoneCatalog.newSkill.schemaVersion")}
+                {": "}
+                {skillDraft.schemaVersion || "dramaclaw.workflow-skill.v1"}
+              </span>
+              <span>
+                {t("settings.freezoneCatalog.newSkill.version")}
+                {": "}
+                {skillDraft.version || "1.0.0"}
+              </span>
+            </div>
+          </RawJsonDisclosure>
         </div>
 
-        <DialogFooter className="border-t border-border bg-black px-6 py-4">
-          <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
+        <DialogFooter className="flex-row flex-wrap items-center justify-end border-t border-border bg-background px-6 py-3">
+          {saving ? (
+            <p role="status" className="mr-auto text-xs text-muted-foreground">
+              {t("settings.freezoneCatalog.savingEditor")}
+            </p>
+          ) : issue ? (
+            <button
+              type="button"
+              className="mr-auto basis-full text-left text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline sm:basis-auto"
+              onClick={() => document.getElementById(`${sectionId}-${issue.section}`)?.focus()}
+            >
+              {t("settings.freezoneCatalog.newSkill.checkField", {
+                field: t(`settings.freezoneCatalog.newSkill.${issue.label}`),
+              })}
+            </button>
+          ) : null}
+          <Button type="button" variant="outline" size="lg" className={SETTINGS_ACTION_CLASS} disabled={saving} onClick={() => handleOpenChange(false)}>
             {t("settings.freezoneCatalog.newSkill.cancel")}
           </Button>
-          <Button
-            type="button"
-            disabled={!canSave}
-            onClick={() => {
-              void onSave(rawSkillJson);
-            }}
-          >
+          <Button type="button" size="lg" className={SETTINGS_ACTION_CLASS} disabled={!canSave} onClick={() => void onSave(rawSkillJson)}>
             {t("settings.freezoneCatalog.newSkill.save")}
           </Button>
         </DialogFooter>
@@ -1361,13 +1379,34 @@ function isRecipeGenerationType(value: unknown): value is RecipeGenerationType {
   return RECIPE_OUTPUT_CHOICES.includes(value as RecipeGenerationType);
 }
 
-function isValidSkillDraft(draft: SkillDraft) {
-  return (
-    draft.id.trim().length > 0 &&
-    draft.category.trim().length > 0 &&
-    draft.description.trim().length > 0 &&
-    draft.keywords.some((keyword) => keyword.trim().length > 0)
-  );
+function skillEditorIssue(field: string | undefined) {
+  if (field?.startsWith("input_parameters.")) return { section: "workflow", label: "inputParameters" };
+  if (field?.startsWith("evaluation.rating_bands")) return { section: "evaluation", label: "ratingBands" };
+  switch (field) {
+    case "id":
+    case "name":
+    case "description":
+    case "category":
+      return { section: "basics", label: field };
+    case "triggers.keywords":
+      return { section: "triggers", label: "keywords" };
+    case "triggers.node_scopes":
+      return { section: "triggers", label: "nodeScopes" };
+    case "allowed_recipe_ids":
+      return { section: "workflow", label: "allowedRecipeIds" };
+    case "workflow_templates":
+      return { section: "workflow", label: "workflow2Title" };
+    case "planning.planning_notes":
+      return { section: "rules", label: "planningNotes" };
+    case "planning.conduct_rules":
+      return { section: "rules", label: "conductRules" };
+    case "evaluation.quality_threshold":
+      return { section: "evaluation", label: "qualityThreshold" };
+    case "evaluation.domain_constraints":
+      return { section: "evaluation", label: "domainConstraints" };
+    default:
+      return { section: "basics", label: "basics" };
+  }
 }
 
 function isValidRecipeDraft(draft: RecipeDraft) {
@@ -1520,7 +1559,8 @@ function parseNumericDraft(value: string, fallback: number) {
 function parseOptionalNumericDraft(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  return parseNumericDraft(trimmed, 0);
+  const number = Number(trimmed);
+  return Number.isFinite(number) ? number : undefined;
 }
 
 function splitDraftList(value: string) {
@@ -1533,20 +1573,24 @@ function splitDraftList(value: string) {
 function EditorSection({
   children,
   description,
+  id,
   title,
 }: {
   children: ReactNode;
   description?: string;
+  id?: string;
   title: string;
 }) {
+  const headingId = id ? `${id}-title` : undefined;
+
   return (
-    <div className="mt-5 border-t border-border pt-4">
-      <h4 className="text-xs font-medium text-foreground">{title}</h4>
+    <section id={id} aria-labelledby={headingId} tabIndex={id ? -1 : undefined} className="mt-5 border-t border-border pt-4">
+      <h4 id={headingId} className="text-xs font-medium text-foreground">{title}</h4>
       {description ? (
         <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{description}</p>
       ) : null}
       <div className="mt-3 space-y-3">{children}</div>
-    </div>
+    </section>
   );
 }
 
@@ -1556,7 +1600,7 @@ function EditorFieldGroup({ children }: { children: ReactNode }) {
 
 function EditorLabel({ children, required }: { children: ReactNode; required?: boolean }) {
   return (
-    <span className="mb-1.5 block text-xs font-medium text-foreground">
+    <span className="mb-2 block text-xs font-medium text-foreground">
       {children}
       {required ? <span className="ml-1 text-destructive">*</span> : null}
     </span>
@@ -1589,12 +1633,14 @@ function EditorField({
       <EditorLabel required={required}>{label}</EditorLabel>
       <Input
         defaultValue={value === undefined ? defaultValue : undefined}
+        aria-required={required || undefined}
         value={value}
         readOnly={readOnly}
         onChange={(event) => onChange?.(event.target.value)}
         placeholder={placeholder}
         className={cn(
-          "h-9 rounded-md border-input/80 bg-input/20 text-foreground placeholder:text-muted-foreground focus-visible:border-ring/70 focus-visible:ring-1 focus-visible:ring-ring/30",
+          SETTINGS_CONTROL_RADIUS,
+          "h-9 border-input/80 bg-input/20 text-foreground placeholder:text-muted-foreground focus-visible:border-ring/70 focus-visible:ring-1 focus-visible:ring-ring/30",
           readOnly ? "cursor-default text-muted-foreground" : "",
         )}
       />
@@ -1724,6 +1770,8 @@ function TagInputField({
           </span>
         ))}
         <input
+          aria-label={label}
+          aria-required={required || undefined}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -1933,16 +1981,18 @@ function AllowedRecipesEditor({
 
       <Dialog open={pickerOpen} onOpenChange={onPickerOpenChange}>
         <DialogContent
+          forceRenderBackdrop
+          overlayClassName="bg-black/50 supports-backdrop-filter:backdrop-blur-none"
           portalContainer={getBodyPortalContainer()}
-          className="max-w-[520px] gap-0 overflow-hidden rounded-lg border-border bg-black p-0"
+          className={cn(styles.surface, "flex max-h-[min(86dvh,640px)] flex-col gap-0 overflow-hidden rounded-lg border-border bg-background p-0 sm:max-w-[520px]")}
         >
           <DialogHeader className="border-b border-border px-5 py-4">
             <DialogTitle className="text-base">{t("settings.freezoneSkillRecipe.addRecipe")}</DialogTitle>
           </DialogHeader>
-          <div className="p-5">
-            <div className="mb-3 grid gap-2 rounded-md border border-border/70 bg-white/[0.02] p-3">
+          <div className="min-h-0 min-w-0 overflow-y-auto p-5">
+            <div className="mb-3 grid min-w-0 gap-2 rounded-md border border-border/70 bg-muted/20 p-3">
               <div className="text-[11px] font-medium text-foreground">{t("settings.freezoneSkillRecipe.addIdManually")}</div>
-              <div className="flex gap-2">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2">
                 <Input
                   value={manualRecipeId}
                   onChange={(event) => setManualRecipeId(event.target.value)}
@@ -1953,11 +2003,13 @@ function AllowedRecipesEditor({
                     }
                   }}
                   placeholder={t("settings.freezoneSkillRecipe.enterRecipeId")}
-                  className="h-9 rounded-md border-input/80 bg-input/20 text-foreground"
+                  className={cn(SETTINGS_CONTROL_RADIUS, "h-9 border-input/80 bg-input/20 text-foreground")}
                 />
                 <Button
                   type="button"
                   variant="outline"
+                  size="lg"
+                  className={SETTINGS_ACTION_CLASS}
                   disabled={!manualRecipeId.trim()}
                   onClick={addManualRecipe}
                 >
@@ -1971,17 +2023,17 @@ function AllowedRecipesEditor({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t("settings.freezoneSkillRecipe.searchRecipe")}
-                className="h-9 rounded-md border-input/80 bg-input/20 pl-9 text-foreground"
+                className={cn(SETTINGS_CONTROL_RADIUS, "h-9 border-input/80 bg-input/20 pl-9 text-foreground")}
               />
             </div>
-            <div className="mt-3 max-h-[320px] overflow-y-auto rounded-md border border-border/70">
+            <div className="mt-3 min-w-0 rounded-md border border-border/70">
               {filteredRecipes.length > 0 ? (
                 filteredRecipes.map((recipe) => (
                   <button
                     key={recipe.id}
                     type="button"
                     onClick={() => addRecipe(recipe.id)}
-                    className="block w-full border-b border-border/60 px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-white/[0.04]"
+                    className="block w-full min-w-0 border-b border-border/60 px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-muted/40"
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       {recipe.generationType ? (
@@ -1989,14 +2041,14 @@ function AllowedRecipesEditor({
                           {recipe.generationType}
                         </span>
                       ) : null}
-                      <span className="truncate text-[13px] font-medium text-foreground">
+                      <span className="min-w-0 break-words text-[13px] font-medium text-foreground">
                         {recipe.title}
                       </span>
-                      <span className="truncate font-mono text-[11px] text-muted-foreground/70">
-                        {recipe.id}
-                      </span>
                     </div>
-                    <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                    <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
+                      {recipe.id}
+                    </p>
+                    <p className="mt-1 line-clamp-2 break-words text-[11px] leading-relaxed text-muted-foreground">
                       {recipe.description || t("settings.freezoneSkillRecipe.noDescription")}
                     </p>
                   </button>
@@ -2008,8 +2060,8 @@ function AllowedRecipesEditor({
               )}
             </div>
           </div>
-          <DialogFooter className="border-t border-border px-5 py-4">
-            <Button type="button" variant="outline" onClick={() => onPickerOpenChange(false)}>
+          <DialogFooter className="shrink-0 border-t border-border px-5 py-3">
+            <Button type="button" variant="outline" size="lg" className={SETTINGS_ACTION_CLASS} onClick={() => onPickerOpenChange(false)}>
               {t("settings.freezoneSkillRecipe.close")}
             </Button>
           </DialogFooter>
@@ -2262,8 +2314,8 @@ function InputParametersEditor({
                   </button>
                 </div>
                 {parameter.expanded ? (
-                  <div className="border-t border-input/70 px-3 pb-3 pt-3">
-                    <div className="grid gap-3 md:grid-cols-2">
+                  <div className="grid gap-5 border-t border-input/70 p-4">
+                    <div className="grid gap-x-3 gap-y-5 sm:grid-cols-2">
                       <EditorField
                         label={idLabel}
                         placeholder={idPlaceholder}
@@ -2285,10 +2337,10 @@ function InputParametersEditor({
                               type: isSkillInputParameterType(value) ? value : "text",
                             })}
                         >
-                          <SelectTrigger className="h-9 rounded-md border-input/80 bg-input/20 text-foreground">
-                            <SelectValue />
+                          <SelectTrigger className="h-9 w-full rounded-md border-input/80 bg-input/20 text-foreground">
+                            <SelectValue>{typeLabel(parameter.type)}</SelectValue>
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent className={styles.surface}>
                             {SKILL_INPUT_PARAMETER_TYPES.map((type) => (
                               <SelectItem key={type} value={type}>
                                 {typeLabel(type)}
@@ -2304,24 +2356,22 @@ function InputParametersEditor({
                         onChange={(value) => onChange(parameter.id, { defaultValue: value })}
                       />
                     </div>
-                    <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
-                      <InputParameterOptionsEditor
-                        label={optionsLabel}
-                        value={parameter.optionsText}
-                        onChange={(value) => onChange(parameter.id, { optionsText: value })}
-                        addLabel={addOptionLabel}
-                        deleteLabel={deleteOptionLabel}
-                        optionValueLabel={optionValueLabel}
-                        optionValuePlaceholder={optionValuePlaceholder}
+                    <div className="rounded-md border border-input/80 bg-muted/20 px-3 py-2.5">
+                      <ToggleRow
+                        label={requiredLabel}
+                        checked={parameter.required}
+                        onChange={(checked) => onChange(parameter.id, { required: checked })}
                       />
-                      <div className="self-start rounded-md border border-input/80 bg-black/20 p-3">
-                        <ToggleRow
-                          label={requiredLabel}
-                          checked={parameter.required}
-                          onChange={(checked) => onChange(parameter.id, { required: checked })}
-                        />
-                      </div>
                     </div>
+                    <InputParameterOptionsEditor
+                      label={optionsLabel}
+                      value={parameter.optionsText}
+                      onChange={(value) => onChange(parameter.id, { optionsText: value })}
+                      addLabel={addOptionLabel}
+                      deleteLabel={deleteOptionLabel}
+                      optionValueLabel={optionValueLabel}
+                      optionValuePlaceholder={optionValuePlaceholder}
+                    />
                   </div>
                 ) : null}
               </div>
@@ -2377,7 +2427,7 @@ function InputParameterOptionsEditor({
 
   return (
     <div className="block">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <EditorLabel>{label}</EditorLabel>
         <Button
           type="button"
@@ -2391,12 +2441,12 @@ function InputParameterOptionsEditor({
         </Button>
       </div>
       <div className="grid gap-2">
-        <div className="hidden grid-cols-[minmax(0,1fr)_28px] gap-2 sm:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_36px] gap-2 sm:grid">
           <span className="text-[10px] font-medium text-muted-foreground">{optionValueLabel}</span>
           <span />
         </div>
         {rows.map((row) => (
-          <div key={row.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_28px]">
+          <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_36px] gap-2">
             <Input
               aria-label={optionValueLabel}
               autoComplete="off"
@@ -2406,13 +2456,13 @@ function InputParameterOptionsEditor({
               spellCheck={false}
               value={row.value}
               onChange={(event) => updateRow(row.id, { value: event.target.value })}
-              className="h-8 rounded-md border-input/80 bg-input/20 text-xs text-foreground"
+              className="h-9 rounded-md border-input/80 bg-input/20 text-sm text-foreground"
             />
             <button
               type="button"
               aria-label={deleteLabel}
               onClick={() => removeRow(row.id)}
-              className="grid size-7 place-items-center self-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-red-300"
+              className="grid size-9 place-items-center self-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-red-300"
             >
               <Trash2 className="size-3.5" />
             </button>
@@ -2481,6 +2531,7 @@ function NodeScopeOptionsField({
 
 function EditorTextarea({
   className,
+  containerClassName,
   label,
   onChange,
   placeholder,
@@ -2488,6 +2539,7 @@ function EditorTextarea({
   value,
 }: {
   className?: string;
+  containerClassName?: string;
   label: string;
   onChange?: (value: string) => void;
   placeholder?: string;
@@ -2495,14 +2547,16 @@ function EditorTextarea({
   value?: string;
 }) {
   return (
-    <label className="block">
+    <label className={cn("block", containerClassName)}>
       <EditorLabel required={required}>{label}</EditorLabel>
       <Textarea
+        aria-required={required || undefined}
         value={value}
         onChange={(event) => onChange?.(event.target.value)}
         placeholder={placeholder}
         className={cn(
-          "min-h-16 resize-y rounded-md border-input/80 bg-input/20 text-foreground placeholder:text-muted-foreground focus-visible:border-ring/70 focus-visible:ring-1 focus-visible:ring-ring/30",
+          SETTINGS_CONTROL_RADIUS,
+          "min-h-16 resize-y border-input/80 bg-input/20 text-foreground placeholder:text-muted-foreground focus-visible:border-ring/70 focus-visible:ring-1 focus-visible:ring-ring/30",
           className,
         )}
       />
@@ -2557,6 +2611,7 @@ function ToggleRow({
 
 function RawJsonDisclosure({
   ariaLabel,
+  children,
   collapseLabel,
   copiedMessage,
   copyFailedMessage,
@@ -2568,6 +2623,7 @@ function RawJsonDisclosure({
   open,
 }: {
   ariaLabel: string;
+  children?: ReactNode;
   collapseLabel: string;
   copiedMessage?: string;
   copyFailedMessage?: string;
@@ -2614,7 +2670,8 @@ function RawJsonDisclosure({
         ) : null}
       </div>
       {open ? (
-        <div className="mt-2">
+        <div className="mt-2 space-y-2">
+          {children}
           <pre
             aria-label={ariaLabel}
             className="max-h-72 overflow-auto rounded-md border border-border/70 bg-white/[0.025] p-3 font-mono text-xs leading-relaxed text-foreground"
@@ -2722,12 +2779,12 @@ function RatingBandsField({
 
   return (
     <div>
-      <EditorLabel>{t("settings.freezoneCatalog.newSkill.ratingBands")}</EditorLabel>
+      <EditorLabel required>{t("settings.freezoneCatalog.newSkill.ratingBands")}</EditorLabel>
       <div className="space-y-2">
         {anchors.map((anchor) => (
           <div
             key={anchor.id}
-            className="grid grid-cols-[64px_minmax(0,1fr)_28px] items-center gap-2"
+            className="grid grid-cols-[4rem_minmax(0,1fr)_36px] items-center gap-2"
           >
             <Input
               type="number"
@@ -2753,7 +2810,7 @@ function RatingBandsField({
               type="button"
               aria-label={t("settings.freezoneCatalog.newSkill.removeRatingBand")}
               onClick={() => onRemove(anchor.id)}
-              className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground"
+              className="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground"
             >
               <X className="size-4" />
             </button>
@@ -2912,7 +2969,7 @@ export function CommunitySkillDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="grid h-[min(760px,86vh)] !w-[min(1120px,calc(100vw-40px))] !max-w-[min(1120px,calc(100vw-40px))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-lg border-border/75 bg-[#070808] p-0 shadow-2xl sm:!max-w-[min(1120px,calc(100vw-40px))]"
+        className={cn(styles.surface, "grid h-[min(760px,86vh)] !w-[min(1120px,calc(100vw-40px))] !max-w-[min(1120px,calc(100vw-40px))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-lg border-border/75 bg-[#070808] p-0 shadow-2xl sm:!max-w-[min(1120px,calc(100vw-40px))]")}
         showCloseButton={false}
       >
         <DialogHeader className="border-b border-border/45 px-5 py-4">
@@ -3184,10 +3241,9 @@ function downloadJson(payload: unknown, filename: string) {
 }
 
 function CatalogSelectionBar({
-  allSelected,
   count,
-  exportLabel,
-  label,
+  kind,
+  scope,
   onBackToTop,
   onDeleteSelected,
   onExport,
@@ -3195,10 +3251,9 @@ function CatalogSelectionBar({
   selectedCount,
   showBackToTop,
 }: {
-  allSelected: boolean;
   count: number;
-  exportLabel: string;
-  label: string;
+  kind: FreezoneCatalogKind;
+  scope: string;
   onBackToTop: () => void;
   onDeleteSelected: () => void;
   onExport: () => void;
@@ -3207,28 +3262,36 @@ function CatalogSelectionBar({
   showBackToTop: boolean;
 }) {
   const { t } = useTranslation();
+  const allSelected = count > 0 && selectedCount === count;
 
   return (
     <div
       className={cn(
-        "sticky top-0 z-10 mt-3 flex h-9 items-center justify-between rounded-md border border-border/70 px-3 backdrop-blur transition-[background-color,box-shadow]",
+        "sticky top-0 z-10 mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-border px-3 py-1.5",
         showBackToTop
-          ? "bg-background/95 shadow-[0_8px_18px_rgba(0,0,0,0.18)]"
-          : "bg-white/[0.018]",
+          ? "bg-background shadow-sm"
+          : "bg-muted/20",
       )}
     >
+      {showBackToTop ? (
+        <p className="w-full truncate text-xs font-medium text-foreground" title={scope || undefined}>
+          {t(kind === "skills" ? "settings.pages.freezoneSkills" : "settings.pages.freezoneRecipes")}
+          {scope ? ` · ${scope}` : null}
+        </p>
+      ) : null}
       <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         <Checkbox
           checked={allSelected}
+          indeterminate={selectedCount > 0 && !allSelected}
           disabled={count === 0}
           onCheckedChange={(checked) => onToggleAll(checked === true)}
         />
-        <span>{label}</span>
+        <span>{t("settings.freezoneCatalog.selectAll")}</span>
         <span>
-          {t("settings.freezoneCatalog.selectionCount", { count, selectedCount })}
+          {t("settings.freezoneCatalog.selectedItemsCount", { count: selectedCount })}
         </span>
       </label>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {showBackToTop ? (
           <Button
             type="button"
@@ -3253,6 +3316,13 @@ function CatalogSelectionBar({
             {t("settings.freezoneCatalog.deleteSelected")}
           </Button>
         ) : null}
+        <span className="text-xs text-muted-foreground">
+          {t(kind === "skills"
+            ? "settings.freezoneCatalog.singleExportHint"
+            : selectedCount > 0
+              ? "settings.freezoneCatalog.selectedExportHint"
+              : "settings.freezoneCatalog.resultsExportHint")}
+        </span>
         <Button
           type="button"
           variant="outline"
@@ -3262,7 +3332,7 @@ function CatalogSelectionBar({
           onClick={onExport}
         >
           <Upload className="size-3.5" />
-          {exportLabel}
+          {t(kind === "skills" ? "settings.freezoneCatalog.exportBundle" : "settings.freezoneCatalog.export")}
         </Button>
       </div>
     </div>
@@ -3292,7 +3362,7 @@ function SkillDeleteDialog({
         if (!open) onCancel();
       }}
     >
-      <DialogContent className="max-w-[420px] gap-0 overflow-hidden rounded-lg border-border bg-black p-0">
+      <DialogContent className={cn(styles.surface, "max-w-[420px] gap-0 overflow-hidden rounded-lg border-border bg-black p-0")}>
         <DialogHeader className="px-5 pt-5 pb-3">
           <DialogTitle className="text-base">
             {t("settings.freezoneCatalog.deleteSkillDialog.title")}
@@ -3392,6 +3462,7 @@ function CatalogList({
   error,
   items,
   kind,
+  filtered,
   loading,
   onDelete,
   onEdit,
@@ -3402,6 +3473,7 @@ function CatalogList({
 }: {
   error: boolean;
   items: ManagedCatalogItem[];
+  filtered: boolean;
   kind: FreezoneCatalogKind;
   loading: boolean;
   onDelete: (item: ManagedCatalogItem) => void;
@@ -3439,13 +3511,13 @@ function CatalogList({
       <div className="mt-2 rounded-md border border-border/70 px-4 py-12 text-center">
         <p className="text-sm font-medium text-foreground">
           {t(
-            kind === "skills"
+            filtered ? "settings.freezoneCatalog.noMatches" : kind === "skills"
               ? "settings.freezoneCatalog.emptySkills"
               : "settings.freezoneCatalog.emptyRecipes",
           )}
         </p>
         <p className="mx-auto mt-2 max-w-[420px] text-xs leading-relaxed text-muted-foreground">
-          {t("settings.freezoneCatalog.emptyDescription")}
+          {t(filtered ? "settings.freezoneCatalog.noMatchesHint" : "settings.freezoneCatalog.emptyDescription")}
         </p>
       </div>
     );
@@ -3457,11 +3529,12 @@ function CatalogList({
         <article
           key={item.id}
           className={cn(
-            "flex items-center gap-3 rounded-md border border-border/70 bg-white/[0.015] px-3 py-2.5 transition-opacity",
+            "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-md border border-border/70 px-3 py-2.5 transition-opacity sm:grid-cols-[auto_minmax(0,1fr)_auto]",
             item.enabled ? "" : "opacity-55",
           )}
         >
           <Checkbox
+            aria-label={t("settings.freezoneCatalog.selectItem", { title: item.title })}
             checked={selectedIds.has(item.id)}
             onCheckedChange={(checked) => onToggleSelected(item.id, checked === true)}
           />
@@ -3486,9 +3559,9 @@ function CatalogList({
                 </span>
               ) : null}
             </div>
-            <p className="mt-1 truncate text-[11px] text-muted-foreground">{item.description}</p>
+            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item.description}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="col-start-2 flex items-center justify-end gap-1.5 sm:col-start-3">
             <button
               type="button"
               role="switch"
@@ -3496,16 +3569,16 @@ function CatalogList({
               aria-label={t("settings.freezoneCatalog.toggleEnabled", { id: item.title })}
               onClick={() => onToggleEnabled(item, !item.enabled)}
               className={cn(
-                "relative h-4 w-7 rounded-full border transition-colors",
+                "relative h-5 w-9 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                 item.enabled
-                  ? "border-transparent bg-[#111] dark:bg-white/[0.18]"
-                  : "border-transparent bg-black/[0.06] dark:bg-white/[0.08]",
+                  ? "border-primary/40 bg-primary/20"
+                  : "border-border bg-muted",
               )}
             >
               <span
                 className={cn(
-                  "absolute top-1/2 left-0.5 size-3 -translate-y-1/2 rounded-full bg-white transition-transform",
-                  item.enabled ? "translate-x-3" : "translate-x-0",
+                  "absolute top-1/2 left-0.5 size-3.5 -translate-y-1/2 rounded-full transition-transform",
+                  item.enabled ? "translate-x-4 bg-foreground" : "translate-x-0 bg-muted-foreground",
                 )}
               />
             </button>
@@ -3513,7 +3586,8 @@ function CatalogList({
               type="button"
               aria-label={t("settings.freezoneCatalog.editItem", { id: item.title })}
               onClick={() => onEdit(item)}
-              className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground"
+              title={t("settings.freezoneCatalog.editItem", { id: item.title })}
+              className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Pencil className="size-3.5" />
             </button>
@@ -3521,7 +3595,8 @@ function CatalogList({
               type="button"
               aria-label={t("settings.freezoneCatalog.deleteItem", { id: item.title })}
               onClick={() => onDelete(item)}
-              className="grid size-7 place-items-center rounded-md text-destructive transition-colors hover:bg-destructive/10"
+              title={t("settings.freezoneCatalog.deleteItem", { id: item.title })}
+              className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Trash2 className="size-3.5" />
             </button>

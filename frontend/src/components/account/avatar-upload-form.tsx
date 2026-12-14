@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImagePlus, Loader2, Upload } from "lucide-react";
+import { SETTINGS_ACTION_CLASS } from "@/components/settings/settings-control-styles";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/auth-store";
 import {
@@ -24,7 +25,6 @@ export function AvatarUploadForm({
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,18 +43,15 @@ export function AvatarUploadForm({
   }, [previewUrl]);
 
   const handleFile = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) return;
+    if (saving || !file?.type.startsWith("image/")) return;
 
     setError(null);
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
-    setFileName(file.name);
   };
 
   const resetState = () => {
     setPreviewUrl(null);
-    setFileName(null);
     setSelectedFile(null);
     setSaving(false);
     setError(null);
@@ -96,17 +93,17 @@ export function AvatarUploadForm({
   return (
     <>
       <DialogHeader className="px-5 pb-3 pt-5">
-        <h2 className="text-[17px] font-medium tracking-normal text-white">
+        <h2 className="font-heading text-sm font-medium text-foreground">
           {t("header.account.avatarDialog.title")}
         </h2>
-        <p className="text-[12px] leading-5 text-slate-400">
+        <p className="text-xs leading-5 text-muted-foreground">
           {t("header.account.avatarDialog.description")}
         </p>
       </DialogHeader>
 
       <div className="px-5 pb-5">
-        <div className="flex items-center gap-4 rounded-[14px] border border-white/[0.07] bg-white/[0.035] p-4">
-          <div className="flex size-[84px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.10] bg-white/[0.07] text-[26px] font-normal text-white/72">
+        <div className="flex items-center justify-center gap-3 rounded-[14px] border border-border bg-muted/20 px-4 py-3">
+          <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted text-xl font-normal text-foreground/72">
             {previewUrl ? (
               <img
                 src={previewUrl}
@@ -123,62 +120,69 @@ export function AvatarUploadForm({
               avatarInitial
             )}
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[14px] font-medium text-white">
+          <div className="min-w-0">
+            <p className="truncate text-[14px] font-medium text-foreground">
               {displayName}
             </p>
-            <p
-              className={`mt-1 line-clamp-2 break-all text-[12px] leading-5 ${
-                error ? "text-red-400" : "text-slate-400"
-              }`}
-            >
-              {error ?? fileName ?? t("header.account.avatarDialog.previewHint")}
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t(previewUrl
+                ? "header.account.avatarDialog.pendingPreview"
+                : currentAvatarUrl
+                  ? "header.account.avatarDialog.currentImage"
+                  : "header.account.avatarDialog.previewHint")}
             </p>
+            {selectedFile && <p className="mt-1 break-all text-xs text-muted-foreground">{selectedFile.name}</p>}
           </div>
         </div>
 
         <button
           type="button"
-          className="mt-3 flex h-[96px] w-full flex-col items-center justify-center rounded-[14px] border border-dashed border-white/[0.14] bg-white/[0.025] text-center transition-colors duration-150 hover:border-cyan-200/35 hover:bg-white/[0.045]"
+          className="mt-3 flex h-[96px] w-full flex-col items-center justify-center rounded-[14px] border border-border bg-muted/30 text-center transition-colors duration-150 hover:border-primary/40 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={saving}
           onClick={() => inputRef.current?.click()}
         >
           {previewUrl ? (
-            <Upload className="size-5 text-white" />
+            <Upload className="size-5 text-foreground" />
           ) : (
-            <ImagePlus className="size-5 text-white" />
+            <ImagePlus className="size-5 text-foreground" />
           )}
-          <span className="mt-2 text-[13px] font-medium text-slate-100">
+          <span className="mt-2 text-[13px] font-medium text-foreground">
             {previewUrl
               ? t("header.account.avatarDialog.replace")
               : t("header.account.avatarDialog.choose")}
           </span>
-          <span className="mt-1 text-[11px] text-slate-500">
+          <span className="mt-1 text-[11px] text-muted-foreground">
             {t("header.account.avatarDialog.fileHint")}
           </span>
         </button>
+        {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
         <input
           ref={inputRef}
           type="file"
           accept="image/png,image/jpeg,image/webp,image/gif"
+          disabled={saving}
           className="hidden"
           onChange={(event) => handleFile(event.currentTarget.files?.[0])}
         />
       </div>
 
-      <DialogFooter className="p-4 pt-0">
+      <DialogFooter className="px-5 pb-4 pt-0">
         <Button
           type="button"
           variant="outline"
-          className="h-9 rounded-[9px] border-white/[0.10] bg-white/[0.03] px-4 text-[13px] font-normal text-slate-200 hover:bg-white/[0.06] hover:text-white"
+          size="lg"
+          className={SETTINGS_ACTION_CLASS}
+          disabled={saving}
           onClick={() => handleOpenChange(false)}
         >
           {t("common.cancel")}
         </Button>
         <Button
           type="button"
+          size="lg"
           disabled={!selectedFile || saving}
           onClick={handleSave}
-          className="h-9 rounded-[9px] px-4 text-[13px] font-normal"
+          className={SETTINGS_ACTION_CLASS}
         >
           {saving && <Loader2 className="size-4 animate-spin" />}
           {saving

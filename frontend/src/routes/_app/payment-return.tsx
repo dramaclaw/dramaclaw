@@ -3,7 +3,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft,
   CheckCircle2,
   Clock3,
   LoaderCircle,
@@ -19,11 +18,10 @@ import {
   CHECKOUT_DRAFT_KEY,
   CHECKOUT_RETURN_KEY,
   clearPaymentAttempt,
-  CREDIT_CENTER_TAB_KEY,
-  OPEN_CREDIT_CENTER_KEY,
   PAYMENT_RETURN_ORDER_ID_KEY,
   PAYMENT_RETURN_ORDER_KEY,
   paymentOrderNumberFromSearch,
+  queueCreditCenterReturn,
   safePaymentReturnPath,
 } from "@/lib/payment-navigation";
 import {
@@ -33,39 +31,38 @@ import {
 import { useRechargeOrder, useRechargeOrders } from "@/lib/queries/payments";
 import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
-import { PaymentResultShell } from "@/components/credits/PaymentResultShell";
+import { PaymentResultShell, type PaymentResultTone } from "@/components/credits/PaymentResultShell";
+import { Button } from "@/components/ui/button";
+import {
+  CREDIT_PRIMARY_ACTION_CLASS, CREDIT_SECONDARY_ACTION_CLASS, CreditDetailRow, creditPackageTier,
+} from "@/components/credits/credit-visual";
 import { SubscriptionPaymentReturn } from "@/components/credits/SubscriptionPaymentReturn";
 import { subscriptionReturnId } from "@/lib/subscription-checkout";
 
 const STATE_PRESENTATION: Record<
   PaymentReturnState,
-  { icon: typeof Clock3; tone: string }
+  { icon: typeof Clock3; tone: PaymentResultTone }
 > = {
-  confirming: { icon: LoaderCircle, tone: "text-sky-300" },
-  credited: { icon: CheckCircle2, tone: "text-success" },
-  closed: { icon: Clock3, tone: "text-white/55" },
-  failed: { icon: XCircle, tone: "text-destructive" },
-  fulfillment_failed: { icon: TriangleAlert, tone: "text-warning" },
-  manual_review: { icon: TriangleAlert, tone: "text-warning" },
-  refunded: { icon: RotateCcw, tone: "text-white/65" },
-  unavailable: { icon: TriangleAlert, tone: "text-warning" },
+  confirming: { icon: LoaderCircle, tone: "pending" },
+  credited: { icon: CheckCircle2, tone: "success" },
+  closed: { icon: Clock3, tone: "neutral" },
+  failed: { icon: XCircle, tone: "failed" },
+  fulfillment_failed: { icon: TriangleAlert, tone: "warning" },
+  manual_review: { icon: TriangleAlert, tone: "warning" },
+  refunded: { icon: RotateCcw, tone: "neutral" },
+  unavailable: { icon: TriangleAlert, tone: "warning" },
 };
 
 export function PaymentReturnPage() {
   const id = subscriptionReturnId(window.location.search);
-  return id ? (
-    <SubscriptionPaymentReturn id={id} />
-  ) : (
-    <RechargePaymentReturnPage />
-  );
+  return id ? <SubscriptionPaymentReturn id={id} /> : <RechargePaymentReturnPage />;
 }
 
 function RechargePaymentReturnPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const refreshedCreditedOrderRef = useRef<string | null>(null);
-  const expectedOrderNo =
-    sessionStorage.getItem(PAYMENT_RETURN_ORDER_KEY)?.trim() || null;
+  const expectedOrderNo = sessionStorage.getItem(PAYMENT_RETURN_ORDER_KEY)?.trim() || null;
   const providerOrderNo = paymentOrderNumberFromSearch(window.location.search);
   const merchantOrderNo = providerOrderNo ?? expectedOrderNo;
   const expectedOrderId =
@@ -91,7 +88,6 @@ function RechargePaymentReturnPage() {
   );
   const displayOrderNo = order?.merchant_order_no ?? merchantOrderNo;
   const presentation = STATE_PRESENTATION[state];
-  const StatusIcon = presentation.icon;
 
   useEffect(() => {
     const orderId = order?.order_id;
@@ -110,8 +106,7 @@ function RechargePaymentReturnPage() {
     const returnPath = safePaymentReturnPath(
       sessionStorage.getItem(CHECKOUT_RETURN_KEY),
     );
-    sessionStorage.setItem(OPEN_CREDIT_CENTER_KEY, "1");
-    sessionStorage.setItem(CREDIT_CENTER_TAB_KEY, "orders");
+    queueCreditCenterReturn("orders", displayOrderNo ?? expectedOrderId);
     sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
     sessionStorage.removeItem(PAYMENT_RETURN_ORDER_ID_KEY);
     sessionStorage.removeItem(PAYMENT_RETURN_ORDER_KEY);
@@ -119,62 +114,55 @@ function RechargePaymentReturnPage() {
     window.location.assign(returnPath);
   };
 
+  const language = i18n?.resolvedLanguage ?? i18n?.language ?? "en";
+  const tier = creditPackageTier(order?.package_name);
+  const purchaseName = tier ? t(`credits.centerModal.packageTiers.${tier}.title`) : order?.package_name;
+  const paidAmount = order?.payment_status === "paid"
+    ? new Intl.NumberFormat(language, { style: "currency", currency: order.currency }).format(
+      (order.provider_total_cents ?? order.amount_cents) / 100,
+    )
+    : null;
+  const canRefresh = Boolean(expectedOrderId || merchantOrderNo) &&
+    (state === "unavailable" || state === "confirming");
+  const query = expectedOrderId ? orderQuery : ordersQuery;
   return (
     <PaymentResultShell
-      back={
-        <button
-          type="button"
-          onClick={returnToDramaClaw}
-          className="inline-flex h-9 w-fit items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" />
-          {t("paymentReturn.back")}
-        </button>
+      icon={presentation.icon}
+      tone={presentation.tone}
+      spinning={state === "confirming"}
+      title={t(`paymentReturn.states.${state}.title`)}
+      description={t(`paymentReturn.states.${state}.description`)}
+      details={order || displayOrderNo ? (
+        <>
+          {purchaseName && <CreditDetailRow label={t("credits.recharge.columns.package")}>{purchaseName}</CreditDetailRow>}
+          {paidAmount && <CreditDetailRow label={t("credits.recharge.columns.amount")}>{paidAmount}</CreditDetailRow>}
+          {state === "credited" && order && (
+            <CreditDetailRow label={t("credits.centerModal.totalCredits")}>
+              {(order.base_credits + order.gift_credits).toLocaleString(language)}
+            </CreditDetailRow>
+          )}
+          {displayOrderNo && (
+            <CreditDetailRow label={t("paymentReturn.orderNumber")}>
+              <span className="font-mono text-xs">{displayOrderNo}</span>
+            </CreditDetailRow>
+          )}
+        </>
+      ) : undefined}
+      actions={
+        <>
+          {canRefresh && (
+            <Button variant="ghost" disabled={query.isFetching} onClick={() => void query.refetch()}
+              className={cn(CREDIT_SECONDARY_ACTION_CLASS, "h-10")}>
+              <RefreshCw aria-hidden="true" />
+              {t("paymentReturn.retry")}
+            </Button>
+          )}
+          <Button className={CREDIT_PRIMARY_ACTION_CLASS} onClick={returnToDramaClaw}>
+            {t("credits.centerModal.tabs.orders")}
+          </Button>
+        </>
       }
-    >
-      <span
-        className={cn(
-          "flex size-14 items-center justify-center rounded-full bg-white/[0.05]",
-          presentation.tone,
-        )}
-      >
-        <StatusIcon
-          className={cn("size-7", state === "confirming" && "animate-spin")}
-        />
-      </span>
-      <h1 className="mt-5 text-xl font-semibold">
-        {t(`paymentReturn.states.${state}.title`)}
-      </h1>
-      <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-        {t(`paymentReturn.states.${state}.description`)}
-      </p>
-      {displayOrderNo ? (
-        <div className="mt-5 text-xs text-white/35">
-          {t("paymentReturn.orderNumber")}: {displayOrderNo}
-        </div>
-      ) : null}
-      {state === "unavailable" ? (
-        <button
-          type="button"
-          onClick={() =>
-            void (expectedOrderId
-              ? orderQuery.refetch()
-              : ordersQuery.refetch())
-          }
-          className="mt-6 inline-flex h-10 items-center gap-2 rounded-md border border-white/12 bg-white/[0.04] px-4 text-sm font-medium hover:bg-white/[0.08]"
-        >
-          <RefreshCw className="size-4" />
-          {t("paymentReturn.retry")}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        onClick={returnToDramaClaw}
-        className="mt-8 h-11 min-w-44 rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
-      >
-        {t("paymentReturn.returnButton")}
-      </button>
-    </PaymentResultShell>
+    />
   );
 }
 

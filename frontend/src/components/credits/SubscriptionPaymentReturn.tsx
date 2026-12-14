@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  ArrowLeft,
   CheckCircle2,
   Clock3,
   LoaderCircle,
@@ -15,8 +14,7 @@ import {
 import {
   CHECKOUT_DRAFT_KEY,
   CHECKOUT_RETURN_KEY,
-  CREDIT_CENTER_TAB_KEY,
-  OPEN_CREDIT_CENTER_KEY,
+  queueCreditCenterReturn,
   safePaymentReturnPath,
 } from "@/lib/payment-navigation";
 import { queryKeys } from "@/lib/query-keys";
@@ -30,7 +28,11 @@ import {
   subscriptionResultShouldPoll,
 } from "@/lib/subscription-checkout";
 import { cn } from "@/lib/utils";
-import { PaymentResultShell } from "@/components/credits/PaymentResultShell";
+import { PaymentResultShell, type PaymentResultTone } from "@/components/credits/PaymentResultShell";
+import { Button } from "@/components/ui/button";
+import {
+  CREDIT_PRIMARY_ACTION_CLASS, CREDIT_SECONDARY_ACTION_CLASS, CreditDetailRow,
+} from "@/components/credits/credit-visual";
 
 export function SubscriptionPaymentReturn({ id }: { id: string }) {
   const { t, i18n } = useTranslation();
@@ -73,8 +75,7 @@ export function SubscriptionPaymentReturn({ id }: { id: string }) {
     }
   }, [paid, client]);
   const back = () => {
-    sessionStorage.setItem(OPEN_CREDIT_CENTER_KEY, "1");
-    sessionStorage.setItem(CREDIT_CENTER_TAB_KEY, "subscriptions");
+    queueCreditCenterReturn("subscriptions");
     sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
     sessionStorage.removeItem(SUBSCRIPTION_RETURN_KEY);
     window.location.assign(
@@ -82,8 +83,7 @@ export function SubscriptionPaymentReturn({ id }: { id: string }) {
     );
   };
   const viewBills = () => {
-    sessionStorage.setItem(OPEN_CREDIT_CENTER_KEY, "1");
-    sessionStorage.setItem(CREDIT_CENTER_TAB_KEY, "orders");
+    queueCreditCenterReturn("orders", billNumber);
     sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
     sessionStorage.removeItem(SUBSCRIPTION_RETURN_KEY);
     window.location.assign(
@@ -98,12 +98,10 @@ export function SubscriptionPaymentReturn({ id }: { id: string }) {
       item.period_end && Date.parse(item.period_start) <= now && Date.parse(item.period_end) > now))
     .sort((a, b) => b.cycle_index - a.cycle_index)[0];
   const billNumber = invoice?.merchant_order_no || invoice?.invoice_id;
-  const priceAmount = subscription?.payment_method === "dodo"
-    ? subscription.offer.payment_amount_minor : subscription?.offer.amount_minor;
-  const priceCurrency = subscription?.payment_method === "dodo"
-    ? subscription.offer.payment_currency : subscription?.offer.currency;
-  const price = typeof priceAmount === "number" && Number.isSafeInteger(priceAmount) &&
-    priceAmount >= 0 && priceCurrency
+  const priceAmount = invoice?.provider_total_minor ?? invoice?.payment_amount_minor;
+  const priceCurrency = invoice?.payment_currency;
+  const price = invoice?.status === "paid" && typeof priceAmount === "number" &&
+    Number.isSafeInteger(priceAmount) && priceAmount >= 0 && priceCurrency
     ? new Intl.NumberFormat(i18n.language, {
       style: "currency", currency: priceCurrency,
     }).format(priceAmount / 100)
@@ -122,121 +120,84 @@ export function SubscriptionPaymentReturn({ id }: { id: string }) {
       setRecoveryNotice("subscriptions.recoveryUnavailable");
     }
   };
+  const tone: PaymentResultTone = state === "active" ? "success"
+    : paid || pending ? "pending"
+      : state === "failed" ? "failed"
+        : state === "cancelled" || state === "refunded" ? "neutral" : "warning";
+  const canRefresh = query.isError || pending || state === "checkoutUnavailable" || state === "expired";
+  const paidUntil = paid && subscription?.paid_until ? new Date(subscription.paid_until) : null;
+
   return (
     <PaymentResultShell
-      back={
-        <button
-          type="button"
-          onClick={back}
-          className="inline-flex h-9 w-fit items-center gap-2 rounded-md px-2 text-sm text-muted-foreground"
-        >
-          <ArrowLeft className="size-4" />
-          {t("paymentReturn.back")}
-        </button>
-      }
-    >
-      <span
-        className={cn(
-          "flex size-14 items-center justify-center rounded-full bg-white/[0.05]",
-          state === "active"
-            ? "text-success"
-            : pending || paid
-              ? "text-sky-300"
-              : "text-warning",
-        )}
-      >
-        <Icon
-          className={cn("size-7", state === "confirming" && "animate-spin")}
-        />
-      </span>
-      <h1 className="mt-5 text-xl font-semibold">
-        {t(`subscriptionReturn.states.${state}.title`)}
-      </h1>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        {t(`subscriptionReturn.states.${state}.description`)}
-      </p>
-      {subscription && (
-        <div className="mt-6 w-full space-y-3 rounded-lg border border-border p-5 text-left text-sm">
-          <p className="font-medium">
+      icon={Icon}
+      tone={tone}
+      spinning={state === "confirming"}
+      title={t(`subscriptionReturn.states.${state}.title`)}
+      description={t(`subscriptionReturn.states.${state}.description`)}
+      details={subscription ? (
+        <>
+          <CreditDetailRow label={t("subscriptions.title")}>
             {subscription.offer.name}
-            {price && <> · {price}{t(`subscriptions.cycle.${subscription.offer.billing_months}`)}</>}
-          </p>
-          {billNumber && (
-            <p className="break-all text-xs text-muted-foreground">
-              {t("credits.recharge.columns.billId")}: {billNumber}
-            </p>
-          )}
-          {paid && (
+          </CreditDetailRow>
+          <CreditDetailRow label={t("subscriptionCheckout.membership")}>
+            {t("subscriptionCheckout.months", { months: subscription.offer.billing_months })}
+          </CreditDetailRow>
+          {price && <CreditDetailRow label={t("credits.recharge.columns.amount")}>{price}</CreditDetailRow>}
+          {paidUntil && (
             <>
-              <p>
-                {t("subscriptions.paidUntil")}:{" "}
-                {new Date(subscription.paid_until!).toLocaleString(
-                  i18n.language,
-                )}
-              </p>
-              <p>
-                {t(
-                  subscription.offer.grant_mode === "monthly"
-                    ? "subscriptionCheckout.monthlyGrants"
-                    : "subscriptionCheckout.upfrontGrants",
-                  {
-                    credits: (
-                      subscription.offer.credits_per_month *
-                      (subscription.offer.grant_mode === "monthly"
-                        ? 1
-                        : subscription.offer.billing_months)
-                    ).toLocaleString(i18n.language),
-                    count: subscription.offer.billing_months,
-                  },
-                )}
-              </p>
-              <p>
-                {t(
-                  subscription.auto_renew
-                    ? "subscriptionReturn.renewal"
-                    : "subscriptionReturn.notRenewing",
-                  {
-                    date: new Date(subscription.paid_until!).toLocaleDateString(
-                      i18n.language,
-                    ),
-                  },
-                )}
-              </p>
+              <CreditDetailRow label={t("subscriptions.paidUntil")}>
+                {paidUntil.toLocaleString(i18n.language)}
+              </CreditDetailRow>
+              <div className="space-y-1 text-muted-foreground">
+                <dt className="sr-only">{t("subscriptionCheckout.periodCredits")}</dt>
+                <dd>
+                  <p>{t(
+                    subscription.offer.grant_mode === "monthly"
+                      ? "subscriptionCheckout.monthlyGrants"
+                      : "subscriptionCheckout.upfrontGrants",
+                    {
+                      credits: (
+                        subscription.offer.credits_per_month *
+                        (subscription.offer.grant_mode === "monthly" ? 1 : subscription.offer.billing_months)
+                      ).toLocaleString(i18n.language),
+                      count: subscription.offer.billing_months,
+                    },
+                  )}</p>
+                  <p className="mt-1">{t(
+                    subscription.auto_renew ? "subscriptionReturn.renewal" : "subscriptionReturn.notRenewing",
+                    { date: paidUntil.toLocaleDateString(i18n.language) },
+                  )}</p>
+                </dd>
+              </div>
             </>
           )}
-        </div>
-      )}
-      {(query.isError ||
-        pending ||
-        state === "checkoutUnavailable" ||
-        state === "expired") && (
-        <button
-          type="button"
-          disabled={query.isFetching || refresh.isPending}
-          onClick={() => void refreshStatus()}
-          className="mt-5 inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm"
-        >
-          <RefreshCw className="size-4" />
-          {t("paymentReturn.retry")}
-        </button>
-      )}
-      {recoveryNotice && (
-        <p role="status" className="mt-3 text-sm text-muted-foreground">{t(recoveryNotice)}</p>
-      )}
-      <button
-        type="button"
-        onClick={viewBills}
-        className="mt-6 h-11 rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground"
-      >
-        {t("subscriptionReturn.manage")}
-      </button>
-      <button
-        type="button"
-        onClick={back}
-        className="mt-4 text-sm text-muted-foreground"
-      >
-        {t("paymentReturn.returnButton")}
-      </button>
-    </PaymentResultShell>
+          {billNumber && (
+            <CreditDetailRow label={t("credits.recharge.columns.billId")}>
+              <span className="font-mono text-xs">{billNumber}</span>
+            </CreditDetailRow>
+          )}
+        </>
+      ) : undefined}
+      actions={
+        <>
+          {recoveryNotice && (
+            <p role="status" className="w-full text-center text-sm text-muted-foreground">{t(recoveryNotice)}</p>
+          )}
+          {canRefresh && (
+            <Button variant="ghost" disabled={query.isFetching || refresh.isPending}
+              onClick={() => void refreshStatus()} className={cn(CREDIT_SECONDARY_ACTION_CLASS, "h-10")}>
+              <RefreshCw aria-hidden="true" />
+              {t("paymentReturn.retry")}
+            </Button>
+          )}
+          <Button className={CREDIT_PRIMARY_ACTION_CLASS} onClick={viewBills}>
+            {t("subscriptionReturn.manage")}
+          </Button>
+          <Button variant="ghost" className="h-10 rounded-[8px] text-muted-foreground" onClick={back}>
+            {t("paymentReturn.returnButton")}
+          </Button>
+        </>
+      }
+    />
   );
 }

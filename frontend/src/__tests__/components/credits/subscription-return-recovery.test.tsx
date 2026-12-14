@@ -6,7 +6,6 @@ import ky from "ky";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/__mocks__/msw/server";
 import { SubscriptionPaymentReturn } from "@/components/credits/SubscriptionPaymentReturn";
-import { SubscriptionPanel } from "@/components/credits/SubscriptionPanel";
 import { SubscriptionCheckout } from "@/components/credits/SubscriptionCheckout";
 import { subscriptionResumeUrl } from "@/lib/subscription-checkout";
 import type { Subscription } from "@/lib/queries/subscriptions";
@@ -71,7 +70,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
-function mount(kind: "return" | "list" | "details" | "checkout" = "return") {
+function mount(kind: "return" | "checkout" = "return") {
   if (kind === "checkout") {
     row.payment_method = "alipay";
     row.checkout_url = "https://openapi.alipay.com/authorize";
@@ -83,9 +82,9 @@ function mount(kind: "return" | "list" | "details" | "checkout" = "return") {
   }
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   view = render(<QueryClientProvider client={client}>
-    {kind === "checkout" ? <SubscriptionCheckout draft={{ kind: "subscription", planId: "dodo-plan", planVersion: 1, username: "recovery-user" }} /> :
-    kind === "return" ? <SubscriptionPaymentReturn id="pending-dodo" /> :
-      <SubscriptionPanel initialId={kind === "details" ? "pending-dodo" : null} />}
+    {kind === "checkout"
+      ? <SubscriptionCheckout draft={{ kind: "subscription", planId: "dodo-plan", planVersion: 1, username: "recovery-user" }} />
+      : <SubscriptionPaymentReturn id="pending-dodo" />}
   </QueryClientProvider>);
 }
 function verifiedPaid(): Subscription {
@@ -219,7 +218,8 @@ it("shows the current paid bill number, not the subscription ID or next renewal 
     merchant_order_no: "DC_NEXT_RENEWAL", cycle_index: 1, status: "pending",
     period_start: "2099-11-28T00:00:00Z", period_end: "2099-12-28T00:00:00Z" });
   mount();
-  expect(await screen.findByText("credits.recharge.columns.billId: DC_CURRENT_PAID_BILL")).toBeInTheDocument();
+  const billLabel = await screen.findByText("credits.recharge.columns.billId");
+  expect(billLabel.parentElement).toHaveTextContent("DC_CURRENT_PAID_BILL");
   expect(screen.queryByText(/DC_NEXT_RENEWAL/)).not.toBeInTheDocument();
   expect(screen.queryByText(/subscriptionReturn.number:/)).not.toBeInTheDocument();
 });

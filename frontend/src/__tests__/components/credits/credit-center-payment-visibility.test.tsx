@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CreditCenterDialog } from "@/components/credits/CreditCenterDialog";
+import { CreditDetailsDialog, CreditRechargeDialog } from "@/components/credits/CreditCenterDialog";
 
 const rechargeOrdersQuery = vi.hoisted(() => vi.fn());
 const subscriptionPanel = vi.hoisted(() => vi.fn());
@@ -28,7 +28,8 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogTitle: ({ children }: React.PropsWithChildren) => <h1>{children}</h1>,
 }));
 
-vi.mock("@/lib/queries/credits", () => ({
+vi.mock("@/lib/queries/credits", async (original) => ({
+  ...await original<typeof import("@/lib/queries/credits")>(),
   useCreditSummary: () => ({ data: creditState.summary ? { data: creditState.summary } : undefined }),
   useCreditPromotions: () => ({ data: undefined, isPending: false }),
   useCreditFilterOptions: () => ({ data: undefined }),
@@ -37,10 +38,13 @@ vi.mock("@/lib/queries/credits", () => ({
 
 vi.mock("@/lib/queries/payments", () => ({
   useRechargePackages: () => ({ data: undefined, isPending: false }),
-  useCustomRechargeConfig: () => ({ data: undefined, isPending: false }),
+  useCustomRechargeConfig: () => ({ data: { data: {
+    enabled: true, credits_per_cny: 100, min_credits: 100, max_credits: 50_000, quick_credits: [1000, 3000, 5000],
+  } }, isPending: false }),
   useRechargeOrders: rechargeOrdersQuery,
 }));
 vi.mock("@/lib/queries/subscriptions", () => ({
+  useSubscriptionBilling: () => ({ data: { data: { items: [] } }, isPending: false }),
   useMembership: () => ({ data: { data: { active: false } }, isPending: false }),
 }));
 vi.mock("@/components/credits/SubscriptionPanel", () => ({
@@ -48,11 +52,11 @@ vi.mock("@/components/credits/SubscriptionPanel", () => ({
 }));
 
 function renderDialog(
-  paymentAvailable: boolean,
-  initialTab: "benefits" | "orders" | "subscriptions" = "benefits",
+  paymentAvailable: boolean | undefined,
+  initialTab: "benefits" | "orders" | "usage" = "benefits",
 ) {
   return render(
-    <CreditCenterDialog
+    <CreditDetailsDialog
       open
       onOpenChange={vi.fn()}
       initialTab={initialTab}
@@ -61,7 +65,7 @@ function renderDialog(
   );
 }
 
-describe("CreditCenterDialog payment visibility", () => {
+describe("credit dialogs", () => {
   beforeEach(() => {
     creditState.summary = undefined;
     creditState.transactions = [];
@@ -71,52 +75,75 @@ describe("CreditCenterDialog payment visibility", () => {
     subscriptionPanel.mockReturnValue(<div>Subscription catalog and enterprise</div>);
   });
 
-  it("hides all recharge surfaces and skips loading orders when payment is disabled", () => {
-    renderDialog(false);
+  it("keeps purchase options and order requests out of the usage view", () => {
+    renderDialog(true, "usage");
 
     expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.packages" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.custom" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.orders" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "subscriptions.title" })).not.toBeInTheDocument();
-    expect(subscriptionPanel).not.toHaveBeenCalled();
-    expect(screen.getAllByRole("button", { name: "credits.centerModal.tabs.usage" })).not.toHaveLength(0);
-    expect(rechargeOrdersQuery).toHaveBeenCalledWith({ enabled: false });
+    expect(screen.getByRole("button", { name: "credits.centerModal.tabs.orders" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "credits.centerModal.tabs.usage" })).toBeInTheDocument();
+    expect(rechargeOrdersQuery).not.toHaveBeenCalled();
   });
 
-  it("falls back to usage when stale payment return state requests billing history", () => {
+  it("keeps the requested billing tab while payment availability loads", () => {
+    const view = renderDialog(undefined, "orders");
+
+    expect(screen.getByRole("heading", { name: "credits.centerModal.tabs.orders" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("common.loading");
+    expect(rechargeOrdersQuery).not.toHaveBeenCalled();
+
+    view.rerender(<CreditDetailsDialog open onOpenChange={vi.fn()} initialTab="orders" paymentAvailable />);
+    expect(rechargeOrdersQuery).toHaveBeenCalledWith({ enabled: true });
+    expect(screen.getByRole("heading", { name: "credits.centerModal.tabs.orders" })).toBeInTheDocument();
+  });
+
+  it("falls back to usage when payment is disabled and billing history was requested", () => {
     renderDialog(false, "orders");
 
-    expect(
-      screen.getByRole("heading", { name: "credits.centerModal.tabs.usage" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "credits.centerModal.tabs.orders" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "credits.centerModal.tabs.usage" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.orders" })).not.toBeInTheDocument();
+    expect(rechargeOrdersQuery).not.toHaveBeenCalled();
   });
 
-  it("keeps a stale subscription entry hidden and removes an open catalog when visibility changes", () => {
-    const view = renderDialog(false, "subscriptions");
-    expect(screen.getByRole("heading", { name: "credits.centerModal.tabs.usage" })).toBeInTheDocument();
-    expect(subscriptionPanel).not.toHaveBeenCalled();
-
+  it("keeps transaction views out of recharge and hides purchase actions when availability changes", () => {
     const dialog = (paymentAvailable: boolean) => (
-      <CreditCenterDialog open onOpenChange={vi.fn()} initialTab="subscriptions" paymentAvailable={paymentAvailable} />
+      <CreditRechargeDialog open onOpenChange={vi.fn()} initialTab="subscriptions" paymentAvailable={paymentAvailable} />
     );
-    view.rerender(dialog(true));
+    const view = render(dialog(true));
     expect(screen.getByText("Subscription catalog and enterprise")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "credits.centerModal.tabs.packages" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "credits.centerModal.tabs.custom" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.usage" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.orders" })).not.toBeInTheDocument();
+    expect(rechargeOrdersQuery).not.toHaveBeenCalled();
+
     view.rerender(dialog(false));
     expect(screen.queryByText("Subscription catalog and enterprise")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "credits.centerModal.tabs.usage" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "credits.centerModal.tabs.custom" })).not.toBeInTheDocument();
+    expect(screen.getByText("credits.recharge.unavailable")).toBeInTheDocument();
   });
 
-  it("shows recharge and billing history when payment is enabled", () => {
-    renderDialog(true);
+  it("updates the price for valid input and blocks checkout without rounding invalid input", () => {
+    creditState.summary = { balance: 375, scope: "personal" };
+    render(<CreditRechargeDialog open onOpenChange={vi.fn()} paymentAvailable />);
+    const input = screen.getByRole("textbox", { name: "credits.centerModal.customCredits" });
+    const actions = screen.getAllByRole("button", { name: "credits.centerModal.checkoutNext" });
 
-    expect(screen.getAllByRole("button", { name: "credits.centerModal.tabs.packages" })).not.toHaveLength(0);
-    expect(screen.getAllByRole("button", { name: "credits.centerModal.tabs.custom" })).not.toHaveLength(0);
-    expect(screen.getAllByRole("button", { name: "credits.centerModal.tabs.orders" })).not.toHaveLength(0);
-    expect(screen.getAllByRole("button", { name: "subscriptions.title" })).not.toHaveLength(0);
-    expect(rechargeOrdersQuery).toHaveBeenCalledWith({ enabled: true });
+    fireEvent.change(input, { target: { value: "3050" } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue("3050");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    actions.forEach((button) => expect(button).toBeDisabled());
+
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input).toHaveValue("");
+    actions.forEach((button) => expect(button).toBeDisabled());
+
+    fireEvent.change(input, { target: { value: "5000" } });
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(screen.getAllByText(/^[¥￥]50$/)).toHaveLength(2);
+    actions.forEach((button) => expect(button).toBeEnabled());
   });
 
   it.each(["personal", "org_member"])("shows the current %s account balance, not a dormant wallet", (scope) => {

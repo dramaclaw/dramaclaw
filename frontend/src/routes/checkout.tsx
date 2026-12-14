@@ -4,24 +4,24 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   ArrowLeft,
   CircleAlert,
-  Check,
   CreditCard,
   LockKeyhole,
   Clock3,
-  QrCode,
-  ShieldCheck,
-  UserRound,
-  WalletCards,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { CreditSparkIcon } from "@/components/credits/credit-visual";
-import { CheckoutShell } from "@/components/credits/CheckoutShell";
+import {
+  CREDIT_PANEL_CLASS, CREDIT_PRIMARY_ACTION_CLASS, CREDIT_SECONDARY_ACTION_CLASS,
+  CreditDetailRow, CreditSparkIcon, creditPackageTier,
+} from "@/components/credits/credit-visual";
+import {
+  CheckoutAccount, CheckoutPaymentMethods, CheckoutSecurity, CheckoutShell, CheckoutSummary,
+} from "@/components/credits/CheckoutShell";
+import { Button } from "@/components/ui/button";
 import { SubscriptionCheckout } from "@/components/credits/SubscriptionCheckout";
 import { ProductSurfaceUnavailable } from "@/components/product-surface-unavailable";
-import type { SubscriptionDraft } from "@/lib/subscription-checkout";
 import {
   creditOrgOf,
   creditScopeOf,
@@ -42,14 +42,14 @@ import {
   paymentWindowExpired,
 } from "@/lib/payment-return";
 import {
-  CHECKOUT_DRAFT_KEY,
   CHECKOUT_RETURN_KEY,
-  CREDIT_CENTER_TAB_KEY,
+  type RechargeDraft,
   clearPaymentAttempt,
-  OPEN_CREDIT_CENTER_KEY,
   PAYMENT_RETURN_ORDER_ID_KEY,
   PAYMENT_RETURN_ORDER_KEY,
   paymentIdempotencyKey,
+  queueCreditCenterReturn,
+  readCheckoutDraft,
   rememberPaymentOrder,
   safePaymentReturnPath,
 } from "@/lib/payment-navigation";
@@ -60,55 +60,6 @@ import {
 import { surfaceAccess, useProductSurfaces } from "@/lib/queries/product-surfaces";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
-
-type CheckoutDraft =
-  | { kind: "package"; packageId: string }
-  | { kind: "custom"; credits: number }
-  | SubscriptionDraft;
-
-function readCheckoutDraft(): CheckoutDraft | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const value = JSON.parse(
-      sessionStorage.getItem(CHECKOUT_DRAFT_KEY) ?? "null",
-    ) as unknown;
-    if (!value || typeof value !== "object") return null;
-    const draft = value as Record<string, unknown>;
-    if (
-      draft.kind === "subscription" &&
-      typeof draft.planId === "string" &&
-      typeof draft.username === "string" &&
-      typeof draft.planVersion === "number" &&
-      Number.isSafeInteger(draft.planVersion) &&
-      draft.planVersion > 0
-    ) {
-      return {
-        kind: "subscription",
-        planId: draft.planId,
-        planVersion: draft.planVersion,
-        username: draft.username,
-      };
-    }
-    if (draft.kind === "package" && typeof draft.packageId === "string") {
-      return { kind: "package", packageId: draft.packageId };
-    }
-    if (
-      draft.kind === "custom" &&
-      typeof draft.credits === "number" &&
-      Number.isFinite(draft.credits) &&
-      Number.isSafeInteger(draft.credits) &&
-      draft.credits > 0
-    ) {
-      return {
-        kind: "custom",
-        credits: draft.credits,
-      };
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
 
 function money(cents: number, language: string, currency: string): string {
   return new Intl.NumberFormat(language, {
@@ -128,7 +79,7 @@ export function CheckoutPage() {
   const { t } = useTranslation();
   const surfaces = useProductSurfaces();
   const payment = surfaceAccess(surfaces.data, "payment");
-  const draft = useMemo(readCheckoutDraft, []);
+  const draft = useMemo(() => readCheckoutDraft(), []);
   // Check the shared entry setting before mounting either checkout, including
   // drafts saved before the entry was hidden. This is UI visibility, not API auth.
   if (surfaces.isPending || surfaces.isError || payment?.available !== true) {
@@ -166,15 +117,11 @@ export function CheckoutPage() {
   }
   if (draft?.kind === "subscription")
     return <SubscriptionCheckout draft={draft} />;
-  return <RechargeCheckoutPage />;
+  return <RechargeCheckoutPage draft={draft} />;
 }
 
-function RechargeCheckoutPage() {
+function RechargeCheckoutPage({ draft }: { draft: RechargeDraft | null }) {
   const { t, i18n } = useTranslation();
-  const draft = useMemo(() => {
-    const value = readCheckoutDraft();
-    return value?.kind === "subscription" ? null : value;
-  }, []);
   const [paymentMethod, setPaymentMethod] =
     useState<RechargePaymentMethod>("alipay");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -297,8 +244,7 @@ function RechargeCheckoutPage() {
   }, [existingOrder]);
 
   const leaveCheckout = () => {
-    sessionStorage.setItem(OPEN_CREDIT_CENTER_KEY, "1");
-    sessionStorage.setItem(CREDIT_CENTER_TAB_KEY, "packages");
+    queueCreditCenterReturn(draft?.kind === "custom" ? "custom" : "packages");
     window.location.assign(
       safePaymentReturnPath(sessionStorage.getItem(CHECKOUT_RETURN_KEY)),
     );
@@ -371,7 +317,7 @@ function RechargeCheckoutPage() {
     (draft?.kind === "custom" && customRechargeQuery.isPending)
   ) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-[#0b0d11] text-sm text-white/45">
+      <main className="flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
         {t("checkout.loading")}
       </main>
     );
@@ -383,232 +329,103 @@ function RechargeCheckoutPage() {
     (draft.kind === "package" ? !packageItem : !customReady)
   ) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-[#0b0d11] px-4 text-white">
-        <section className="w-full max-w-md rounded-lg border border-white/10 bg-white/[0.035] p-6 text-center">
+      <main className="flex min-h-dvh items-center justify-center bg-background px-4 text-foreground">
+        <section className={cn(CREDIT_PANEL_CLASS, "w-full max-w-md p-6 text-center")}>
           <h1 className="text-lg font-semibold">
             {t("checkout.invalidTitle")}
           </h1>
-          <p className="mt-2 text-sm text-white/45">
+          <p className="mt-2 text-sm text-muted-foreground">
             {t(
               subjectMatches
                 ? "checkout.invalidDescription"
                 : "checkout.subjectMismatch",
             )}
           </p>
-          <button
-            type="button"
-            onClick={leaveCheckout}
-            className="mt-6 h-10 rounded-md bg-white px-5 text-sm font-semibold text-black"
-          >
+          <Button onClick={leaveCheckout} className={cn(CREDIT_PRIMARY_ACTION_CLASS, "mt-6")}>
             {t("credits.back")}
-          </button>
+          </Button>
         </section>
       </main>
     );
   }
 
+  const tier = creditPackageTier(packageItem?.package_group_id, packageItem?.name);
+  const name = tier
+    ? t(`credits.centerModal.packageTiers.${tier}.title`)
+    : packageItem?.name ?? t("checkout.customRecharge");
+  const retryQuote = quoteQuery.isError && selectedPaymentMethod === "dodo";
+
   return (
     <CheckoutShell
       onLeave={leaveCheckout}
       summary={
-        <>
-          <div className="text-xs text-white/38">{t("checkout.amountDue")}</div>
-          <div className="mt-2 text-4xl font-semibold tabular-nums">
-            {amountCents === undefined
-              ? "—"
-              : money(amountCents, language, currency)}
-          </div>
-          {quoteQuery.isError && selectedPaymentMethod === "dodo" ? (
-            <button
-              type="button"
-              onClick={() => void quoteQuery.refetch()}
-              className="mt-3 text-sm text-primary"
-            >
-              {t("checkout.retryQuote")}
-            </button>
-          ) : null}
-          {currency === "USD" ? (
-            <p className="mt-3 text-sm text-white/55">
-              {t("checkout.dodoTax")}
-            </p>
-          ) : null}
-
-          <div className="mt-10">
-            <h1 className="text-base font-semibold">
-              {t("checkout.orderSummary")}
-            </h1>
-            <div className="mt-4 rounded-lg border border-white/10 bg-black/15 p-5">
-              <div className="flex items-start justify-between gap-5">
-                <div>
-                  <div className="font-medium">
-                    {draft.kind === "package"
-                      ? packageItem?.name
-                      : t("checkout.customRecharge")}
-                  </div>
-                  <div className="mt-1 text-xs text-white/42">
-                    {t("checkout.quantity", { count: 1 })}
-                  </div>
-                </div>
-                <span className="font-medium tabular-nums">
-                  {amountCents === undefined
-                    ? "—"
-                    : money(amountCents, language, currency)}
-                </span>
-              </div>
-              <dl className="mt-5 space-y-3 border-t border-white/8 pt-4 text-sm">
-                {draft.kind === "package" ? (
-                  <>
-                    <div className="flex justify-between">
-                      <dt className="text-white/42">
-                        {t("credits.centerModal.baseCredits")}
-                      </dt>
-                      <dd className="tabular-nums">
-                        {number(packageItem?.base_credits ?? 0, language)}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-white/42">
-                        {t("credits.centerModal.giftCredits")}
-                      </dt>
-                      <dd className="tabular-nums text-primary">
-                        +{number(packageItem?.gift_credits ?? 0, language)}
-                      </dd>
-                    </div>
-                  </>
-                ) : null}
-                <div className="flex justify-between font-medium">
-                  <dt>{t("credits.centerModal.totalCredits")}</dt>
-                  <dd className="flex items-center gap-1.5 tabular-nums">
-                    <CreditSparkIcon className="size-4" />
-                    {number(credits, language)}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          </div>
-        </>
+        <CheckoutSummary name={name} amountLabel={t("checkout.amountDue")}
+          amount={amountCents === undefined ? "—" : money(amountCents, language, currency)}
+          notes={retryQuote || currency === "USD" ? (
+            <>
+              {currency === "USD" && <p>{t("checkout.dodoTax")}</p>}
+              {retryQuote && (
+                <Button variant="ghost" className={CREDIT_SECONDARY_ACTION_CLASS}
+                  onClick={() => void quoteQuery.refetch()}>
+                  {t("checkout.retryQuote")}
+                </Button>
+              )}
+            </>
+          ) : undefined}>
+          <CreditDetailRow label={t("credits.centerModal.totalCredits")}>
+            <span className="inline-flex items-center gap-1.5 text-base font-semibold">
+              <CreditSparkIcon className="size-4" />
+              {number(credits, language)}
+            </span>
+          </CreditDetailRow>
+          {packageItem && (
+            <>
+              <CreditDetailRow label={t("credits.centerModal.baseCredits")}>
+                {number(packageItem.base_credits, language)}
+              </CreditDetailRow>
+              <CreditDetailRow label={t("credits.centerModal.giftCredits")}>
+                +{number(packageItem.gift_credits, language)}
+              </CreditDetailRow>
+            </>
+          )}
+        </CheckoutSummary>
       }
     >
-      <header>
-        <div className="text-xs text-white/38">
-          {t("checkout.rechargeSubject")}
-        </div>
-        <div className="mt-2 flex items-center gap-3 rounded-lg border border-white/10 bg-white/[0.035] p-4">
-          <span className="flex size-10 items-center justify-center rounded-md bg-white/[0.06] text-white/70">
-            <UserRound className="size-5" />
+      <CheckoutAccount title={t("checkout.rechargeSubject")} name={username ?? t("checkout.account")}
+        description={t(isOrgScope ? "checkout.orgCredits" : "checkout.personalCredits", {
+          organization: targetOrganizationName,
+        })} />
+      <CheckoutPaymentMethods methods={availablePaymentMethods} selected={effectivePaymentMethod}
+        disabled={Boolean(existingOrder)} onSelect={setPaymentMethod}
+        label={(method) => t(`credits.recharge.methods.${method}`)} />
+
+      {existingOrder && (
+        <div className={cn("mt-3 flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm",
+          paymentClosed || paymentExpired ? "bg-foreground/5"
+            : paymentFailed ? "bg-destructive/10" : "bg-warning/10")}>
+          {paymentPending ? (
+            <Clock3 className="size-4 shrink-0 text-warning" aria-hidden="true" />
+          ) : (
+            <CircleAlert className={cn("size-4 shrink-0", paymentFailed && "text-destructive")} aria-hidden="true" />
+          )}
+          <span>
+            {paymentClosed ? t("checkout.paymentClosed")
+              : paymentFailed ? t("checkout.paymentFailed")
+                : paymentExpired ? t("checkout.paymentClosing")
+                  : t("checkout.paymentPending", {
+                    time: paymentTimeRemaining(existingOrder.expires_at, nowMs),
+                  })}
           </span>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium">{username}</div>
-            <div className="mt-1 text-xs text-white/40">
-              {t(
-                isOrgScope ? "checkout.orgCredits" : "checkout.personalCredits",
-                {
-                  organization: targetOrganizationName,
-                },
-              )}
-            </div>
-          </div>
-          <Check className="ml-auto size-4 text-success" />
         </div>
-      </header>
+      )}
 
-      <div className="mt-8">
-        <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold">
-            {t("checkout.paymentMethod")}
-          </h2>
-          <ShieldCheck className="size-4 text-success" />
-        </div>
-        <p className="mt-1 text-xs text-white/38">
-          {t("checkout.securePayment")}
-        </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {availablePaymentMethods.map((method) => (
-            <button
-              key={method}
-              type="button"
-              aria-pressed={effectivePaymentMethod === method}
-              disabled={Boolean(existingOrder)}
-              onClick={() => setPaymentMethod(method)}
-              className={cn(
-                "flex h-16 items-center gap-3 rounded-lg border px-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-65",
-                effectivePaymentMethod === method
-                  ? "border-primary/65 bg-primary/[0.08] ring-1 ring-inset ring-primary/15"
-                  : "border-white/10 bg-white/[0.025] hover:border-white/22",
-              )}
-            >
-              <span
-                className={cn(
-                  "flex size-9 items-center justify-center rounded-md",
-                  method === "alipay"
-                    ? "bg-[#1677ff] text-white"
-                    : "bg-[#07c160] text-white",
-                )}
-              >
-                {method === "dodo" ? (
-                  <CreditCard className="size-4" />
-                ) : method === "alipay" ? (
-                  <WalletCards className="size-4" />
-                ) : (
-                  <QrCode className="size-4" />
-                )}
-              </span>
-              <span className="text-sm font-medium">
-                {t(`credits.recharge.methods.${method}`)}
-              </span>
-              <span
-                className={cn(
-                  "ml-auto size-4 rounded-full border",
-                  effectivePaymentMethod === method
-                    ? "border-[5px] border-primary"
-                    : "border-white/25",
-                )}
-              />
-            </button>
-          ))}
-        </div>
-        {existingOrder ? (
-          <div
-            className={cn(
-              "mt-3 flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm",
-              paymentClosed || paymentExpired
-                ? "border-white/10 bg-white/[0.04] text-white/58"
-                : paymentFailed
-                  ? "border-destructive/25 bg-destructive/10 text-destructive"
-                  : "border-warning/25 bg-warning/10 text-warning",
-            )}
-          >
-            {paymentPending ? (
-              <Clock3 className="size-4" />
-            ) : (
-              <CircleAlert className="size-4" />
-            )}
-            <span>
-              {paymentClosed
-                ? t("checkout.paymentClosed")
-                : paymentFailed
-                  ? t("checkout.paymentFailed")
-                  : paymentExpired
-                    ? t("checkout.paymentClosing")
-                    : t("checkout.paymentPending", {
-                        time: paymentTimeRemaining(
-                          existingOrder.expires_at,
-                          nowMs,
-                        ),
-                      })}
-            </span>
-          </div>
-        ) : null}
-      </div>
-
-      <button
-        type="button"
+      <Button
         disabled={creating || !quoteReady}
         onClick={handlePrimaryAction}
-        className="mt-8 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-wait disabled:opacity-55"
+        className={cn(CREDIT_PRIMARY_ACTION_CLASS, "mt-6 w-full")}
       >
         {creating ? (
-          <CreditCard className="size-4 animate-pulse" />
+          <CreditCard className="size-4 motion-safe:animate-pulse" />
         ) : (
           <LockKeyhole className="size-4" />
         )}
@@ -619,11 +436,8 @@ function RechargeCheckoutPage() {
             : existingOrder
               ? t("checkout.viewResult")
               : t("checkout.continue")}
-      </button>
-      <div className="mt-5 flex items-center justify-center gap-2 text-xs text-white/30">
-        <ShieldCheck className="size-3.5" />
-        {t("checkout.footerSecurity")}
-      </div>
+      </Button>
+      <CheckoutSecurity />
     </CheckoutShell>
   );
 }

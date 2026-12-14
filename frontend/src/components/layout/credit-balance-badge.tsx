@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Sparkles } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { CREDIT_VALUE_CLASS, CreditSparkIcon } from "@/components/credits/credit-visual";
+import { CREDIT_PANEL_CLASS, CREDIT_VALUE_CLASS, CreditSparkIcon } from "@/components/credits/credit-visual";
+import promotionStyles from "@/components/credits/CreditPromotionCard.module.css";
+import interactionStyles from "@/components/credits/CreditInteraction.module.css";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useCreditSummary } from "@/lib/queries/credits";
 import { isCeRuntime } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 
-import { CreditCenterDialog, type CreditCenterTab } from "@/components/credits/CreditCenterDialog";
+import { CreditDetailsDialog, CreditRechargeDialog, type CreditDetailsTab, type CreditRechargeTab } from "@/components/credits/CreditCenterDialog";
 import { surfaceAccess, useProductSurfaces } from "@/lib/queries/product-surfaces";
-import { CREDIT_CENTER_TAB_KEY, OPEN_CREDIT_CENTER_KEY } from "@/lib/payment-navigation";
+import { consumeCreditCenterReturn, type CheckoutDraft } from "@/lib/payment-navigation";
 
 import entryStyles from "./header-entry.module.css";
+
+type CreditDestination =
+  | { kind: "recharge"; tab: CreditRechargeTab; draft?: CheckoutDraft }
+  | { kind: "details"; tab: CreditDetailsTab; billNumber?: string | null };
 
 function formatFullCredits(value: number, language: string): string {
   return new Intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value);
@@ -27,14 +33,17 @@ export function CreditBalanceBadge() {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const [centerOpen, setCenterOpen] = useState(false);
-  const [centerTab, setCenterTab] = useState<CreditCenterTab>("subscriptions");
+  const [destination, setDestination] = useState<CreditDestination | null>(null);
+  const badgeRef = useRef<HTMLButtonElement>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinnedRef = useRef(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const username = useAuthStore((s) => s.username);
   const summaryQuery = useCreditSummary(Boolean(username) && !ce);
   const productSurfaces = useProductSurfaces(Boolean(username) && !ce);
-  const paymentAvailable = surfaceAccess(productSurfaces.data, "payment")?.available ?? false;
+  const paymentAvailable = productSurfaces.isPending
+    ? undefined
+    : surfaceAccess(productSurfaces.data, "payment")?.available ?? false;
   const summary = summaryQuery.data?.data;
   // Auth may describe a different wallet; never use it as a loading fallback.
   const balance = summary?.balance;
@@ -51,13 +60,12 @@ export function CreditBalanceBadge() {
   );
 
   useEffect(() => {
-    if (sessionStorage.getItem(OPEN_CREDIT_CENTER_KEY) !== "1") return;
-    const requestedTab = sessionStorage.getItem(CREDIT_CENTER_TAB_KEY);
-    sessionStorage.removeItem(OPEN_CREDIT_CENTER_KEY);
-    sessionStorage.removeItem(CREDIT_CENTER_TAB_KEY);
-    if (requestedTab === "orders") setCenterTab("orders");
+    if (ce || !username) return;
+    const requested = consumeCreditCenterReturn();
+    if (!requested) return;
+    setDestination(requested);
     setCenterOpen(true);
-  }, []);
+  }, [ce, username]);
 
   if (ce || !username) return null;
 
@@ -93,14 +101,24 @@ export function CreditBalanceBadge() {
     }, 180);
   };
 
-  const openCredits = (tab: CreditCenterTab) => {
+  const openCredits = (nextDestination: CreditDestination) => {
     if (openTimerRef.current) clearTimeout(openTimerRef.current);
     openTimerRef.current = null;
     pinnedRef.current = false;
     cancelScheduledClose();
     setOpen(false);
-    setCenterTab(tab);
+    setDestination(nextDestination);
     setCenterOpen(true);
+  };
+
+  const creditDialog = {
+    open: centerOpen,
+    onOpenChange: setCenterOpen,
+    onOpenChangeComplete: (nextOpen: boolean) => {
+      if (!nextOpen) setDestination(null);
+    },
+    paymentAvailable,
+    returnFocus: badgeRef,
   };
 
   return (
@@ -120,6 +138,7 @@ export function CreditBalanceBadge() {
         <PopoverTrigger
           render={
             <button
+              ref={badgeRef}
               type="button"
               className={`${entryStyles.trigger} group/credits ml-1 flex h-9 min-w-0 items-center gap-1 rounded-md px-1 text-sm font-medium text-muted-foreground outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:shadow-none`}
               aria-label={t("credits.openPanel")}
@@ -153,23 +172,23 @@ export function CreditBalanceBadge() {
           <div className="px-4 pb-2.5 pt-3.5">
             <div className="flex items-center justify-between">
               <div className="text-xs font-semibold">{t("credits.availableBalance")}</div>
-              <div className="flex items-center gap-3">
+              <div className="-my-1 flex items-center gap-3 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => openCredits({ kind: "details", tab: "usage" })}
+                  className="h-6 text-white/65 outline-none transition-colors hover:text-white focus:outline-none focus:shadow-none focus:ring-0 focus-visible:outline-none focus-visible:shadow-none focus-visible:ring-0"
+                >
+                  {t("credits.details")}
+                </button>
                 {paymentAvailable ? (
                   <button
                     type="button"
-                    onClick={() => openCredits("custom")}
-                    className="text-xs font-medium text-primary outline-none transition-colors hover:text-primary/80 focus:outline-none focus:shadow-none focus:ring-0 focus-visible:outline-none focus-visible:shadow-none focus-visible:ring-0"
+                    onClick={() => openCredits({ kind: "recharge", tab: "custom" })}
+                    className="h-6 rounded-[6px] bg-primary/15 px-2 text-[color:color-mix(in_oklab,var(--primary)_82%,white)] transition-colors hover:bg-primary/25 active:bg-primary/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
                     {t("credits.centerModal.tabs.custom")}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={() => openCredits("usage")}
-                  className="text-xs font-medium text-white/65 outline-none transition-colors hover:text-white focus:outline-none focus:shadow-none focus:ring-0 focus-visible:outline-none focus-visible:shadow-none focus-visible:ring-0"
-                >
-                  {t("credits.details")}
-                </button>
               </div>
             </div>
             <div className="mt-3 flex items-center gap-1.5">
@@ -186,7 +205,8 @@ export function CreditBalanceBadge() {
               ["spent", summary?.spent],
               ["refunded", summary?.refunded],
             ].map(([key, value]) => (
-              <div key={String(key)} className="rounded-sm bg-white/[0.075] px-3 py-2.5">
+              <div key={String(key)} className={cn(interactionStyles.subtleHover,
+                "rounded-sm bg-white/[0.075] px-3 py-2.5")}>
                 <div className="text-[10px] font-medium text-white/58">{t(`credits.${key}`)}</div>
                 <div className="mt-1 text-sm font-semibold tabular-nums text-white/95">
                   {typeof value === "number" ? formatFullCredits(value, language) : "--"}
@@ -196,26 +216,34 @@ export function CreditBalanceBadge() {
           </div>
 
           {summary && summary.promotion_count > 0 ? (
-            <button
-              type="button"
-              onClick={() => openCredits("benefits")}
-              className={`${entryStyles.actionHover} flex w-full items-center gap-3 border-t border-white/8 px-4 py-3 text-left`}
-            >
-              <span className="flex size-8 items-center justify-center rounded-lg bg-amber-400/12 text-amber-300">
-                <Sparkles className="size-4" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">{t("credits.promotions")}</span>
-                <span className="block text-xs text-white/45">
-                  {t("credits.promotionCount", { count: summary.promotion_count })}
+            <div className="px-4 pb-4">
+              <button
+                type="button"
+                onClick={() => openCredits({ kind: "details", tab: "benefits" })}
+                className={cn(
+                  CREDIT_PANEL_CLASS, promotionStyles.entryCard, interactionStyles.subtleHover,
+                  "flex min-h-18 w-full items-center justify-between gap-2 rounded-sm px-3 py-2.5 text-left text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                )}
+              >
+                <span className="min-w-0 max-w-[65%] break-words">
+                  <span className="block text-sm font-semibold">{t("credits.promotions")}</span>
+                  <span className="mt-0.5 block text-xs leading-4 text-white/75">
+                    {t("credits.promotionCount", { count: summary.promotion_count })}
+                  </span>
                 </span>
-              </span>
-              <ChevronRight className="size-4 text-white/35" />
-            </button>
+                <ChevronRight className="size-4 shrink-0 text-white/75" aria-hidden="true" />
+              </button>
+            </div>
           ) : null}
         </PopoverContent>
       </Popover>
-      {centerOpen ? <CreditCenterDialog open={centerOpen} onOpenChange={setCenterOpen} initialTab={centerTab} paymentAvailable={paymentAvailable} /> : null}
+      {destination?.kind === "details" ? (
+        <CreditDetailsDialog {...creditDialog} initialTab={destination.tab}
+          billNumber={destination.billNumber} />
+      ) : destination?.kind === "recharge" ? (
+        <CreditRechargeDialog {...creditDialog} initialTab={destination.tab} draft={destination.draft}
+          onViewOrders={() => openCredits({ kind: "details", tab: "orders" })} />
+      ) : null}
     </>
   );
 }

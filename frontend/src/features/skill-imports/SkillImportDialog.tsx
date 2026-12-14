@@ -17,7 +17,7 @@ const hasCurrentReport = (item: SkillImportItem | null) => typeof item?.current_
 
 const canReview = (item: SkillImportItem) => Boolean(item.bundle) && ['ready', 'needs_review', 'installed'].includes(item.status);
 
-export function SkillImportDialog({ open, onOpenChange, project, taskId }: { open: boolean; onOpenChange: (open: boolean) => void; project: string; taskId?: string }) {
+export function SkillImportDialog({ open, onOpenChange, project, taskId, className }: { className?: string; open: boolean; onOpenChange: (open: boolean) => void; project: string; taskId?: string }) {
   const { t } = useTranslation();
   const tr = (key: string, defaultValue: string) => t(`skillImport.${key}`, { defaultValue });
   const client = useQueryClient();
@@ -84,7 +84,7 @@ export function SkillImportDialog({ open, onOpenChange, project, taskId }: { ope
     <DialogContent
       overlayClassName="z-[70] bg-black/60 supports-backdrop-filter:backdrop-blur-sm"
       closeButtonClassName="top-5 right-5"
-      className={`z-[71] flex max-h-[85vh] flex-col gap-0 overflow-hidden border border-border bg-card p-0 shadow-2xl ${project ? 'sm:max-w-3xl' : 'sm:max-w-md'}`}
+      className={`z-[71] flex max-h-[85vh] flex-col gap-0 overflow-hidden border border-border bg-card p-0 shadow-2xl ${project ? 'sm:max-w-3xl' : 'sm:max-w-md'} ${className ?? ''}`}
     >
       <DialogHeader className="gap-3 border-b border-border px-6 py-5 pr-14">
         <DialogTitle className="flex items-center gap-2.5 text-base">

@@ -89,7 +89,7 @@ it("reads released purchase access and lets the next catalog selection proceed",
     http.get(endpoint, () => HttpResponse.json({ ok: true, data: { items: [{ subscription_id: "old-attempt", purchase_blocked: blocked }] } })),
   );
   mount();
-  const action = await screen.findByRole("button", { name: "subscriptions.subscribe" });
+  const action = await screen.findByRole("button", { name: "subscriptions.catalogCheckout" });
   await waitFor(() => expect(action).toBeEnabled());
   fireEvent.click(action);
   expect(await screen.findByText("subscriptionCheckout.existing")).toBeInTheDocument();

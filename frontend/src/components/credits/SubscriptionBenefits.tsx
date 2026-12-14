@@ -5,6 +5,13 @@ import { useTranslation } from "react-i18next";
 import { CalendarDays, CreditCard, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { cn } from "@/lib/utils";
+import { CREDIT_PANEL_CLASS } from "./credit-visual";
+import { CreditDetailsState, CreditRecordStatus } from "./CreditDetailsUI";
+import {
   useCancelSubscription,
   useMembership,
   useSubscription,
@@ -21,7 +28,12 @@ export function SubscriptionBenefits({ enabled }: { enabled: boolean }) {
   const current = membership.data?.data;
   if (!enabled) return null;
   if (membership.isError || subscriptions.isError) {
-    return <p role="alert" className="text-sm text-destructive">{t("subscriptions.loadError")}</p>;
+    return <div className={CREDIT_PANEL_CLASS}>
+      <CreditDetailsState text={t("subscriptions.loadError")} onRetry={() => {
+        void membership.refetch();
+        void subscriptions.refetch();
+      }} />
+    </div>;
   }
   if (!current?.active) return null;
   const subscription = subscriptions.data?.data.items.find(
@@ -42,57 +54,75 @@ export function SubscriptionBenefits({ enabled }: { enabled: boolean }) {
       ? t("subscriptions.automaticRenewalDisabled")
       : t("subscriptions.automaticRenewalCancelling");
   return (
-    <article className="w-full overflow-hidden rounded-lg border border-border bg-muted/30">
-      <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:p-6">
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-            <Sparkles className="size-5" aria-hidden="true" />
+    <article className={cn(CREDIT_PANEL_CLASS, "@container/membership p-4 sm:p-5")}>
+      <div className="grid min-w-0 items-center gap-x-6 gap-y-4 @[480px]/membership:grid-cols-[minmax(0,1fr)_auto] @[860px]/membership:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-[8px] bg-primary/15 text-primary">
+            <Sparkles className="size-4" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-sm text-muted-foreground">{t("subscriptions.currentPlan")}</p>
-            <h3 className="mt-1 break-words text-lg font-semibold text-foreground">{current.name}</h3>
-            <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-              <span className={current.auto_renew ? "size-1.5 shrink-0 rounded-full bg-primary" : "size-1.5 shrink-0 rounded-full bg-muted-foreground"} aria-hidden="true" />
-              {renewalLabel}
-            </p>
-          </div>
-        </div>
-        {current.auto_renew && subscription?.auto_renew && (
-          <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>{t("subscriptions.cancel")}</Button>
-        )}
-      </div>
-      <dl className="grid gap-4 border-t border-border px-5 py-4 sm:grid-cols-2 sm:px-6">
-        <div className="flex min-w-0 items-start gap-3">
-          <CalendarDays className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div className="min-w-0">
-            <dt className="text-sm text-muted-foreground">{t("subscriptions.paidUntil")}</dt>
-            <dd className="mt-1 break-words text-sm font-medium tabular-nums text-foreground">{date}</dd>
-          </div>
-        </div>
-        {price && (
-          <div className="flex min-w-0 items-start gap-3">
-            <CreditCard className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <div className="min-w-0">
-              <dt className="text-sm text-muted-foreground">{t("subscriptions.periodPaymentLabel")}</dt>
-              <dd className="mt-1 text-sm font-medium tabular-nums text-foreground">{price}</dd>
+            <p className="text-xs text-muted-foreground">{t("subscriptions.currentPlan")}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <h3 className="min-w-0 break-words text-lg font-semibold">{current.name}</h3>
+              <CreditRecordStatus tone={current.auto_renew ? "success" : "neutral"}>{renewalLabel}</CreditRecordStatus>
             </div>
           </div>
-        )}
-      </dl>
-      {!subscriptions.isPending && !subscription && (
-        <p role="alert" className="px-5 pb-4 text-sm text-destructive sm:px-6">{t("subscriptions.loadError")}</p>
-      )}
-      {confirm && subscription && (
-        <div role="alert" className="mx-5 mb-5 space-y-3 rounded-lg border border-border bg-background p-4 sm:mx-6 sm:mb-6">
-          <p className="text-sm">{t("subscriptions.cancelExplain")}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={cancel.isPending} onClick={() => cancel.mutate(subscription.subscription_id, {
-              onSuccess: () => setConfirm(false),
-            })}>{t("subscriptions.confirmCancel")}</Button>
-            <Button variant="ghost" onClick={() => setConfirm(false)}>{t("subscriptions.keep")}</Button>
-          </div>
-          {cancel.isError && <p className="text-sm text-destructive">{t("subscriptions.cancelUnconfirmed")}</p>}
         </div>
+        <dl className={cn(
+          "grid min-w-0 gap-3 @[480px]/membership:col-span-2 @[860px]/membership:col-span-1 @[860px]/membership:col-start-2 @[860px]/membership:row-start-1",
+          price && "@[300px]/membership:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]",
+        )}>
+          <div className="flex min-w-0 items-start gap-2.5">
+            <CalendarDays className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{t("subscriptions.paidUntil")}</dt>
+              <dd className="mt-1 break-words text-sm font-medium tabular-nums">{date}</dd>
+            </div>
+          </div>
+          {price && (
+            <div className="flex min-w-0 items-start gap-2.5">
+              <CreditCard className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{t("subscriptions.periodPaymentLabel")}</dt>
+                <dd className="mt-1 text-sm font-medium tabular-nums">{price}</dd>
+              </div>
+            </div>
+          )}
+        </dl>
+        {current.auto_renew && subscription?.auto_renew && (
+          <AlertDialog open={confirm} onOpenChange={(open) => {
+            if (!cancel.isPending) {
+              if (!open) cancel.reset();
+              setConfirm(open);
+            }
+          }}>
+            <AlertDialogTrigger render={
+              <Button variant="ghost"
+                className="h-auto min-h-8 w-fit justify-self-start whitespace-normal rounded-[8px] border-border px-3 py-1.5 text-left text-muted-foreground @[480px]/membership:col-start-2 @[480px]/membership:row-start-1 @[480px]/membership:justify-self-end @[860px]/membership:col-start-3" />
+            }>
+              {t("subscriptions.cancel")}
+            </AlertDialogTrigger>
+            <AlertDialogContent size="sm" className="bg-[var(--ui-surface-modal)] backdrop-blur-none">
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t("subscriptions.cancel")}</AlertDialogTitle>
+                <AlertDialogDescription>{t("subscriptions.cancelExplain")}</AlertDialogDescription>
+              </AlertDialogHeader>
+              {cancel.isError && <p role="alert" className="mt-3 text-sm text-destructive">{t("subscriptions.cancelUnconfirmed")}</p>}
+              <AlertDialogFooter>
+                <Button variant="ghost" disabled={cancel.isPending} onClick={() => {
+                  cancel.reset();
+                  setConfirm(false);
+                }}>{t("subscriptions.keep")}</Button>
+                <Button variant="destructive" disabled={cancel.isPending} onClick={() => cancel.mutate(subscription.subscription_id, {
+                  onSuccess: () => setConfirm(false),
+                })}>{t("subscriptions.confirmCancel")}</Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+      </div>
+      {!subscriptions.isPending && !subscription && (
+        <p role="alert" className="mt-3 text-sm text-destructive">{t("subscriptions.loadError")}</p>
       )}
     </article>
   );

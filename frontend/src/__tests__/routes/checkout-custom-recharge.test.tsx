@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CHECKOUT_DRAFT_KEY, PAYMENT_ATTEMPT_KEY } from "@/lib/payment-navigation";
+import { CHECKOUT_DRAFT_KEY, CHECKOUT_RETURN_KEY, PAYMENT_ATTEMPT_KEY, consumeCreditCenterReturn } from "@/lib/payment-navigation";
 import type { RechargePackage } from "@/lib/queries/payments";
 import { CheckoutPage } from "@/routes/checkout";
 
@@ -75,6 +75,23 @@ describe("custom recharge checkout identity", () => {
       order: { order_id: "order-a", merchant_order_no: "DC-A" },
       checkout: { action: "https://epay.example/submit.php", method: "POST", fields: {} },
     } });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("returns to the original page and restores the custom credit amount when leaving checkout", () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    sessionStorage.setItem(CHECKOUT_RETURN_KEY, "/projects?view=recent");
+    render(<CheckoutPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "checkout.back" }));
+    fireEvent.click(screen.getByRole("button", { name: "checkout.leave" }));
+
+    expect(assign).toHaveBeenCalledWith("/projects?view=recent");
+    expect(consumeCreditCenterReturn()).toEqual({
+      kind: "recharge", tab: "custom", draft: { kind: "custom", credits: 3000 },
+    });
+    expect(state.createCustom).not.toHaveBeenCalled();
   });
 
   it.each(["org_member", "personal"])("submits %s custom recharge using current configuration", async (scope) => {

@@ -494,6 +494,7 @@
       "changeAvatar": "Change avatar",
       "changePassword": "Change password",
       "setPassword": "Set password",
+      "languageImmediate": "Changes apply immediately.",
       "selectLanguage": "Select language",
       "languageChinese": "中文",
       "languageEnglish": "English",
@@ -510,6 +511,8 @@
       "avatarDialog": {
         "title": "Change avatar",
         "description": "Choose an image for your avatar. A clear square image works best.",
+        "currentImage": "Current avatar",
+        "pendingPreview": "Unsaved preview",
         "previewHint": "Currently using the account initial avatar",
         "choose": "Choose image",
         "replace": "Replace image",
@@ -573,6 +576,10 @@
     }
   },
   "notifications": {
+    "announcements": "Announcements",
+    "highlights": "Release highlights",
+    "currentVersion": "Current version {{version}}",
+    "noHighlights": "No release highlights",
     "title": "Announcement Center",
     "close": "Close announcement center",
     "empty": "No announcements",
@@ -1745,6 +1752,9 @@
     "promotionalPrice": "Promotional price",
     "empty": "No credit activity",
     "summaryLoadFailed": "Credit summary is temporarily unavailable",
+    "transactionHistory": "Credit transactions",
+    "clearFilters": "Clear filters",
+    "promotionsLoadFailed": "Could not load promotions",
     "transactionsLoadFailed": "Credit activity is temporarily unavailable",
     "retry": "Retry",
     "filtering": "Filtering…",
@@ -1882,18 +1892,22 @@
       "packageTiers": {
         "choose": "Choose a {{tier}} purchase option",
         "starter": {
+          "title": "Starter Pack",
           "description": "For your first AI creation projects",
           "note": "Limited to one purchase per account"
         },
         "pro": {
+          "title": "Advanced Pack",
           "description": "For ongoing creation and short-form projects",
           "note": "From experiments to consistent production"
         },
         "plus": {
+          "title": "Team Pack",
           "description": "For teams and collaborative workflows",
           "note": "Built for team-based project production"
         },
         "max": {
+          "title": "Flagship Pack",
           "description": "For high-volume production and delivery",
           "note": "Built for serialized production at scale"
         }
@@ -1912,6 +1926,14 @@
         }
       },
       "chooseCredits": "Choose credit amount",
+      "quickAmounts": "Quick amounts",
+      "amountRange": "{{min}}–{{max}} credits in steps of {{step}}",
+      "invalidAmount": "Enter a credit amount between {{min}} and {{max}} in steps of {{step}}.",
+      "checkoutNext": "Continue to checkout",
+      "customLoadError": "Could not load recharge settings.",
+      "accountLoadError": "Could not verify the destination account.",
+      "packageLoadError": "Could not load credit packages.",
+      "packageChanged": "This option is no longer available. Choose another.",
       "customCredits": "Credit amount",
       "orderSummary": "Recharge summary",
       "exchangeRate": "Current exchange rate",
@@ -1962,7 +1984,6 @@
     "amountDue": "Total due",
     "orderSummary": "Order summary",
     "customRecharge": "Custom credit recharge",
-    "quantity": "Quantity {{count}}",
     "rechargeSubject": "Credit destination",
     "personalCredits": "Recharge personal credits",
     "orgCredits": "{{organization}} · Member credit account",
@@ -1976,7 +1997,6 @@
     "viewResult": "View payment result",
     "restart": "Choose another recharge",
     "creating": "Creating payment session…",
-    "footerSecurity": "Server notifications are the source of truth for payment status",
     "customPending": "Custom recharge is waiting for backend support",
     "leaveTitle": "Leave checkout or continue?",
     "leaveDescription": "You will return to the credit center and your current selection will be preserved.",
@@ -1986,7 +2006,6 @@
     "retryQuote": "Refresh quote"
   },
   "paymentReturn": {
-    "back": "Back to DramaClaw",
     "returnButton": "Back to DramaClaw",
     "orderNumber": "Merchant order number",
     "retry": "Check again",
@@ -8098,14 +8117,25 @@
       }
     },
     "freezoneCatalog": {
+      "viewRawJson": "View raw JSON",
+      "projectRequiredHint": "Open a project first",
+      "selectedItemsCount": "{{count}} selected",
+      "singleExportHint": "One Skill per export",
+      "selectedExportHint": "Export selected items",
+      "resultsExportHint": "Export current results",
+      "noMatches": "No matches",
+      "noMatchesHint": "Try another search term.",
+      "selectItem": "Select {{title}}",
+      "savingEditor": "Saving…",
+      "requiredEditorFields": "Complete the required fields.",
       "skills": {
         "description": "Manage skills the Agent can use directly."
       },
       "recipes": {
         "description": "Maintain the underlying Recipes that Skills can call, usually for debugging or built-in capability management."
       },
-      "searchSkills": "Search Skill (ID, description, input/output)",
-      "searchRecipes": "Search Recipe (ID, name, type)",
+      "searchSkills": "Search Skills by name, ID, description, or tag",
+      "searchRecipes": "Search Recipes by name, ID, description, or tag",
       "emptySkills": "No Freezone Skills yet",
       "emptyRecipes": "No Freezone Recipes yet",
       "emptyDescription": "No configuration items yet. Freezone configs can be created, imported, and managed here.",
@@ -8124,7 +8154,7 @@
       "editItem": "Edit {{id}}",
       "deleteItem": "Delete {{id}}",
       "refresh": "Refresh",
-      "advancedManagement": "Advanced",
+      "advancedManagement": "Manage Recipes",
       "backToSkills": "Back to Skills",
       "import": "Import",
       "export": "Export",
@@ -8170,7 +8200,6 @@
       "customized": "Customized",
       "skillsCount": "{{count}} item(s)",
       "recipesCount": "{{count}} item(s)",
-      "selectionCount": "{{selectedCount}} / {{count}} selected",
       "deleteSkillDialog": {
         "title": "Delete Skill",
         "description": "Delete \"{{id}}\"?",
@@ -8185,9 +8214,11 @@
       "recipesPendingTitle": "Recipe settings entry reserved",
       "recipesPendingDescription": "The backend does not expose a Freezone Recipe catalog yet, so this keeps the management entry ready. Once connected, Recipes can be listed, searched, edited, imported, and exported here.",
       "newSkill": {
+        "idChangeHint": "Changing the ID saves under the new ID.",
+        "checkField": "Check {{field}}",
+        "basics": "Basic information",
         "title": "New Skill",
         "editTitle": "Edit Skill",
-        "close": "Close new Skill",
         "cancel": "Cancel",
         "save": "Save",
         "id": "ID",
@@ -8218,9 +8249,9 @@
         "inputParameterDefault": "Default",
         "inputParameterOptions": "{{count}} option(s)",
         "inputParameterOptionList": "Options",
-        "addInputParameter": "Add option",
+        "addInputParameter": "Add pre-run parameter",
         "deleteInputParameter": "Delete option",
-        "addInputParameterOption": "Add item",
+        "addInputParameterOption": "Add choice",
         "deleteInputParameterOption": "Delete item",
         "expandInputParameter": "Expand option",
         "collapseInputParameter": "Collapse option",
@@ -8270,7 +8301,6 @@
         "ratingBandScorePlaceholder": "0",
         "ratingBandDescriptionPlaceholder": "Description for this score band",
         "removeRatingBand": "Remove rating band",
-        "rawJson": "View / edit raw JSON (advanced)",
         "collapseRawJson": "Collapse raw JSON",
         "rawJsonAria": "Raw JSON",
         "rawJsonSyncHint": "The JSON is generated from the form fields above",
@@ -8311,7 +8341,6 @@
         "sourceMediaRequiredHint": "When enabled, this Recipe requires image/video or similar input",
         "forceEnhancement": "Skip detail check",
         "forceEnhancementHint": "Force the enhancement flow and ignore the “already detailed enough” check",
-        "rawJson": "View / edit raw JSON (advanced)",
         "collapseRawJson": "Collapse raw JSON",
         "rawJsonAria": "Recipe raw JSON",
         "rawJsonSyncHint": "The JSON is generated from the form fields above",
@@ -9394,6 +9423,10 @@
       "compensating": "Duplicate payment being resolved"
     },
     "periodPayment": "Payment for this period: {{price}}",
+    "catalogIntroLabel": "Intro price for {{cycles}} billing periods",
+    "catalogMonthly": "Renewal equivalent: {{price}}/month",
+    "catalogReferencePrice": "Catalog price. Confirm the amount at checkout.",
+    "catalogCheckout": "Review subscription",
     "periodPaymentLabel": "Payment for this period",
     "currentPlan": "Current plan",
     "previousPaymentUnconfirmed": "Your previous payment result is unconfirmed. Please try again later to avoid paying twice.",

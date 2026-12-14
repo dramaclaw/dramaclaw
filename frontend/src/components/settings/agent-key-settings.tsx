@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -16,6 +16,7 @@ import {
 import { listSupertaleProjects, type SupertaleProjectSummary } from "@/api/projects";
 import { confirmDialog } from "@/components/confirm-dialog-host";
 import { Badge } from "@/components/ui/badge";
+import { SETTINGS_ACTION_CLASS, SETTINGS_CONTROL_RADIUS } from "@/components/settings/settings-control-styles";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -51,6 +52,7 @@ export function AgentKeySettings({ open }: { open: boolean }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const formId = useId();
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
   const [label, setLabel] = useState("");
   const [scope, setScope] = useState<ProjectScope>("selected");
   const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
@@ -73,6 +75,10 @@ export function AgentKeySettings({ open }: { open: boolean }) {
   useEffect(() => {
     if (!open) setRevealed(null);
   }, [open]);
+
+  useEffect(() => {
+    if (open && revealed) copyButtonRef.current?.focus();
+  }, [open, revealed]);
 
   const projectNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -164,7 +170,7 @@ export function AgentKeySettings({ open }: { open: boolean }) {
     <div className="flex flex-col gap-6 px-5 py-5">
       <section>
         <h2 className="font-heading text-sm font-medium">{t("settings.agentKeys.title")}</h2>
-        <p className="mt-2 max-w-[640px] text-xs leading-5 text-muted-foreground">
+        <p className="mt-2 text-xs leading-5 text-muted-foreground">
           {t("settings.agentKeys.intro")}
         </p>
       </section>
@@ -172,7 +178,7 @@ export function AgentKeySettings({ open }: { open: boolean }) {
       {revealed ? (
         <section
           aria-label={t("settings.agentKeys.reveal.title")}
-          className="flex flex-col gap-3 rounded-lg border border-amber-400/40 bg-amber-400/[0.06] p-4"
+          className="flex flex-col gap-4 rounded-lg border border-amber-400/40 bg-amber-400/[0.06] p-4 sm:p-5"
         >
           <h3 className="text-sm font-medium">{t("settings.agentKeys.reveal.title")}</h3>
           <div className="flex items-center gap-2">
@@ -183,10 +189,10 @@ export function AgentKeySettings({ open }: { open: boolean }) {
               value={revealed.value}
               autoComplete="off"
               spellCheck={false}
-              className="font-mono text-xs"
+              className={`${SETTINGS_CONTROL_RADIUS} font-mono text-xs`}
               onFocus={(event) => event.currentTarget.select()}
             />
-            <Button type="button" variant="outline" size="sm" onClick={() => void handleCopy()}>
+            <Button ref={copyButtonRef} type="button" size="sm" onClick={() => void handleCopy()}>
               <Copy className="size-3.5" aria-hidden />
               {t("settings.agentKeys.reveal.copy")}
             </Button>
@@ -205,7 +211,7 @@ export function AgentKeySettings({ open }: { open: boolean }) {
               })}
             />
           </p>
-          <div>
+          <div className="flex justify-end">
             <Button type="button" size="sm" onClick={() => setRevealed(null)}>
               {t("settings.agentKeys.reveal.done")}
             </Button>
@@ -215,13 +221,14 @@ export function AgentKeySettings({ open }: { open: boolean }) {
 
       <form
         onSubmit={(event) => void handleCreate(event)}
-        className="flex max-w-[640px] flex-col gap-4 rounded-lg border border-border p-4"
+        className="grid grid-cols-[minmax(0,1fr)_auto] gap-5 rounded-lg border border-border p-4 sm:p-5"
       >
-        <h3 className="text-sm font-medium">{t("settings.agentKeys.create.title")}</h3>
-        <div className="flex flex-col gap-2">
+        <h3 className="self-center text-sm font-medium">{t("settings.agentKeys.create.title")}</h3>
+        <div className="col-span-2 flex flex-col gap-2">
           <Label htmlFor={`${formId}-label`}>{t("settings.agentKeys.create.label")}</Label>
           <Input
             id={`${formId}-label`}
+            className={SETTINGS_CONTROL_RADIUS}
             value={label}
             maxLength={AGENT_KEY_LABEL_MAX_LENGTH}
             placeholder={t("settings.agentKeys.create.labelPlaceholder")}
@@ -230,20 +237,32 @@ export function AgentKeySettings({ open }: { open: boolean }) {
           />
         </div>
 
-        <fieldset className="flex flex-col gap-2">
+        <fieldset className="col-span-2 flex min-w-0 flex-col gap-3">
           <legend className="mb-2 text-sm font-medium">{t("settings.agentKeys.create.scope")}</legend>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              name={`${formId}-scope`}
-              value="selected"
-              checked={scope === "selected"}
-              onChange={() => setScope("selected")}
-            />
-            {t("settings.agentKeys.create.scopeSelected")}
-          </label>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name={`${formId}-scope`}
+                value="selected"
+                checked={scope === "selected"}
+                onChange={() => setScope("selected")}
+              />
+              {t("settings.agentKeys.create.scopeSelected")}
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name={`${formId}-scope`}
+                value="all"
+                checked={scope === "all"}
+                onChange={() => setScope("all")}
+              />
+              {t("settings.agentKeys.create.scopeAll")}
+            </label>
+          </div>
           {scope === "selected" ? (
-            <div className="ml-6 flex max-h-48 flex-col gap-2 overflow-y-auto">
+            <div className="flex max-h-40 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-muted/20 px-3 py-2">
               {projectsQuery.isLoading ? (
                 <p className="text-xs text-muted-foreground">{t("settings.agentKeys.create.projectsLoading")}</p>
               ) : projectsQuery.isError ? (
@@ -254,7 +273,7 @@ export function AgentKeySettings({ open }: { open: boolean }) {
                 (projectsQuery.data ?? []).map((project) => {
                   const name = projectName(project);
                   return (
-                    <label key={project.id} className="flex items-center gap-2 text-sm">
+                    <label key={project.id} className="flex min-h-6 items-center gap-2 text-sm">
                       <Checkbox
                         checked={selectedProjects.includes(project.id)}
                         onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
@@ -269,33 +288,21 @@ export function AgentKeySettings({ open }: { open: boolean }) {
               ) : null}
             </div>
           ) : null}
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              name={`${formId}-scope`}
-              value="all"
-              checked={scope === "all"}
-              onChange={() => setScope("all")}
-            />
-            {t("settings.agentKeys.create.scopeAll")}
-          </label>
           {scope === "all" ? (
-            <p className="ml-6 flex items-start gap-2 text-xs text-amber-300">
+            <p className="flex items-start gap-2 rounded-md border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2 text-xs leading-5 text-amber-300">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               <span>{t("settings.agentKeys.create.allWarning")}</span>
             </p>
           ) : null}
         </fieldset>
 
-        <div>
-          <Button type="submit" size="sm" disabled={!canSubmit}>
-            {creating ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
-            {t("settings.agentKeys.create.submit")}
-          </Button>
-        </div>
+        <Button type="submit" size="lg" className={`col-start-2 row-start-1 ${SETTINGS_ACTION_CLASS}`} disabled={!canSubmit}>
+          {creating ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+          {t("settings.agentKeys.create.submit")}
+        </Button>
       </form>
 
-      <section className="flex max-w-[640px] flex-col gap-3">
+      <section className="flex flex-col gap-3">
         <h3 className="text-sm font-medium">{t("settings.agentKeys.list.title")}</h3>
         {keysQuery.isLoading ? (
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -312,7 +319,7 @@ export function AgentKeySettings({ open }: { open: boolean }) {
         ) : keys.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("settings.agentKeys.list.empty")}</p>
         ) : (
-          <ul aria-label={t("settings.agentKeys.list.title")} className="flex flex-col gap-2">
+          <ul aria-label={t("settings.agentKeys.list.title")} className="flex flex-col gap-3">
             {keys.map((key) => {
               const status = agentKeyStatus(key, now);
               const scopeText =
@@ -322,18 +329,18 @@ export function AgentKeySettings({ open }: { open: boolean }) {
                       names: key.allowed_projects.map((id) => projectNames.get(id) ?? id).join(", "),
                     });
               return (
-                <li key={key.id} className="flex items-start gap-3 rounded-lg border border-border p-3">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <li key={key.id} className="flex flex-wrap items-start gap-3 rounded-lg border border-border p-4">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm font-medium">{key.label}</span>
+                      <span className="break-all text-sm font-medium">{key.label}</span>
                       <Badge
                         variant={status === "active" ? "secondary" : status === "revoked" ? "destructive" : "outline"}
                       >
                         {t(`settings.agentKeys.status.${status}`)}
                       </Badge>
                     </div>
-                    <span className="text-xs text-muted-foreground">{scopeText}</span>
-                    <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                    <span className="break-words text-xs text-muted-foreground">{scopeText}</span>
+                    <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>{t("settings.agentKeys.list.created", { time: formatTime(key.created_at) })}</span>
                       <span>
                         {key.last_used_at

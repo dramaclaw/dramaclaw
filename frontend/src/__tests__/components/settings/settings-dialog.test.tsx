@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import ky from "ky";
 
+import { FreezoneSkillsDialog } from "@/components/settings/freezone-skill-recipe-settings";
 import { SettingsDialog } from "@/components/settings/settings-dialog";
 import { DEFAULT_MEDIA_STORAGE_SETTINGS, useSettingsStore } from "@/stores/settingsStore";
 import { enT, zhT } from "@/__tests__/helpers/i18n-fixtures";
@@ -237,12 +238,11 @@ vi.mock("react-i18next", async () => {
         "settings.freezoneCatalog.customizedShort": "定制",
         "settings.freezoneCatalog.skillsCount": `共 ${options?.count ?? 0} 项`,
         "settings.freezoneCatalog.recipesCount": `共 ${options?.count ?? 0} 项`,
-        "settings.freezoneCatalog.selectionCount": `已选 ${options?.selectedCount ?? 0} / 共 ${options?.count ?? 0} 项`,
+        "settings.freezoneCatalog.selectedItemsCount": `已选 ${options?.count ?? 0} 项`,
         "settings.freezoneCatalog.recipesPendingTitle": "Recipe 配置入口已预留",
         "settings.freezoneCatalog.recipesPendingDescription": "等待后端 Recipe catalog 接入后，这里会展示和编辑虾画 Recipes。",
         "settings.freezoneCatalog.newSkill.title": "新增 Skill",
         "settings.freezoneCatalog.newSkill.editTitle": "编辑 Skill",
-        "settings.freezoneCatalog.newSkill.close": "关闭新增 Skill",
         "settings.freezoneCatalog.newSkill.cancel": "取消",
         "settings.freezoneCatalog.newSkill.save": "保存",
         "settings.freezoneCatalog.newSkill.id": "ID",
@@ -327,10 +327,10 @@ vi.mock("react-i18next", async () => {
         "settings.freezoneCatalog.newSkill.ratingBandScorePlaceholder": "0",
         "settings.freezoneCatalog.newSkill.ratingBandDescriptionPlaceholder": "该分数段的描述",
         "settings.freezoneCatalog.newSkill.removeRatingBand": "删除评分锚点",
-        "settings.freezoneCatalog.newSkill.rawJson": "查看 / 编辑原始 JSON（高级）",
+        "settings.freezoneCatalog.viewRawJson": "查看原始 JSON",
         "settings.freezoneCatalog.newSkill.collapseRawJson": "收起原始 JSON",
         "settings.freezoneCatalog.newSkill.rawJsonAria": "原始 JSON",
-        "settings.freezoneCatalog.newSkill.rawJsonSyncHint": "直接编辑 JSON 会同步到上方表单字段",
+        "settings.freezoneCatalog.newSkill.rawJsonSyncHint": "当前 JSON 根据上方表单字段自动生成",
         "settings.freezoneCatalog.newSkill.copyRawJson": "复制 JSON",
         "settings.freezoneCatalog.newSkill.rawJsonCopied": "Skill JSON 已复制",
         "settings.freezoneCatalog.newSkill.rawJsonCopyFailed": "复制失败，请手动复制",
@@ -363,7 +363,6 @@ vi.mock("react-i18next", async () => {
         "settings.freezoneCatalog.newRecipe.sourceMediaRequiredHint": "启用后此 Recipe 需要图片/视频等输入",
         "settings.freezoneCatalog.newRecipe.forceEnhancement": "跳过详细度检查",
         "settings.freezoneCatalog.newRecipe.forceEnhancementHint": "强制进入增强流程，忽略“已足够详细”判断",
-        "settings.freezoneCatalog.newRecipe.rawJson": "查看 / 编辑原始 JSON（高级）",
         "settings.freezoneCatalog.newRecipe.collapseRawJson": "收起原始 JSON",
         "settings.freezoneCatalog.newRecipe.rawJsonAria": "Recipe 原始 JSON",
         "settings.freezoneCatalog.newRecipe.rawJsonSyncHint": "当前 JSON 根据上方表单字段自动生成",
@@ -387,8 +386,15 @@ function renderSettingsDialog(
   );
 }
 
+function renderSkillsDialog(initialKind: "skills" | "recipes" = "skills") {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <FreezoneSkillsDialog initialKind={initialKind} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+}
+
 function openRecipesManagement() {
-  fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
   fireEvent.click(screen.getByRole("button", { name: "高级管理" }));
 }
 
@@ -622,17 +628,14 @@ describe("SettingsDialog pages", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("opens directly on a requested page", () => {
-    renderSettingsDialog(undefined, vi.fn(), "freezone-skills");
+  it("opens directly on a requested Skill catalog", () => {
+    renderSkillsDialog("recipes");
 
-    expect(screen.getByRole("button", { name: "虾画 Skills" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByText("暂无虾画 Skills")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("虾画 Recipes");
+    expect(screen.getByText("暂无虾画 Recipes")).toBeInTheDocument();
   });
 
-  it("integrates account forms and language beside Skills in one dialog", () => {
+  it("keeps account forms and language in the settings dialog", () => {
     runtimeState.isCeRuntime = false;
     renderSettingsDialog({ avatarInitial: "A", displayName: "Admin", passwordConfigured: true, onPasswordChanged: vi.fn() });
     expect(screen.getByRole("dialog")).toHaveAccessibleName("功能设置");
@@ -655,8 +658,7 @@ describe("SettingsDialog pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "한국어" }));
     expect(languageMocks.changeLanguage).toHaveBeenCalledWith("ko");
     expect(languageMocks.setLanguage).toHaveBeenCalledWith("ko");
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
-    expect(screen.getByText("暂无虾画 Skills")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "虾画 Skills" })).not.toBeInTheDocument();
   });
 
   it("keeps local settings available without offering an account password action", () => {
@@ -840,17 +842,14 @@ describe("SettingsDialog pages", () => {
     expect(screen.getByText("媒体模型")).toBeInTheDocument();
   });
 
-  it("limits EE settings to Freezone Skills with Recipes under advanced management", () => {
+  it("keeps Recipes inside the standalone Skill dialog", () => {
     runtimeState.isCeRuntime = false;
 
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     expect(screen.queryByRole("button", { name: /模型配置/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /媒体存储/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "虾画 Skills" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("虾画 Skills");
     expect(screen.getByText("暂无虾画 Skills")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "虾画 Recipes" })).not.toBeInTheDocument();
 
@@ -877,7 +876,19 @@ describe("SettingsDialog pages", () => {
     expect(screen.getByRole("button", { name: /模型配置/ })).toHaveAttribute("aria-current", "page");
   });
 
-  it("offers the Agent Key page between account pages and Skills on non-CE runtimes", () => {
+  it("falls back to an available page when the requested password form is unavailable", () => {
+    runtimeState.isCeRuntime = false;
+    renderSettingsDialog(
+      { avatarInitial: "A", displayName: "Admin", passwordConfigured: true },
+      vi.fn(),
+      "password",
+    );
+
+    expect(screen.getByRole("button", { name: "更换头像" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { name: "更换头像" })).toBeInTheDocument();
+  });
+
+  it("offers the Agent Key page in non-CE account settings", () => {
     runtimeState.isCeRuntime = false;
     renderSettingsDialog({ avatarInitial: "A", displayName: "Admin", passwordConfigured: true, onPasswordChanged: vi.fn() });
 
@@ -888,17 +899,15 @@ describe("SettingsDialog pages", () => {
       "修改密码",
       "选择语言",
       zhT("settings.pages.agentKeys"),
-      "虾画 Skills",
     ]);
   });
 
   it("opens Recipes from the Skills advanced management entry", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
 
     expect(screen.getByText("暂无虾画 Skills")).toBeInTheDocument();
-    expect(screen.getByText("导入 Skill")).toBeInTheDocument();
+    expect(screen.getByText("导入 Skill (JSON)")).toBeInTheDocument();
     expect(screen.queryByText("freezone_demo")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "虾画 Recipes" })).not.toBeInTheDocument();
 
@@ -911,10 +920,9 @@ describe("SettingsDialog pages", () => {
     const clickSpy = vi
       .spyOn(HTMLInputElement.prototype, "click")
       .mockImplementation(() => undefined);
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
-    fireEvent.click(screen.getByRole("button", { name: "导入 Skill" }));
+    fireEvent.click(screen.getByRole("button", { name: "导入 Skill (JSON)" }));
 
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("导入 Skill")).toHaveAttribute("type", "file");
@@ -924,9 +932,8 @@ describe("SettingsDialog pages", () => {
   });
 
   it("opens the new Skill editor shell without saving data", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
 
     expect(screen.getByText("新增 Skill")).toBeInTheDocument();
@@ -942,7 +949,7 @@ describe("SettingsDialog pages", () => {
   });
 
   it("opens the new Recipe editor shell from advanced management", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
@@ -958,7 +965,7 @@ describe("SettingsDialog pages", () => {
   });
 
   it("shows raw JSON that maps to the current new Recipe form fields", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
@@ -991,7 +998,7 @@ describe("SettingsDialog pages", () => {
     });
     fireEvent.click(screen.getByLabelText("需要上游素材输入"));
 
-    fireEvent.click(screen.getByRole("button", { name: "查看 / 编辑原始 JSON（高级）" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看原始 JSON" }));
 
     const rawJson = JSON.parse(screen.getByLabelText("Recipe 原始 JSON").textContent ?? "{}");
     expect(rawJson).toMatchObject({
@@ -1025,13 +1032,13 @@ describe("SettingsDialog pages", () => {
         skip_detail_check: true,
       },
     ];
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
     fireEvent.click(screen.getByRole("button", { name: "编辑 旧版 Recipe" }));
 
     expect(screen.queryByText("跳过详细度检查")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "查看 / 编辑原始 JSON（高级）" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看原始 JSON" }));
     const rawJson = JSON.parse(screen.getByLabelText("Recipe 原始 JSON").textContent ?? "{}");
     expect(rawJson.force_enhancement).toBe(true);
     expect(rawJson.skip_detail_check).toBe(true);
@@ -1043,7 +1050,7 @@ describe("SettingsDialog pages", () => {
       configurable: true,
       value: { writeText },
     });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
@@ -1057,7 +1064,7 @@ describe("SettingsDialog pages", () => {
       target: { value: "复制用系统提示" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "查看 / 编辑原始 JSON（高级）" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看原始 JSON" }));
     const rawJsonText = screen.getByLabelText("Recipe 原始 JSON").textContent ?? "";
 
     fireEvent.click(screen.getByRole("button", { name: "复制 JSON" }));
@@ -1067,7 +1074,7 @@ describe("SettingsDialog pages", () => {
   });
 
   it("does not save a Freezone Recipe until all required fields are present", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
@@ -1102,9 +1109,8 @@ describe("SettingsDialog pages", () => {
   });
 
   it("adds and removes rating band rows in the new Skill editor", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
 
     expect(screen.queryByPlaceholderText("该分数段的描述")).not.toBeInTheDocument();
@@ -1124,9 +1130,8 @@ describe("SettingsDialog pages", () => {
   });
 
   it("adds and removes visual and text dimension rows in the new Skill editor", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
 
     expect(screen.queryByPlaceholderText("维度名称")).not.toBeInTheDocument();
@@ -1151,9 +1156,8 @@ describe("SettingsDialog pages", () => {
   });
 
   it("shows raw JSON that maps to the current new Skill form fields", () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
     fireEvent.change(screen.getByPlaceholderText("my-skill"), { target: { value: "id" } });
     fireEvent.change(screen.getByPlaceholderText("general"), {
@@ -1239,7 +1243,7 @@ describe("SettingsDialog pages", () => {
     fireEvent.change(weightInputs[0], { target: { value: "0.1" } });
     fireEvent.change(weightInputs[1], { target: { value: "0.9" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "查看 / 编辑原始 JSON（高级）" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看原始 JSON" }));
 
     expect(screen.getByRole("button", { name: "收起原始 JSON" })).toBeInTheDocument();
     const rawJson = JSON.parse(screen.getByLabelText("原始 JSON").textContent ?? "{}");
@@ -1292,9 +1296,8 @@ describe("SettingsDialog pages", () => {
       configurable: true,
       value: { writeText },
     });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
     fireEvent.change(screen.getByPlaceholderText("my-skill"), {
       target: { value: "copyable-skill" },
@@ -1314,7 +1317,7 @@ describe("SettingsDialog pages", () => {
       code: "Enter",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "查看 / 编辑原始 JSON（高级）" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看原始 JSON" }));
     const rawJsonText = screen.getByLabelText("原始 JSON").textContent ?? "";
 
     fireEvent.click(screen.getByRole("button", { name: "复制 JSON" }));
@@ -1329,9 +1332,8 @@ describe("SettingsDialog pages", () => {
       description: "故事规则",
       category: "general",
     });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
     fireEvent.change(screen.getByPlaceholderText("my-skill"), {
       target: { value: "story-skill" },
@@ -1389,9 +1391,8 @@ describe("SettingsDialog pages", () => {
         triggers: { keywords: ["instagram", "tiktok"] },
       },
     ];
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
 
     expect(screen.getByText("social-media")).toBeInTheDocument();
     expect(screen.getByText("社交媒体内容素材制作")).toBeInTheDocument();
@@ -1427,7 +1428,7 @@ describe("SettingsDialog pages", () => {
         result_summary: "温暖感人的公益宣传文案",
       },
     ];
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
 
@@ -1457,9 +1458,8 @@ describe("SettingsDialog pages", () => {
         triggers: { keywords: ["user"] },
       },
     ];
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
 
     expect(screen.getByText("builtin-skill")).toBeInTheDocument();
     expect(screen.getByText("user-skill")).toBeInTheDocument();
@@ -1512,9 +1512,8 @@ describe("SettingsDialog pages", () => {
       },
     ];
     freezoneAgentConfigMocks.save.mockResolvedValue({});
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
 
     expect(screen.getByText("内置 Skill").closest("article")).toHaveTextContent("内置");
     expect(screen.getByText("customized-skill").closest("article")).toHaveTextContent("定制");
@@ -1560,9 +1559,8 @@ describe("SettingsDialog pages", () => {
   });
 
   it("does not save a Freezone Skill until all required fields are present", async () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "新增" }));
     fireEvent.change(screen.getByPlaceholderText("my-skill"), {
       target: { value: "story-skill" },
@@ -1579,11 +1577,12 @@ describe("SettingsDialog pages", () => {
     });
     fireEvent.keyDown(screen.getByPlaceholderText("输入关键词"), { key: "Enter" });
 
-    expect(screen.getByRole("button", { name: "保存" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(freezoneAgentConfigMocks.save).not.toHaveBeenCalled();
   });
 
   it("rejects imported Freezone Recipes that miss required fields", async () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
     openRecipesManagement();
     const importInput = screen.getByLabelText("导入");
@@ -1607,9 +1606,8 @@ describe("SettingsDialog pages", () => {
   });
 
   it("rejects imported Freezone Skills that miss required schema fields", async () => {
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     const importInput = screen.getByLabelText("导入");
     const file = new File(
       [
@@ -1667,10 +1665,9 @@ describe("SettingsDialog pages", () => {
     });
 
     try {
-      renderSettingsDialog();
+      renderSkillsDialog();
 
-      fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
-      fireEvent.click(screen.getAllByRole("checkbox")[1]);
+        fireEvent.click(screen.getAllByRole("checkbox")[1]);
       fireEvent.click(screen.getByRole("button", { name: "导出 Skill" }));
 
       await waitFor(() => {
@@ -1711,10 +1708,13 @@ describe("SettingsDialog pages", () => {
       },
     ];
     freezoneAgentConfigMocks.delete.mockResolvedValue({ deleted: true });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
-    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    const [selectAll, firstItem] = screen.getAllByRole("checkbox");
+    fireEvent.click(firstItem);
+    expect(selectAll).toHaveAttribute("aria-checked", "mixed");
+    fireEvent.click(selectAll);
+    expect(selectAll).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("button", { name: "删除选中" }));
 
     await waitFor(() => {
@@ -1741,9 +1741,8 @@ describe("SettingsDialog pages", () => {
     ];
     freezoneAgentConfigMocks.save.mockResolvedValue({});
     freezoneAgentConfigMocks.delete.mockResolvedValue({ deleted: true });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("switch", { name: "切换 story-skill 启用状态" }));
 
     await waitFor(() => {
@@ -1789,9 +1788,8 @@ describe("SettingsDialog pages", () => {
       ],
     };
     freezoneAgentConfigMocks.delete.mockResolvedValue({ deleted: true });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "删除 story-skill" }));
 
     expect(screen.getByText("recipe-a")).toBeInTheDocument();
@@ -1841,9 +1839,8 @@ describe("SettingsDialog pages", () => {
       ],
     };
     freezoneAgentConfigMocks.delete.mockResolvedValue({ deleted: true });
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "删除 story-skill" }));
 
     expect(screen.getByText("recipe-a")).toBeInTheDocument();
@@ -1864,11 +1861,17 @@ describe("SettingsDialog pages", () => {
     });
   });
 
-  it("opens an existing Freezone Skill for editing", () => {
+  it.each([
+    { allowed_recipe_ids: ["story-recipe"], input_parameters: [{ id: "tone", label: "Tone", type: "text", required: false }] },
+    { allowedRecipeIds: ["story-recipe"], inputParameters: [{ id: "tone", label: "Tone", type: "text", required: false }] },
+  ])("opens an existing Freezone Skill and forgets cleared associations (%j)", (associations) => {
     freezoneAgentConfigMocks.items = [
       {
         id: "story-skill",
         description: "故事规则",
+        ...associations,
+        _catalog_builtin: true,
+        custom_metadata: "keep",
         category: "general",
         triggers: { keywords: ["故事"], nodeTypes: ["imageGeneration"] },
         planning: {
@@ -1880,19 +1883,29 @@ describe("SettingsDialog pages", () => {
         },
       },
     ];
-    renderSettingsDialog();
+    renderSkillsDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "虾画 Skills" }));
     fireEvent.click(screen.getByRole("button", { name: "编辑 story-skill" }));
 
-    expect(screen.getByText("编辑 Skill")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "编辑 Skill · story-skill" })).toBeInTheDocument();
     expect(screen.queryByText("新增 Skill")).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("story-skill")).toBeInTheDocument();
     expect(screen.getByDisplayValue("故事规则")).toBeInTheDocument();
     expect(screen.getAllByText("故事").length).toBeGreaterThan(0);
     expect(screen.getByRole("checkbox", { name: "图片生成 imageGeneration" })).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "查看 / 编辑原始 JSON（高级）" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开关联 Recipes" }));
+    fireEvent.click(screen.getByRole("button", { name: "移除 story-recipe" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除选项" }));
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看原始 JSON" }));
     const rawJson = JSON.parse(screen.getByLabelText("原始 JSON").textContent ?? "{}");
+    expect(rawJson.allowed_recipe_ids).toEqual([]);
+    expect(rawJson).not.toHaveProperty("input_parameters");
+    expect(rawJson).not.toHaveProperty("inputParameters");
+    expect(rawJson).not.toHaveProperty("allowedRecipeIds");
+    expect(rawJson).not.toHaveProperty("_catalog_builtin");
+    expect(rawJson.custom_metadata).toBe("keep");
     expect(rawJson.planning.default_aspect_ratios).toBeUndefined();
     expect(rawJson.planning.model_preferences).toBeUndefined();
   });

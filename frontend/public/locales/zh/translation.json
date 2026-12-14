@@ -494,6 +494,7 @@
       "changeAvatar": "更换头像",
       "changePassword": "修改密码",
       "setPassword": "设置密码",
+      "languageImmediate": "选择后立即生效。",
       "selectLanguage": "选择语言",
       "languageChinese": "中文",
       "languageEnglish": "English",
@@ -510,6 +511,8 @@
       "avatarDialog": {
         "title": "更换头像",
         "description": "选择一张图片作为你的头像，建议使用清晰的正方形图片。",
+        "currentImage": "当前头像",
+        "pendingPreview": "待保存预览",
         "previewHint": "当前使用账号首字母头像",
         "choose": "选择图片",
         "replace": "更换图片",
@@ -573,6 +576,10 @@
     }
   },
   "notifications": {
+    "announcements": "公告",
+    "highlights": "更新亮点",
+    "currentVersion": "当前版本 {{version}}",
+    "noHighlights": "暂无更新亮点",
     "title": "公告中心",
     "close": "关闭公告中心",
     "empty": "暂无公告",
@@ -1745,6 +1752,9 @@
     "promotionalPrice": "促销价",
     "empty": "暂无积分记录",
     "summaryLoadFailed": "积分汇总暂时无法加载",
+    "transactionHistory": "积分明细",
+    "clearFilters": "清除筛选",
+    "promotionsLoadFailed": "暂时无法加载促销",
     "transactionsLoadFailed": "积分明细暂时无法加载",
     "retry": "重试",
     "filtering": "正在筛选…",
@@ -1882,18 +1892,22 @@
       "packageTiers": {
         "choose": "选择 {{tier}} 购买档位",
         "starter": {
+          "title": "入门礼包",
           "description": "适合首次探索 AI 创作",
           "note": "每个账号限购一次"
         },
         "pro": {
+          "title": "进阶礼包",
           "description": "适合持续创作与短剧尝试",
           "note": "从试验创作到稳定产出"
         },
         "plus": {
+          "title": "协作礼包",
           "description": "适合团队与工作流协作",
           "note": "适合多人协作与项目生产"
         },
         "max": {
+          "title": "旗舰礼包",
           "description": "适合批量项目生产交付",
           "note": "适合批量短剧与漫剧项目"
         }
@@ -1912,6 +1926,14 @@
         }
       },
       "chooseCredits": "选择充值积分数量",
+      "quickAmounts": "常用档位",
+      "amountRange": "{{min}}–{{max}} 积分，每 {{step}} 积分一档",
+      "invalidAmount": "请输入 {{min}}–{{max}} 之间、符合 {{step}} 积分步进的数量。",
+      "checkoutNext": "前往结算",
+      "customLoadError": "充值配置加载失败。",
+      "accountLoadError": "暂时无法确认到账账户。",
+      "packageLoadError": "礼包目录加载失败。",
+      "packageChanged": "原档位已不可用，请重新选择。",
       "customCredits": "充值积分数量",
       "orderSummary": "充值汇总",
       "exchangeRate": "当前兑换比例",
@@ -1962,7 +1984,6 @@
     "amountDue": "待支付总额",
     "orderSummary": "订单汇总",
     "customRecharge": "自定义积分充值",
-    "quantity": "数量 {{count}}",
     "rechargeSubject": "积分到账账户",
     "personalCredits": "充值到个人积分账户",
     "orgCredits": "{{organization}} · 成员积分账户",
@@ -1976,7 +1997,6 @@
     "viewResult": "查看支付结果",
     "restart": "重新选择充值",
     "creating": "正在创建支付会话…",
-    "footerSecurity": "支付结果以服务端异步通知为准",
     "customPending": "自定义积分充值等待后端接口接入",
     "leaveTitle": "你要离开吗，还是继续流程？",
     "leaveDescription": "离开后会返回积分中心，当前选择将为你保留。",
@@ -1986,7 +2006,6 @@
     "retryQuote": "刷新报价"
   },
   "paymentReturn": {
-    "back": "返回 DramaClaw",
     "returnButton": "返回 DramaClaw",
     "orderNumber": "商户订单号",
     "retry": "重新查询",
@@ -8098,14 +8117,25 @@
       }
     },
     "freezoneCatalog": {
+      "viewRawJson": "查看原始 JSON",
+      "projectRequiredHint": "需先打开项目",
+      "selectedItemsCount": "已选 {{count}} 项",
+      "singleExportHint": "一次导出一个 Skill",
+      "selectedExportHint": "导出所选项",
+      "resultsExportHint": "导出当前结果",
+      "noMatches": "没有匹配项",
+      "noMatchesHint": "试试其他搜索词。",
+      "selectItem": "选择 {{title}}",
+      "savingEditor": "正在保存…",
+      "requiredEditorFields": "请填写必填项。",
       "skills": {
         "description": "管理 Agent 可直接使用的技能。"
       },
       "recipes": {
         "description": "维护 Skill 可调用的底层 Recipes，通常用于调试或内置能力管理。"
       },
-      "searchSkills": "搜索 Skill（ID、描述、输入/输出）",
-      "searchRecipes": "搜索 Recipe（ID、名称、类型）",
+      "searchSkills": "搜索 Skill（名称、ID、描述或标签）",
+      "searchRecipes": "搜索 Recipe（名称、ID、描述或标签）",
       "emptySkills": "暂无虾画 Skills",
       "emptyRecipes": "暂无虾画 Recipes",
       "emptyDescription": "当前还没有配置项。可以在这里新增、导入并管理虾画配置。",
@@ -8124,7 +8154,7 @@
       "editItem": "编辑 {{id}}",
       "deleteItem": "删除 {{id}}",
       "refresh": "刷新",
-      "advancedManagement": "高级管理",
+      "advancedManagement": "管理 Recipes",
       "backToSkills": "返回 Skills",
       "import": "导入",
       "export": "导出",
@@ -8170,7 +8200,6 @@
       "customized": "已定制",
       "skillsCount": "共 {{count}} 项",
       "recipesCount": "共 {{count}} 项",
-      "selectionCount": "已选 {{selectedCount}} / 共 {{count}} 项",
       "deleteSkillDialog": {
         "title": "删除 Skill",
         "description": "确定要删除「{{id}}」吗？",
@@ -8185,9 +8214,11 @@
       "recipesPendingTitle": "Recipe 配置入口已预留",
       "recipesPendingDescription": "当前后端还没有虾画 Recipe catalog 接口，所以这里先保留管理入口。接入后会在这里展示、搜索、编辑和导入导出 Recipes。",
       "newSkill": {
+        "idChangeHint": "修改 ID 后，将按新 ID 保存。",
+        "checkField": "检查：{{field}}",
+        "basics": "基本信息",
         "title": "新增 Skill",
         "editTitle": "编辑 Skill",
-        "close": "关闭新增 Skill",
         "cancel": "取消",
         "save": "保存",
         "id": "ID",
@@ -8218,9 +8249,9 @@
         "inputParameterDefault": "默认",
         "inputParameterOptions": "{{count}} 个选项",
         "inputParameterOptionList": "选项列表",
-        "addInputParameter": "新增选项",
+        "addInputParameter": "添加开始前参数",
         "deleteInputParameter": "删除选项",
-        "addInputParameterOption": "新增一项",
+        "addInputParameterOption": "添加候选项",
         "deleteInputParameterOption": "删除这一项",
         "expandInputParameter": "展开选项",
         "collapseInputParameter": "收起选项",
@@ -8270,7 +8301,6 @@
         "ratingBandScorePlaceholder": "0",
         "ratingBandDescriptionPlaceholder": "该分数段的描述",
         "removeRatingBand": "删除评分锚点",
-        "rawJson": "查看 / 编辑原始 JSON（高级）",
         "collapseRawJson": "收起原始 JSON",
         "rawJsonAria": "原始 JSON",
         "rawJsonSyncHint": "当前 JSON 根据上方表单字段自动生成",
@@ -8311,7 +8341,6 @@
         "sourceMediaRequiredHint": "启用后此 Recipe 需要图片/视频等输入",
         "forceEnhancement": "跳过详细度检查",
         "forceEnhancementHint": "强制进入增强流程，忽略“已足够详细”判断",
-        "rawJson": "查看 / 编辑原始 JSON（高级）",
         "collapseRawJson": "收起原始 JSON",
         "rawJsonAria": "Recipe 原始 JSON",
         "rawJsonSyncHint": "当前 JSON 根据上方表单字段自动生成",
@@ -9394,6 +9423,10 @@
       "compensating": "重复付款处理中"
     },
     "periodPayment": "本期支付金额：{{price}}",
+    "catalogIntroLabel": "前 {{cycles}} 期优惠价",
+    "catalogMonthly": "续费折合 {{price}}/月",
+    "catalogReferencePrice": "目录参考价，支付金额在结算时确认",
+    "catalogCheckout": "查看订阅并确认",
     "periodPaymentLabel": "本期支付金额",
     "currentPlan": "当前套餐",
     "previousPaymentUnconfirmed": "上一笔支付结果尚未确认，请稍后再试，避免重复付款。",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { createContext, useContext, useId } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
 // 这里取的是 i18next 默认实例（`@/i18n` 初始化的就是它）。不 import `@/i18n`
 // 本身，是因为那个模块会顺带拉进 react-i18next / HttpBackend，把它塞进这条被
 // 到处 import 的底层链路上，会让所有 mock 掉 react-i18next 的测试在 import 期炸掉。
@@ -9,6 +9,25 @@ import i18n from "i18next";
 import { cn } from "@/lib/utils";
 
 export const CREDIT_VALUE_CLASS = "tabular-nums text-white";
+export const CREDIT_SECONDARY_ACTION_CLASS = "rounded-[8px] bg-primary/15 px-3 text-primary hover:bg-primary/23 aria-expanded:bg-primary/23";
+export const CREDIT_PRIMARY_ACTION_CLASS = "h-10 rounded-[8px] bg-primary px-4 font-semibold text-primary-foreground hover:bg-primary/90";
+export const CREDIT_PANEL_CLASS = "rounded-lg border border-border/70 bg-card/50";
+
+const PACKAGE_TIERS = new Set(["starter", "pro", "plus", "max"]);
+
+export function creditPackageTier(...values: (string | null | undefined)[]) {
+  return values.map((value) => value?.trim().toLowerCase())
+    .find((value) => value !== undefined && PACKAGE_TIERS.has(value));
+}
+
+export function CreditDetailRow({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="min-w-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 max-w-[65%] break-words text-right font-medium tabular-nums">{children}</dd>
+    </div>
+  );
+}
 
 // When true (set by a provider — e.g. the canvas root), credit cost badges
 // render nothing. Lets us hide credits inside the canvas without touching the
@@ -33,6 +52,7 @@ export type CreditPromotionDisplay = {
 
 export function formatCreditPromotionLabel(
   promotion?: CreditPromotionDisplay | null,
+  locale = i18n,
 ): string | null {
   const basisPoints = Number(promotion?.discount_basis_points);
   if (!Number.isFinite(basisPoints) || basisPoints <= 0 || basisPoints >= 10_000) {
@@ -42,7 +62,7 @@ export function formatCreditPromotionLabel(
   // 「7 折」也是「30% off」。两个数都算好丢给词条，让语言自己挑要哪个。
   const discount = (basisPoints / 1_000).toFixed(2).replace(/\.?0+$/, "");
   const percentOff = (100 - basisPoints / 100).toFixed(2).replace(/\.?0+$/, "");
-  return i18n.t(
+  return locale.t(
     promotion?.ends_at
       ? "credits.promotion.limitedDiscount"
       : "credits.promotion.discount",

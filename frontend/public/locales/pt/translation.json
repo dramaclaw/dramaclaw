@@ -494,6 +494,7 @@
       "changeAvatar": "Alterar avatar",
       "changePassword": "Alterar palavra-passe",
       "setPassword": "Definir palavra-passe",
+      "languageImmediate": "As alterações são aplicadas imediatamente.",
       "selectLanguage": "Selecionar idioma",
       "languageChinese": "Chinês",
       "languageEnglish": "Inglês",
@@ -510,6 +511,8 @@
       "avatarDialog": {
         "title": "Alterar avatar",
         "description": "Escolha uma imagem para o seu avatar. Uma imagem quadrada nítida funciona melhor.",
+        "currentImage": "Avatar atual",
+        "pendingPreview": "Prévia não salva",
         "previewHint": "Atualmente a usar o avatar inicial da conta",
         "choose": "Escolher imagem",
         "replace": "Substituir imagem",
@@ -573,6 +576,10 @@
     }
   },
   "notifications": {
+    "announcements": "Anúncios",
+    "highlights": "Destaques da versão",
+    "currentVersion": "Versão atual {{version}}",
+    "noHighlights": "Sem destaques da versão",
     "title": "Centro de anúncios",
     "close": "Fechar centro de anúncios",
     "empty": "Sem anúncios",
@@ -1745,6 +1752,9 @@
     "promotionalPrice": "Preço promocional",
     "empty": "Nenhuma atividade de crédito",
     "summaryLoadFailed": "O resumo de crédito está temporariamente indisponível",
+    "transactionHistory": "Transações de créditos",
+    "clearFilters": "Limpar filtros",
+    "promotionsLoadFailed": "Não foi possível carregar as promoções",
     "transactionsLoadFailed": "A atividade de crédito está temporariamente indisponível",
     "retry": "Tentar novamente",
     "filtering": "A filtrar…",
@@ -1882,18 +1892,22 @@
       "packageTiers": {
         "choose": "Escolha uma opção de compra {{tier}}",
         "starter": {
+          "title": "Pacote inicial",
           "description": "Para os seus primeiros projetos de criação com IA",
           "note": "Limitado a uma compra por conta"
         },
         "pro": {
+          "title": "Pacote avançado",
           "description": "Para criação contínua e projetos de formato curto",
           "note": "De experiências a uma produção consistente"
         },
         "plus": {
+          "title": "Pacote para equipes",
           "description": "Para equipas e fluxos de trabalho colaborativos",
           "note": "Concebido para a produção de projetos em equipa"
         },
         "max": {
+          "title": "Pacote premium",
           "description": "Para produção e entrega de grande volume",
           "note": "Concebido para produção em série à escala"
         }
@@ -1912,6 +1926,14 @@
         }
       },
       "chooseCredits": "Escolha o montante de créditos",
+      "quickAmounts": "Valores rápidos",
+      "amountRange": "{{min}}–{{max}} créditos em múltiplos de {{step}}",
+      "invalidAmount": "Informe um valor entre {{min}} e {{max}} em múltiplos de {{step}}.",
+      "checkoutNext": "Ir para o pagamento",
+      "customLoadError": "Não foi possível carregar as opções de recarga.",
+      "accountLoadError": "Não foi possível confirmar a conta de destino.",
+      "packageLoadError": "Não foi possível carregar os pacotes de créditos.",
+      "packageChanged": "Esta opção não está mais disponível. Selecione outra.",
       "customCredits": "Montante de créditos",
       "orderSummary": "Resumo do carregamento",
       "exchangeRate": "Taxa de câmbio atual",
@@ -1962,7 +1984,6 @@
     "amountDue": "Total a pagar",
     "orderSummary": "Resumo da encomenda",
     "customRecharge": "Carregamento personalizado de créditos",
-    "quantity": "Quantidade: {{count}}",
     "rechargeSubject": "Destino dos créditos",
     "personalCredits": "Carregar créditos pessoais",
     "orgCredits": "{{organization}} · Conta de créditos de membro",
@@ -1976,7 +1997,6 @@
     "viewResult": "Ver resultado do pagamento",
     "restart": "Escolher outro carregamento",
     "creating": "A criar sessão de pagamento…",
-    "footerSecurity": "As notificações do servidor são a informação de referência para o estado do pagamento",
     "customPending": "O carregamento personalizado aguarda suporte do backend",
     "leaveTitle": "Sair do checkout ou continuar?",
     "leaveDescription": "Regressará ao centro de créditos e a seleção atual será preservada.",
@@ -1986,7 +2006,6 @@
     "retryQuote": "Atualizar cotação"
   },
   "paymentReturn": {
-    "back": "Voltar ao DramaClaw",
     "returnButton": "Voltar ao DramaClaw",
     "orderNumber": "Número de encomenda do comerciante",
     "retry": "Verificar novamente",
@@ -8222,14 +8241,25 @@
       }
     },
     "freezoneCatalog": {
+      "viewRawJson": "Ver JSON original",
+      "projectRequiredHint": "Abra um projeto primeiro",
+      "selectedItemsCount": "{{count}} selecionados",
+      "singleExportHint": "Um Skill por exportação",
+      "selectedExportHint": "Exportar itens selecionados",
+      "resultsExportHint": "Exportar resultados atuais",
+      "noMatches": "Nenhum resultado correspondente",
+      "noMatchesHint": "Tente outro termo de busca.",
+      "selectItem": "Selecionar {{title}}",
+      "savingEditor": "Salvando…",
+      "requiredEditorFields": "Preencha os campos obrigatórios.",
       "skills": {
         "description": "Gerir as competências que o Agente pode utilizar diretamente."
       },
       "recipes": {
         "description": "Manter as Receitas subjacentes que as Competências podem invocar, geralmente para depuração ou gestão das capacidades integradas."
       },
-      "searchSkills": "Procurar Competência (ID, descrição, entrada/saída)",
-      "searchRecipes": "Procurar Receita (ID, nome, tipo)",
+      "searchSkills": "Buscar Skills por nome, ID, descrição ou etiqueta",
+      "searchRecipes": "Buscar Recipes por nome, ID, descrição ou etiqueta",
       "emptySkills": "Ainda não existem Competências da Freezone",
       "emptyRecipes": "Ainda não existem Receitas da Freezone",
       "emptyDescription": "Ainda não existem itens de configuração. As configurações da Freezone podem ser criadas, importadas e geridas aqui.",
@@ -8248,7 +8278,7 @@
       "editItem": "Editar {{id}}",
       "deleteItem": "Eliminar {{id}}",
       "refresh": "Atualizar",
-      "advancedManagement": "Avançado",
+      "advancedManagement": "Gerenciar Recipes",
       "backToSkills": "Voltar às Competências",
       "import": "Importar",
       "export": "Exportar",
@@ -8294,7 +8324,6 @@
       "customized": "Personalizada",
       "skillsCount": "{{count}} item(ns)",
       "recipesCount": "{{count}} item(ns)",
-      "selectionCount": "{{selectedCount}} / {{count}} selecionado(s)",
       "deleteSkillDialog": {
         "title": "Eliminar Competência",
         "description": "Eliminar «{{id}}»?",
@@ -8309,9 +8338,11 @@
       "recipesPendingTitle": "Entrada das definições de Receitas reservada",
       "recipesPendingDescription": "O backend ainda não disponibiliza um catálogo de Receitas da Freezone, pelo que esta entrada de gestão fica preparada. Após a ligação, as Receitas poderão ser listadas, pesquisadas, editadas, importadas e exportadas aqui.",
       "newSkill": {
+        "idChangeHint": "Ao alterar o ID, o Skill será salvo com o novo ID.",
+        "checkField": "Confira {{field}}",
+        "basics": "Informações básicas",
         "title": "Nova Competência",
         "editTitle": "Editar Competência",
-        "close": "Fechar nova Competência",
         "cancel": "Cancelar",
         "save": "Guardar",
         "id": "ID",
@@ -8342,9 +8373,9 @@
         "inputParameterDefault": "Predefinição",
         "inputParameterOptions": "{{count}} opção(ões)",
         "inputParameterOptionList": "Opções",
-        "addInputParameter": "Adicionar opção",
+        "addInputParameter": "Adicionar parâmetro pré-execução",
         "deleteInputParameter": "Eliminar opção",
-        "addInputParameterOption": "Adicionar item",
+        "addInputParameterOption": "Adicionar alternativa",
         "deleteInputParameterOption": "Eliminar item",
         "expandInputParameter": "Expandir opção",
         "collapseInputParameter": "Recolher opção",
@@ -8394,7 +8425,6 @@
         "ratingBandScorePlaceholder": "0",
         "ratingBandDescriptionPlaceholder": "Descrição deste intervalo de pontuação",
         "removeRatingBand": "Remover intervalo de classificação",
-        "rawJson": "Ver / editar JSON em bruto (avançado)",
         "collapseRawJson": "Recolher JSON em bruto",
         "rawJsonAria": "JSON em bruto",
         "rawJsonSyncHint": "O JSON é gerado a partir dos campos do formulário acima",
@@ -8435,7 +8465,6 @@
         "sourceMediaRequiredHint": "Quando ativada, esta Receita requer uma imagem, um vídeo ou uma entrada semelhante",
         "forceEnhancement": "Ignorar verificação de detalhes",
         "forceEnhancementHint": "Forçar o fluxo de melhoria e ignorar a verificação «já tem detalhes suficientes»",
-        "rawJson": "Ver / editar JSON em bruto (avançado)",
         "collapseRawJson": "Recolher JSON em bruto",
         "rawJsonAria": "JSON em bruto da Receita",
         "rawJsonSyncHint": "O JSON é gerado a partir dos campos do formulário acima",
@@ -9627,6 +9656,10 @@
       "compensating": "Duplicate payment being resolved"
     },
     "periodPayment": "Payment for this period: {{price}}",
+    "catalogIntroLabel": "Preço promocional por {{cycles}} ciclos",
+    "catalogMonthly": "Renovação equivalente a {{price}}/mês",
+    "catalogReferencePrice": "Preço de catálogo. Confirme o valor no pagamento.",
+    "catalogCheckout": "Revisar assinatura",
     "periodPaymentLabel": "Payment for this period",
     "currentPlan": "Current plan",
     "previousPaymentUnconfirmed": "Your previous payment result is unconfirmed. Please try again later to avoid paying twice.",
