@@ -40,6 +40,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from novelvideo.api.routes.product_surfaces import require_world_generation_access
 from novelvideo.api.routes.voice_design import (
     SaveUserVoiceRequest,
     UserVoiceResponse,
@@ -2896,7 +2897,7 @@ async def _start_or_enqueue_mainline_scene_360_task(
         ctx,
         product_surface="freezone",
         task_type=task_type,
-        queue_kind="world",
+        queue_kind="default",
         episode=0,
         scope=job_id,
         payload={
@@ -7522,6 +7523,7 @@ async def freezone_image_to_3gs(
     ctx, username, project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
+    await require_world_generation_access(ctx.requester_user_id)
 
     try:
         source_path = resolve_static_url_to_path(body.source_url, project_dir)

@@ -31,6 +31,7 @@ import {
   type SceneCoOccurrence,
 } from "@/lib/queries/asset-references";
 import { useGenerationCreditCost } from "@/lib/queries/generation-credit-cost";
+import { useWorldGenerationUnavailableMessage } from "@/lib/queries/product-surfaces";
 import { useAssetImageSourceSelection } from "@/lib/queries/character-image-selection";
 import { useAssetFocus } from "@/hooks/use-asset-focus";
 import { useNavigateToAsset } from "@/hooks/use-assets-deep-link";
@@ -608,6 +609,7 @@ function SceneAssetCardController({
     "mainline.scene_pano_generation",
     { surface: "supertale" },
   );
+  const worldUnavailableMessage = useWorldGenerationUnavailableMessage();
   const singleFaceStageCost = useGenerationCreditCost(
     "feature",
     "mainline.scene_single_face_to_sog",
@@ -977,6 +979,7 @@ function SceneAssetCardController({
         reversePromotion={sceneReferenceCost.data?.data.promotion}
         panoCost={panoCostDisplay}
         panoPromotion={panoCost.data?.data.promotion}
+        worldUnavailableMessage={worldUnavailableMessage}
         singleFaceStageCost={singleFaceStageCostDisplay}
         singleFaceStagePromotion={singleFaceStageCost.data?.data.promotion}
         singleFaceStageDisabledReason={singleFaceStageDisabledReason}
