@@ -225,6 +225,53 @@ async def test_gate1_cooperative_cancel_releases_lane_without_outer_task_cancel(
     await _wait_lane_idle(backend, "world")
 
 
+def test_subprocess_cancel_polls_reuse_loop_and_close_it():
+    loops = []
+
+    class RecordingStore:
+        async def is_cancel_requested(self, *, task_id, **kwargs):
+            if task_id == "poll-loop":
+                loops.append(asyncio.get_running_loop())
+            return False
+
+    registry.register_port("cancellation_store", RecordingStore())
+    run_project_subprocess(
+        [sys.executable, "-c", "import time; time.sleep(0.5)"],
+        envelope={"__run_task_id": "poll-loop"},
+        check=True,
+    )
+
+    assert len(loops) > 1
+    assert len(set(loops)) == 1
+    assert loops[0].is_closed()
+
+
+def test_subprocess_cancel_poll_kills_child(tmp_path):
+    pidfile = tmp_path / "child.pid"
+
+    class CancelWhenStarted:
+        async def is_cancel_requested(self, *, task_id, **kwargs):
+            return (
+                task_id == "cancel-child"
+                and pidfile.exists()
+                and bool(pidfile.read_text())
+            )
+
+    registry.register_port("cancellation_store", CancelWhenStarted())
+    script = (
+        "import os, sys, time; from pathlib import Path; "
+        "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)"
+    )
+    with pytest.raises(TaskCancelled):
+        run_project_subprocess(
+            [sys.executable, "-c", script, str(pidfile)],
+            envelope={"__run_task_id": "cancel-child"},
+            timeout=5,
+        )
+
+    assert not _pid_alive(int(pidfile.read_text()))
+
+
 @pytest.mark.asyncio
 async def test_gate2_cancel_kills_registered_process_group_and_unregisters_handle(
     _task_ports, signed_inline_backend, tmp_path
