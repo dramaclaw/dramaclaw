@@ -720,7 +720,19 @@ const derivedMediaDefinition = (type: CanvasNodeType): CanvasNodeDefinition => (
   connectivity: { sourceHandle: true, targetHandle: true, connectMenu: { fromSource: false, fromTarget: false } },
   createDefaultData: () => ({ imageUrl: null, aspectRatio: '16:9' }),
 });
+function audioTaskDefinition(type: 'audioStemNode' | 'videoVoiceNode' | 'videoDubNode'): CanvasNodeDefinition {
+  return {
+    type, menuLabelKey: `node.displayName.${type}`, menuIcon: type === 'audioStemNode' ? 'audio' : 'video',
+    visibleInMenu: true, capabilities: { toolbar: false, promptInput: false },
+    connectivity: { targetHandle: true, sourceHandle: false, connectMenu: { fromSource: true, fromTarget: false } },
+    createDefaultData: () => ({ displayName: DEFAULT_NODE_DISPLAY_NAME[type] }),
+  };
+}
+
 export const canvasNodeDefinitions: Record<CanvasNodeType, CanvasNodeDefinition> = {
+  audioStemNode: audioTaskDefinition('audioStemNode'),
+  videoVoiceNode: audioTaskDefinition('videoVoiceNode'),
+  videoDubNode: audioTaskDefinition('videoDubNode'),
   vectorSvgNode: derivedMediaDefinition(CANVAS_NODE_TYPES.vectorSvg),
   animatedGifNode: derivedMediaDefinition(CANVAS_NODE_TYPES.animatedGif),
   [CANVAS_NODE_TYPES.htmlArtifact]: {
@@ -774,6 +786,9 @@ export function nodeHasTargetHandle(type: CanvasNodeType): boolean {
 // 任何一条建边路径绕过规则。不在表中的目标类型表示「不额外限制类型」，仅受
 // handle 级默认规则约束。
 const UPSTREAM_SOURCE_WHITELIST: Partial<Record<CanvasNodeType, readonly CanvasNodeType[]>> = {
+  audioStemNode: [CANVAS_NODE_TYPES.audio],
+  videoVoiceNode: [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.audio],
+  videoDubNode: [CANVAS_NODE_TYPES.video],
   // 音频节点的上游只能是文本节点（生成来源），外加视频节点 —— 后者是「人声/背景音
   // 分离」动作留下的溯源边：那个动作从一个视频节点同时产出「背景音」音频节点和
   // 「无声」视频节点，两条边一起画回源视频。少了 video 这一项，音频那条边会被建边
@@ -801,7 +816,7 @@ const UPSTREAM_SOURCE_WHITELIST: Partial<Record<CanvasNodeType, readonly CanvasN
 // 明写「不收音频」—— 但那两处只管菜单能创建什么，拖线落到一个**既有**节点上时
 // 谁都没拦。放进这里才真正收口。
 const DOWNSTREAM_TARGET_WHITELIST: Partial<Record<CanvasNodeType, readonly CanvasNodeType[]>> = {
-  [CANVAS_NODE_TYPES.audio]: [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.videoCompose],
+  [CANVAS_NODE_TYPES.audio]: [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.videoCompose, CANVAS_NODE_TYPES.separation, CANVAS_NODE_TYPES.videoVoice],
   // 风格节点只是图片节点 styleTemplateId 的投影，连到别处不产生任何效果。
   [CANVAS_NODE_TYPES.style]: [CANVAS_NODE_TYPES.imageGen],
 };
@@ -906,9 +921,11 @@ export const DOWNSTREAM_SPAWN_WHITELIST: Partial<
     CANVAS_NODE_TYPES.videoCompose,
     CANVAS_NODE_TYPES.videoBreakdown,
     CANVAS_NODE_TYPES.script,
+    CANVAS_NODE_TYPES.videoVoice,
+    CANVAS_NODE_TYPES.dubbing,
   ],
   // 音频：下游只有视频（声轨素材）与视频合成（音频轨）读得懂。
-  [CANVAS_NODE_TYPES.audio]: [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.videoCompose],
+  [CANVAS_NODE_TYPES.audio]: [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.videoCompose, CANVAS_NODE_TYPES.separation, CANVAS_NODE_TYPES.videoVoice],
   // 360° 全景查看器：截图都是图片，下游只接图片类节点。
   [CANVAS_NODE_TYPES.pano360Viewer]: [
     CANVAS_NODE_TYPES.imageGen,
@@ -954,6 +971,9 @@ export function getDownstreamSpawnTypes(
 export const UPSTREAM_SPAWN_WHITELIST: Partial<
   Record<CanvasNodeType, readonly CanvasNodeType[]>
 > = {
+  audioStemNode: [CANVAS_NODE_TYPES.audio],
+  videoVoiceNode: [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.audio],
+  videoDubNode: [CANVAS_NODE_TYPES.video],
   // 3D 世界：上游仅允许文本 / 图片节点（Phase 1）。
   [CANVAS_NODE_TYPES.threeDWorld]: [
     CANVAS_NODE_TYPES.textAnnotation,

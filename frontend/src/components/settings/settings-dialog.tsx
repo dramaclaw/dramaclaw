@@ -4343,6 +4343,8 @@ export function LocalMediaModelEditor({
     const next = { ...parsedConfig };
     delete next.targetModel;
     delete next.voiceDesignMode;
+    delete next.audioTaskOperations;
+    if (purpose === "audio/tasks") next.audioTaskOperations = [];
     if (purpose === "prompted_speech") next.voiceDesignMode = purpose;
     next.request = { endpoint: purpose === "prompted_speech" ? "audio/speech" : purpose, parameters: [] };
     setConfigJson(JSON.stringify(next, null, 2));
@@ -4406,6 +4408,10 @@ export function LocalMediaModelEditor({
     if (mediaType === "audio" && endpoint === "audio/voice-designs" &&
         !speechTargets.some(([id]) => id === config.targetModel)) {
       toast.error(t("settings.modelConfig.mediaModels.audioTargetRequired"));
+      return;
+    }
+    if (mediaType === "audio" && endpoint === "audio/tasks" && !stringOptions("audioTaskOperations").length) {
+      toast.error(t("audioTasks.chooseOperations"));
       return;
     }
     onSave(cleanModel, {
@@ -4546,16 +4552,31 @@ export function LocalMediaModelEditor({
               <SelectTrigger aria-label={t("settings.modelConfig.mediaModels.audioPurpose")}>
                 <SelectValue>{t(`settings.modelConfig.mediaModels.${
                   audioPurpose === "prompted_speech" ? "promptedSpeech" :
+                  audioPurpose === "audio/tasks" ? "audioTasks" :
                   audioPurpose === "audio/voice-designs" ? "voiceDesign" : "speech"
                 }`)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="audio/speech">{t("settings.modelConfig.mediaModels.speech")}</SelectItem>
+                <SelectItem value="audio/tasks">{t("settings.modelConfig.mediaModels.audioTasks")}</SelectItem>
                 <SelectItem value="prompted_speech">{t("settings.modelConfig.mediaModels.promptedSpeech")}</SelectItem>
                 <SelectItem value="audio/voice-designs">{t("settings.modelConfig.mediaModels.voiceDesign")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
+          {audioPurpose === "audio/tasks" && <fieldset className="col-span-2 space-y-1">
+            <legend className="text-xs">{t("audioTasks.chooseOperations")}</legend>
+            <div className="flex flex-wrap gap-3">
+              {([["video", "videoVoiceNode"], ["dubbing", "videoDubNode"], ["separation", "audioStemNode"]] as const).map(([op, node]) => {
+                const selected = stringOptions("audioTaskOperations");
+                return <label key={op} className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={selected.includes(op)} onChange={e =>
+                    setCapability("audioTaskOperations", e.target.checked ? [...selected, op] : selected.filter(v => v !== op))} />
+                  {t(`node.displayName.${node}`)}
+                </label>;
+              })}
+            </div>
+          </fieldset>}
           {audioPurpose === "audio/voice-designs" && <div>
             <Label>{t("settings.modelConfig.mediaModels.audioTarget")}</Label>
             <Select value={String(parsedConfig?.targetModel ?? "")} onValueChange={(id) => setCapability("targetModel", id)}>

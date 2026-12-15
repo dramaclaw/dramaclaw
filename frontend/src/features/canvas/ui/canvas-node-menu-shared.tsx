@@ -74,6 +74,12 @@ const nodeMenuEntry = (type: CanvasNodeType) => {
   return definition ? [{ ...definition, id: type, entryType: "node" as const }] : [];
 };
 
+export const AUDIO_TASK_MENU_ENTRIES = [
+  CANVAS_NODE_TYPES.videoVoice,
+  CANVAS_NODE_TYPES.dubbing,
+  CANVAS_NODE_TYPES.separation,
+].flatMap(nodeMenuEntry);
+
 // 完整的「添加节点」菜单：高频节点 → 创作动作 → 低频/辅助节点，共用按钮渲染与样式。
 // entryType 区分点击行为：node 走节点创建，action 发事件交给虾导处理。
 const CANVAS_ADD_MENU_ENTRIES = [
@@ -117,35 +123,47 @@ export function CanvasAddNodeGrid({
 }: CanvasAddNodeGridProps) {
   const { t } = useTranslation();
 
+  const renderEntry = (definition: (typeof CANVAS_ADD_MENU_ENTRIES)[number], singleLine = false) => {
+    const Icon = canvasMenuIconMap[definition.menuIcon] ?? Image;
+    const label = t(definition.menuLabelKey);
+    return (
+      <button
+        key={definition.id}
+        type="button"
+        title={singleLine ? label : undefined}
+        onMouseEnter={onItemPointerEnter}
+        className="flex w-full min-w-0 flex-col items-center gap-1.5 rounded-xl py-2 text-center transition-colors hover:bg-white/[0.075]"
+        onClick={(event) => {
+          if (definition.entryType === "node") {
+            onSelectNode(definition.type, { x: event.clientX, y: event.clientY });
+          } else {
+            // 创作入口只分发意图；聊天状态由 FreezoneShell 统一处理，不调用节点工厂。
+            onActionSelected?.();
+            canvasEventBus.publish("freezone/start-creation", { actionId: definition.id });
+          }
+        }}
+      >
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-cyan-300/[0.12]">
+          <Icon className="h-4 w-4 text-cyan-200" />
+        </div>
+        <span className={`w-full text-[13px] leading-5 text-white/82 ${singleLine ? "truncate" : "line-clamp-2 break-words"}`}>
+          {label}
+        </span>
+      </button>
+    );
+  };
+
   return (
-    <div className="grid grid-cols-5 justify-items-center gap-x-3 gap-y-5">
-      {CANVAS_ADD_MENU_ENTRIES.map((definition) => {
-        const Icon = canvasMenuIconMap[definition.menuIcon] ?? Image;
-        return (
-          <button
-            key={definition.id}
-            type="button"
-            onMouseEnter={onItemPointerEnter}
-            className="flex w-full min-w-0 flex-col items-center gap-1.5 rounded-xl py-2 text-center transition-colors hover:bg-white/[0.075]"
-            onClick={(event) => {
-              if (definition.entryType === "node") {
-                onSelectNode(definition.type, { x: event.clientX, y: event.clientY });
-              } else {
-                // 创作入口只分发意图；聊天状态由 FreezoneShell 统一处理，不调用节点工厂。
-                onActionSelected?.();
-                canvasEventBus.publish("freezone/start-creation", { actionId: definition.id });
-              }
-            }}
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-cyan-300/[0.12]">
-              <Icon className="h-4 w-4 text-cyan-200" />
-            </div>
-            <span className="line-clamp-2 w-full break-words text-[13px] leading-5 text-white/82">
-              {t(definition.menuLabelKey)}
-            </span>
-          </button>
-        );
-      })}
+    <div className="space-y-5">
+      <div className="grid grid-cols-5 justify-items-center gap-x-3 gap-y-5">
+        {CANVAS_ADD_MENU_ENTRIES.map((definition) => renderEntry(definition))}
+      </div>
+      <div className="space-y-4 pt-1">
+        <CanvasMenuSectionHeader label={t("audioTasks.section")} />
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-x-3 gap-y-2">
+          {AUDIO_TASK_MENU_ENTRIES.map((definition) => renderEntry(definition, true))}
+        </div>
+      </div>
     </div>
   );
 }

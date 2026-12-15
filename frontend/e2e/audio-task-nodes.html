@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Isolated Vite canvas fixture; Playwright supplies all API responses. -->
+<html lang="zh" class="dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body><main id="root" style="height:100vh"></main>
+<script type="module">
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {Background, ReactFlow} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import '/src/index.css';
+import '/src/i18n/index.ts';
+import {AudioTaskNode} from '/src/features/canvas/nodes/AudioTaskNode.tsx';
+import {CreditDisplayHiddenProvider} from '/src/components/credits/credit-visual.tsx';
+import {CanvasAddNodePanel} from '/src/features/canvas/ui/CanvasAddNodePanel.tsx';
+import {useCanvasStore} from '/src/stores/canvasStore.ts';
+const types = ['videoVoiceNode', 'videoDubNode', 'audioStemNode'];
+const nodeTypes = Object.fromEntries(types.map(type => [type, AudioTaskNode]));
+const nodes = types.map((type, i) => ({id:type, type, position:{x:30+i*380, y:100}, data:{}}));
+// Use the real canvas store for input resolution; do not open a user's project.
+useCanvasStore.setState({nodes:[...nodes,
+  {id:'audio', type:'audioNode', position:{x:0,y:0}, data:{audioUrl:'/static/projects/fixture/voice.wav'}},
+  {id:'video', type:'videoNode', position:{x:0,y:0}, data:{videoUrl:'/static/projects/fixture/scene.mp4'}}],
+  edges:[...types.map(target => ({id:target, source:target==='audioStemNode'?'audio':'video', target})),
+    ...(new URLSearchParams(location.search).has('wired') ? [{id:'reference', source:'audio', target:'videoVoiceNode'}] : [])]});
+function Canvas() {
+  const nodes = useCanvasStore(s => s.nodes);
+  return React.createElement(ReactFlow, {nodes:nodes.filter(n => types.includes(n.type)), nodeTypes,
+    edges:[], colorMode:'dark', proOptions:{hideAttribution:true}}, React.createElement(Background));
+}
+createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,
+  {client:new QueryClient()}, new URLSearchParams(location.search).has('menu')
+    ? React.createElement(CanvasAddNodePanel, {skillItems:[], onSelectNode:()=>{}, onSelectSkill:()=>{}, onClose:()=>{}})
+    : React.createElement(CreditDisplayHiddenProvider, {value:!new URLSearchParams(location.search).has('ee')},
+        React.createElement(Canvas))));
+</script></body></html>

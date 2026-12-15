@@ -27,6 +27,8 @@ import {
   translateSkillProviderLabel,
 } from '@/features/freezone/context/skillI18n';
 import {
+  AUDIO_TASK_MENU_ENTRIES,
+  canvasMenuIconMap,
   CanvasAddNodeGrid,
   CanvasMenuSectionHeader,
   CANVAS_MENU_ICON_CELL_CLASS,
@@ -137,6 +139,14 @@ export function NodeSelectionMenu({
           : undefined,
         disabled: !allowedTypeSet.has(CANVAS_NODE_TYPES.videoBreakdown),
       },
+      ...AUDIO_TASK_MENU_ENTRIES
+        .filter(({ type }) => allowedTypeSet.has(type))
+        .map(({ type, menuLabelKey, menuIcon }) => ({
+          key: type,
+          type,
+          label: t(menuLabelKey),
+          Icon: canvasMenuIconMap[menuIcon],
+        })),
       {
         key: 'audio',
         label: t('node.menu.audio'),

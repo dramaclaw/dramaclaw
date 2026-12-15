@@ -80,7 +80,7 @@ MEDIA_MODEL_REQUEST_ENDPOINTS: dict[str, str] = {
     "blockout": "chat/completions",
 }
 _MEDIA_REQUEST_ENDPOINTS = frozenset(
-    {*MEDIA_MODEL_REQUEST_ENDPOINTS.values(), "audio/voice-designs"}
+    {*MEDIA_MODEL_REQUEST_ENDPOINTS.values(), "audio/voice-designs", "audio/tasks"}
 )
 # 视频/图片条目各自不能带的能力字段；白模条目一个都不能带。
 _IMAGE_INCOMPATIBLE_FIELDS = frozenset(
@@ -528,10 +528,19 @@ def validate_media_model_catalog_config(
         raise MediaModelSchemaError(
             "voiceDesignMode requires prompted_speech on audio/speech"
         )
+    if "audioTaskOperations" in config and media_type != "audio":
+        raise MediaModelSchemaError("audioTaskOperations requires an audio/tasks model")
     if media_type == "audio":
         endpoint = request_schema.get("endpoint")
-        if endpoint not in {"audio/speech", "audio/voice-designs"}:
+        if endpoint not in {"audio/speech", "audio/voice-designs", "audio/tasks"}:
             raise MediaModelSchemaError("audio model requires an audio endpoint")
+        operations = config.get("audioTaskOperations")
+        if endpoint == "audio/tasks" or "audioTaskOperations" in config:
+            if (endpoint != "audio/tasks" or not isinstance(operations, list)
+                or not operations or any(op not in ("generation", "video", "dubbing", "separation")
+                                         for op in operations)
+                or len(operations) != len(set(operations)) or "targetModel" in config):
+                raise MediaModelSchemaError("audio/tasks requires valid audioTaskOperations")
         target = config.get("targetModel")
         if endpoint == "audio/voice-designs" and (
             not isinstance(target, str) or not target.strip()

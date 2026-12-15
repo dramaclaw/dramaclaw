@@ -356,6 +356,10 @@ class _PublicResolver(aiohttp.abc.AbstractResolver):
 
 
 async def _download_preview(url: str) -> bytes:
+    return await download_public_media(url, max_bytes=MAX_AUDIO_BYTES)
+
+
+async def download_public_media(url: str, *, max_bytes: int) -> bytes:
     # Do not attach the gateway authorization header to a provider media URL.
     connector = aiohttp.TCPConnector(resolver=_PublicResolver(), use_dns_cache=False)
     async with aiohttp.ClientSession(
@@ -386,13 +390,13 @@ async def _download_preview(url: str) -> bytes:
                     continue
                 if (
                     response.status != 200
-                    or (response.content_length or 0) > MAX_AUDIO_BYTES
+                    or (response.content_length or 0) > max_bytes
                 ):
                     raise VoiceDesignError("provider_bad_audio")
                 result = bytearray()
                 async for chunk in response.content.iter_chunked(65536):
                     result.extend(chunk)
-                    if len(result) > MAX_AUDIO_BYTES:
+                    if len(result) > max_bytes:
                         raise VoiceDesignError("provider_bad_audio")
                 return bytes(result)
     raise VoiceDesignError("provider_bad_audio")

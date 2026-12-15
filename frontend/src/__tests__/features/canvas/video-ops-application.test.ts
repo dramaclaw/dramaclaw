@@ -257,7 +257,7 @@ describe('videoSeparateAudio（分离音视频）', () => {
     expect(nodeById(result.audioNodeId)?.type).toBe(CANVAS_NODE_TYPES.audio);
     expect(nodeById(result.audioNodeId)?.data).toMatchObject({
       audioUrl: '/static/a.mp3',
-      displayName: 'shot_背景音',
+      displayName: 'shot_原声',
     });
     expect(nodeById(result.videoNodeId)?.data).toMatchObject({
       videoUrl: '/static/mute.mp4',

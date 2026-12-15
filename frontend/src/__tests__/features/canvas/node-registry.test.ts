@@ -78,16 +78,14 @@ describe("建边白名单", () => {
     }
   });
 
-  it("音频节点的下游只有视频与视频合成", () => {
-    // 只有这两种节点会读上游音频（视频的声轨素材 / 合成的音频轨），连到别处
-    // 不会有任何效果，只是画布上一根骗人的线。
+  it("only allows audio to feed nodes that actually consume an audio reference", () => {
     const allTypes = Object.keys(canvasNodeDefinitions) as CanvasNodeType[];
     const reachable = allTypes.filter((type) =>
       isUpstreamConnectionAllowed(CANVAS_NODE_TYPES.audio, type),
     );
 
     expect([...reachable].sort()).toEqual(
-      [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.videoCompose].sort(),
+      [CANVAS_NODE_TYPES.video, CANVAS_NODE_TYPES.videoCompose, CANVAS_NODE_TYPES.separation, CANVAS_NODE_TYPES.videoVoice].sort(),
     );
   });
 
@@ -200,6 +198,8 @@ describe("连线菜单候选", () => {
       CANVAS_NODE_TYPES.upload,
     ]);
     expect(getDownstreamSpawnTypes(CANVAS_NODE_TYPES.audio)).toEqual([
+      CANVAS_NODE_TYPES.separation,
+      CANVAS_NODE_TYPES.videoVoice,
       CANVAS_NODE_TYPES.video,
       CANVAS_NODE_TYPES.videoCompose,
     ]);

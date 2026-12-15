@@ -140,6 +140,8 @@ interface VoiceSelectionModalProps {
   currentRef: AudioVoiceRef;
   onPick: (result: VoicePickResult) => void;
   initialTab?: TabId;
+  /** Video scoring accepts an account sample, not a provider voice identifier. */
+  accountSampleOnly?: boolean;
   /**
    * 「按描述生成」草稿的隔离范围（画布里传节点 id）。不传时按弹窗实例隔离，
    * 避免不同节点/入口共用同一份试听草稿而把别处生成的候选保存到这里。
@@ -153,6 +155,7 @@ export function VoiceSelectionModal({
   currentRef,
   onPick,
   initialTab = 'library',
+  accountSampleOnly = false,
   draftScope,
 }: VoiceSelectionModalProps) {
   const { t } = useTranslation();
@@ -215,7 +218,7 @@ export function VoiceSelectionModal({
     setError(null);
     try {
       const res = await fetchFreezoneAudioReferences(project);
-      setItems(res.available ?? []);
+      setItems(accountSampleOnly && Array.isArray(res.user_voices) ? res.user_voices : res.available ?? []);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : t('node.voiceModal.loadFailed'),
@@ -223,7 +226,7 @@ export function VoiceSelectionModal({
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, accountSampleOnly]);
   reloadRef.current = reload;
 
   // ESC 关闭
@@ -276,7 +279,7 @@ export function VoiceSelectionModal({
             </button>
           ) : (
             <h2 className="text-[15px] font-semibold text-text-dark">
-              {t('node.voiceModal.title')}
+              {t(accountSampleOnly ? 'node.voiceModal.tab.mine' : 'node.voiceModal.title')}
             </h2>
           )}
           <button
@@ -327,8 +330,8 @@ export function VoiceSelectionModal({
         ) : (
         <>
         <div className="flex items-center justify-between pr-5">
-          <TabsRow tab={tab} onChange={setTab} />
-          {project && (
+          {!accountSampleOnly && <TabsRow tab={tab} onChange={setTab} />}
+          {project && !accountSampleOnly && (
             <button
               type="button"
               className="tap-button"
@@ -339,7 +342,7 @@ export function VoiceSelectionModal({
           )}
         </div>
 
-        {tab === 'library' ? (
+        {tab === 'library' && !accountSampleOnly ? (
           <LibraryTab
             currentRef={currentRef}
             onPick={onPick}
@@ -352,6 +355,7 @@ export function VoiceSelectionModal({
           />
         ) : (
           <MyVoicesTab
+            accountSampleOnly={accountSampleOnly}
             currentRef={currentRef}
             onPick={onPick}
             items={myItems}
@@ -548,6 +552,7 @@ function LibraryTab({
 // ---------------------------------------------------------------------------
 
 interface MyVoicesTabProps {
+  accountSampleOnly?: boolean;
   preview: VoicePreview;
   onDelete: (item: FreezoneAudioReferenceItem, label: string) => void;
   deletingId: string | null;
@@ -560,6 +565,7 @@ interface MyVoicesTabProps {
 }
 
 function MyVoicesTab({
+  accountSampleOnly,
   currentRef,
   onPick,
   items,
@@ -703,9 +709,11 @@ function MyVoicesTab({
             const key = voiceRefKey(ref);
             const isActive = key === currentKey;
             const label = item.label ?? voiceId ?? t('node.voiceRef.userCustom');
+            const issue = accountSampleOnly ? scoringSampleIssue(item) : null;
             return (
               <VoiceRow
                 key={voiceId ? `${voiceId}` : `mine-${idx}`}
+                disabledReason={issue ? t(issue) : undefined}
                 title={label}
                 language={item.language ?? null}
                 gender={readGender(item)}
@@ -796,6 +804,7 @@ function CenteredHint({
 }
 
 interface VoiceRowProps {
+  disabledReason?: string;
   title: string;
   language: string | null;
   gender: string | null;
@@ -815,7 +824,18 @@ function previewUrlOf(item: FreezoneAudioReferenceItem): string | null {
   return resolveMediaUrl(raw);
 }
 
+function scoringSampleIssue(item: FreezoneAudioReferenceItem) {
+  if (!item.voice_id || item.exists === false || !previewUrlOf(item)) return 'audioTasks.noSample';
+  const filename = String(item.path || item.source_filename || '');
+  const duration = Number(item.duration_ms);
+  if ((filename && !/\.(mp3|wav)$/i.test(filename)) || (duration > 0 && (duration < 2000 || duration > 30000))) {
+    return 'audioTasks.sampleLimits';
+  }
+  return null;
+}
+
 function VoiceRow({
+  disabledReason,
   title,
   language,
   gender,
@@ -858,6 +878,7 @@ function VoiceRow({
       )}
       <div className="min-w-0 flex-1 truncate text-[14px] font-medium text-text-dark">
         {title}
+        {disabledReason && <p className="truncate text-xs text-text-muted" title={disabledReason}>{disabledReason}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-text-muted">
         {language && (
@@ -891,9 +912,10 @@ function VoiceRow({
       <button
         type="button"
         onClick={onSelect}
-        disabled={isActive}
+        disabled={isActive || !!disabledReason}
+        title={disabledReason}
         className={`ml-1 inline-flex h-7 shrink-0 items-center justify-center rounded-full px-4 text-[12px] font-medium transition-colors ${
-          isActive
+          isActive || disabledReason
             ? 'cursor-default bg-white/[0.08] text-text-muted'
             : 'bg-text-dark text-bg-dark hover:bg-text-dark/90'
         }`}
