@@ -66,12 +66,58 @@ export const LOD_SHELL_EXEMPT_TYPES: ReadonlySet<string> = new Set([
 const mediaActiveNodes = new Set<string>();
 
 export function setNodeMediaActive(nodeId: string, active: boolean): void {
+  if (active === mediaActiveNodes.has(nodeId)) return;
   if (active) mediaActiveNodes.add(nodeId);
   else mediaActiveNodes.delete(nodeId);
+  notifyKeepAllMounted();
 }
 
 export function isNodeMediaActive(nodeId: string): boolean {
   return mediaActiveNodes.has(nodeId);
+}
+
+/* ------------------------------------------------------------------------- *
+ * 低缩放档「暂停视口裁剪」信号
+ *
+ * 低缩放档同样开着 onlyRenderVisibleElements，平移出视口的节点会被 React Flow
+ * 整个卸载。withLodShell 的豁免只能挡住「换成 shell」，挡不住卸载，而有几类节点
+ * 卸载就会出错：
+ *   - 正在播放的音频/视频：播放中断、进度归零（媒体活跃信号自动算在内）；
+ *   - 镜头上下文节点编辑中：草稿只在 onBlur 落盘，卸载不派发 blur；
+ *   - 技能节点续接任务中：卸载会取消续接，后端完成了也无人写回。
+ * React Flow 不支持按节点豁免裁剪，所以只要有这样的节点，低缩放档就整体关掉
+ * 裁剪（此档节点都是轻量 shell，与裁剪上线前的行为一致）；没有时照常裁剪。
+ * 高缩放档不受影响：那一档关裁剪等于把所有完整组件挂上，代价太大。
+ * ------------------------------------------------------------------------- */
+
+const mountHolds = new Set<string>();
+const keepAllMountedListeners = new Set<() => void>();
+
+function notifyKeepAllMounted(): void {
+  for (const listener of keepAllMountedListeners) listener();
+}
+
+/** 登记一个「必须保持挂载」的原因，返回撤销函数。key 用「原因:节点 id」。 */
+export function holdNodeMounted(key: string): () => void {
+  if (!mountHolds.has(key)) {
+    mountHolds.add(key);
+    notifyKeepAllMounted();
+  }
+  return () => {
+    if (mountHolds.delete(key)) notifyKeepAllMounted();
+  };
+}
+
+/** true 表示当前应关掉视口裁剪：低缩放档且有节点不能被卸载。 */
+export function shouldKeepAllNodesMounted(): boolean {
+  return lowDetailActive && (mountHolds.size > 0 || mediaActiveNodes.size > 0);
+}
+
+export function subscribeKeepAllNodesMounted(listener: () => void): () => void {
+  keepAllMountedListeners.add(listener);
+  return () => {
+    keepAllMountedListeners.delete(listener);
+  };
 }
 
 /** 手势进行中挂在画布容器上；CSS 侧据此关掉 backdrop-filter / shadow / filter。 */
@@ -127,6 +173,7 @@ export function setCanvasLowDetail(active: boolean): void {
   const wasDeferred = isCanvasMeasurementDeferred();
   lowDetailActive = active;
   notifyIfSettled(wasDeferred);
+  notifyKeepAllMounted();
 }
 
 /** true 表示「现在读布局不划算」，调用方应跳过测量。 */

@@ -7,6 +7,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -85,6 +86,8 @@ import {
   onCanvasHydrateViewport,
   setCanvasGestureActive,
   setCanvasLowDetail,
+  shouldKeepAllNodesMounted,
+  subscribeKeepAllNodesMounted,
 } from '@/features/canvas/application/canvasLod';
 import { isSupportedMediaFile } from '@/features/canvas/application/videoFileTypes';
 import { uploadLocalImageToBackend } from '@/features/canvas/application/uploadToolOutput';
@@ -2008,7 +2011,15 @@ export function Canvas({
   // 与视口子树里的节点盒子数成正比，屏外节点也照算（575 节点、0 个可见时仍 ~27ms/帧）。
   // 曾经在低缩放档关掉裁剪以避免挂载翻腾，节点一多反而整体掉到 ~30fps、缩放手势
   // ~10fps；shell 很轻，裁剪带来的挂载翻腾远比全量挂载便宜。
+  //
+  // 例外：低缩放档下有节点不能被卸载（播放中、编辑中、续接任务中，见 canvasLod
+  // 的 holdNodeMounted）时临时关掉裁剪。selector 只在这个 boolean 翻转时让
+  // Canvas 重渲染。
   const panningReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keepAllNodesMounted = useSyncExternalStore(
+    subscribeKeepAllNodesMounted,
+    shouldKeepAllNodesMounted,
+  );
   const applyLowDetailClass = useCallback((zoom: number) => {
     const lowDetail = isLowDetailZoom(zoom);
     wrapperRef.current?.classList.toggle(CANVAS_LOW_DETAIL_CLASS, lowDetail);
@@ -5075,11 +5086,12 @@ export function Canvas({
         multiSelectionKeyCode={MULTI_SELECTION_KEY_CODES}
         selectionKeyCode={null}
         deleteKeyCode={null}
-        // 所有缩放档都开视口裁剪（理由见 applyLowDetailClass 上方注释）。
+        // 所有缩放档都开视口裁剪（理由见 applyLowDetailClass 上方注释），
+        // 低缩放档有节点不能卸载时例外（keepAllNodesMounted）。
         // 首次测量前 React Flow 会强制渲染全部节点，那一遍由 withLodShell 挂成
         // 不带媒体的 shell，避免屏外节点拉原图/视频。
         // 工作流执行期保持节点挂载，避免后台节点因裁剪中断。
-        onlyRenderVisibleElements={!workflowExecutionActive}
+        onlyRenderVisibleElements={!workflowExecutionActive && !keepAllNodesMounted}
         zoomOnDoubleClick={false}
         proOptions={REACT_FLOW_PRO_OPTIONS}
         className="bg-background"

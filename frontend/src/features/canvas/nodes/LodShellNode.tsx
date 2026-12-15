@@ -225,7 +225,8 @@ const unmeasuredSelector = (id: string) =>
  * selector 返回 boolean，平移中 transform[0]/[1] 每帧变但返回值不变，不会造成
  * 每帧重渲染；只在缩放跨过阈值那一次全体切换。切换即完整组件的 mount/unmount，
  * 与 onlyRenderVisibleElements 的视口裁剪同构——组件早已被要求把重要状态放
- * store/模块级缓存（各组件内注释多处言明），此处不引入新的状态丢失面。
+ * store/模块级缓存（各组件内注释多处言明）。豁免类型和媒体活跃只挡得住换 shell，
+ * 挡不住裁剪卸载；后者靠 canvasLod 的 holdNodeMounted 在低缩放档临时关裁剪。
  */
 // 各节点组件的 props 都是自家收窄过的 XxxNodeProps（interface data 不满足
 // Record<string, unknown> 的结构约束），这里与 React Flow 的 NodeTypes 一样按
@@ -265,8 +266,8 @@ export function withLodShell(
     //   - 缩放升档时视口内的所有 shell 分批升级，摊平原先单次提交的长帧。
     //   - 换画布 hydrate 首帧挂载的节点（见 canvasLod 的 hydrate burst）：几百个
     //     节点同一次提交挂完是切画布卡顿的主要来源，先出 shell 再分批补齐。
-    // 反方向（完整 → shell）立即生效：降档必须与裁剪开关同一提交（见 Canvas
-    // 的 applyLowDetailClass 注释），且换成 shell 本身就便宜。
+    // 反方向（完整 → shell）立即生效：换成 shell 本身就便宜，降档那一刻视口里的
+    // 完整组件同一提交换掉，不会出现大缩放的完整组件挤在小视口里的一帧。
     const [heldShell, setHeldShell] = useState(
       () =>
         wantShell ||
