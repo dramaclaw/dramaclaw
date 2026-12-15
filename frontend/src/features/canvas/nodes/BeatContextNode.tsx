@@ -10,6 +10,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { holdNodeMounted } from "@/features/canvas/application/canvasLod";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -653,6 +654,13 @@ export const BeatContextNode = memo(
       [snapshot.detectedProps],
     );
     const [visualDraft, setVisualDraft] = useState(visualInitial);
+    // 草稿只在 onBlur 落盘，React 卸载不派发 blur：编辑期间低缩放档不能把本节点
+    // 裁掉（见 canvasLod 的 holdNodeMounted）。
+    const [editing, setEditing] = useState(false);
+    useEffect(
+      () => (editing ? holdNodeMounted(`beat-context-edit:${id}`) : undefined),
+      [editing, id],
+    );
     const [identityDraft, setIdentityDraft] =
       useState<string[]>(snapshotIdentities);
     const [propDraft, setPropDraft] = useState<string[]>(snapshotProps);
@@ -1125,6 +1133,12 @@ export const BeatContextNode = memo(
       <div
         className="group relative h-full w-full overflow-visible"
         style={{ width: resolvedWidth, height: resolvedHeight }}
+        onFocus={() => setEditing(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setEditing(false);
+          }
+        }}
       >
         <Handle
           type="source"

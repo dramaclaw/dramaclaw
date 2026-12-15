@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { playPikoUiSound } from "./piko-audio";
 import popupStyles from "./piko-popup.module.css";
 import iconStyles from "./piko-icon-button.module.css";
@@ -17,13 +18,13 @@ import { cn } from "@/lib/utils";
 import { PIKO_RESIDENT_OPTIONS, isPlayablePikoResident, type PikoResidentId } from "./piko-residents";
 import { PikoThreeSlicePanelSkin } from "./PikoThreeSlicePanelSkin";
 
-const CLOSE_CONTROL_SRC = "/piko/world/ui/piko-world-close-icon-v1.png";
+const CLOSE_CONTROL_SRC = pikoAssetUrl("world/ui/piko-world-close-icon-v1.png");
 const PANEL_TOP_SRC =
-  "/piko/world/ui/resident-selector/piko-world-resident-selector-panel-top-v1.png";
+  pikoAssetUrl("world/ui/resident-selector/piko-world-resident-selector-panel-top-v1.png");
 const PANEL_MIDDLE_SRC =
-  "/piko/world/ui/resident-selector/piko-world-resident-selector-panel-middle-v1.png";
+  pikoAssetUrl("world/ui/resident-selector/piko-world-resident-selector-panel-middle-v1.png");
 const PANEL_BOTTOM_SRC =
-  "/piko/world/ui/resident-selector/piko-world-resident-selector-panel-bottom-v1.png";
+  pikoAssetUrl("world/ui/resident-selector/piko-world-resident-selector-panel-bottom-v1.png");
 
 type PikoResidentSelectorDialogProps = {
   open: boolean;

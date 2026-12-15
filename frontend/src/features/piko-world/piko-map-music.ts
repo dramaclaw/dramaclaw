@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import type { PikoMapId } from "./piko-map-transitions";
-const ROOT = "/piko/world/audio/bgm";
+const ROOT = pikoAssetUrl("world/audio/bgm");
 export const PIKO_MUSIC_PLAYLISTS = {
   courtyard: [`${ROOT}/welcome-courtyard-01.mp3`],
   courtyardWarm: [`${ROOT}/welcome-courtyard-warm.mp3`],

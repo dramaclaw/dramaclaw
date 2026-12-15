@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { afterEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import {
@@ -17,7 +18,7 @@ import { pointInPolygon } from "./navigation-geometry";
 
 it("keeps the v5 atlas contract internally consistent", () => {
   expect(CANOPY_ATLAS_SRC).toBe("effects/east-tree-canopy-atlas-v5.png");
-  const png = readFileSync(`public/piko/world/maps/welcome-courtyard/${CANOPY_ATLAS_SRC}`);
+  const png = readFileSync(pikoAssetFixturePath(`world/maps/welcome-courtyard/${CANOPY_ATLAS_SRC}`));
   expect(png.subarray(1, 4).toString()).toBe("PNG");
   expect(png.readUInt32BE(16)).toBe(1983);
   expect(png.readUInt32BE(20)).toBe(793);

@@ -1,5 +1,6 @@
+import { pikoAssetUrl } from "@/lib/piko-assets";
+import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { renderHook, act } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { PIKO_MAP_MUSIC, PIKO_MUSIC_PLAYLISTS } from "./piko-map-music";
 import { PIKO_MAP_TRANSITIONS } from "./piko-map-transitions";
@@ -26,7 +27,7 @@ it("covers every map explicitly and keeps the supplied shared groups together", 
   expect(PIKO_MAP_MUSIC["welcome-courtyard"]).toEqual([
     PIKO_MUSIC_PLAYLISTS.courtyard[0], PIKO_MUSIC_PLAYLISTS.courtyardWarm[0],
   ]);
-  for (const file of files) expect(readFileSync(`public${file}`).length).toBeGreaterThan(1000);
+  for (const file of files) expect(pikoPublishedAsset(file)?.bytes).toBeGreaterThan(1000);
 });
 it("preserves shared playback and crossfades different regions over three seconds", async () => {
   vi.useFakeTimers(); const clips = mockAudio();
@@ -56,10 +57,10 @@ it("plays the new courtyard track first and includes the warm version next", asy
   const stop = startPikoMusic(PIKO_MAP_MUSIC["welcome-courtyard"]!);
   await Promise.resolve();
   expect(clips[0].loop).toBe(false);
-  expect(clips[0].src).toBe("/piko/world/audio/bgm/welcome-courtyard-01.mp3");
+  expect(clips[0].src).toBe(pikoAssetUrl("world/audio/bgm/welcome-courtyard-01.mp3"));
   clips[0].dispatchEvent(new Event("ended"));
   await Promise.resolve();
-  expect(clips[0].src).toBe("/piko/world/audio/bgm/welcome-courtyard-warm.mp3");
+  expect(clips[0].src).toBe(pikoAssetUrl("world/audio/bgm/welcome-courtyard-warm.mp3"));
   stop(); vi.advanceTimersByTime(800);
 });
 

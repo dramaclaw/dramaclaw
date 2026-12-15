@@ -40,6 +40,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from novelvideo.api.routes.product_surfaces import require_world_generation_access
 from novelvideo.api.routes.voice_design import (
     SaveUserVoiceRequest,
     UserVoiceResponse,
@@ -175,6 +176,7 @@ from novelvideo.freezone.agent_canvas import (
 )
 from novelvideo.freezone.agent_canvas_config import agent_canvas_executor
 from novelvideo.freezone.agent_canvas_metrics import count as count_canvas_metric
+from novelvideo.freezone.canvas_core_client import CanvasCoreServiceError
 from novelvideo.freezone.canvas_core_pool import CanvasCoreError
 from novelvideo.freezone.canvas_creation import create_user_canvas, describe_project_canvases
 from novelvideo.freezone.canvas_links import canvas_page_url, public_origin
@@ -2896,7 +2898,7 @@ async def _start_or_enqueue_mainline_scene_360_task(
         ctx,
         product_surface="freezone",
         task_type=task_type,
-        queue_kind="world",
+        queue_kind="default",
         episode=0,
         scope=job_id,
         payload={
@@ -7522,6 +7524,7 @@ async def freezone_image_to_3gs(
     ctx, username, project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
+    await require_world_generation_access(ctx.requester_user_id)
 
     try:
         source_path = resolve_static_url_to_path(body.source_url, project_dir)
@@ -16114,11 +16117,19 @@ def _raise_canvas_creation_core_http(exc: CanvasCoreError) -> None:
         raise HTTPException(422, {
             "code": "invalid_canvas_create_request", "message": str(exc),
         }) from exc
-    raise HTTPException(503, {
-        "code": exc.code,
-        "message": "Canvas creation requires Node.js and the server canvas bundle built "
-        "with `pnpm run build:canvas-server` in frontend/.",
-    }) from exc
+    if not isinstance(exc, CanvasCoreServiceError):
+        message = (
+            "Canvas creation requires Node.js and the server canvas bundle built "
+            "with `pnpm run build:canvas-server` in frontend/."
+        )
+    elif exc.code in {"canvas_core_busy", "canvas_core_timeout"}:
+        message = "The canvas-core service is busy. Try again shortly."
+    else:
+        message = (
+            "The canvas-core service is unavailable. Your request is not the cause. "
+            "The deployment operator needs to check the canvas-core service."
+        )
+    raise HTTPException(503, {"code": exc.code, "message": message}) from exc
 
 
 def _canvas_url_field(project: str, canvas_id: str) -> dict[str, str]:

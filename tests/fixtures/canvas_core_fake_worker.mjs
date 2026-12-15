@@ -53,6 +53,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         receipt: { canvas_apply_status: 'applied' },
       };
       break;
+    case 'wait':
+      await new Promise(resolve => setTimeout(resolve, payload.ms));
+      result = { pid: process.pid, count };
+      break;
     default: result = {};
   }
   console.log(JSON.stringify({ id, ok: true, result }));

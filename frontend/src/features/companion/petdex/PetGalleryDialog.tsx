@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -45,7 +46,7 @@ type AccessoryPreview = { src: string };
 const ACCESSORY_PREVIEW_WIDTH = 76;
 const ACCESSORY_PREVIEW_HEIGHT = 76;
 const ACCESSORY_PREVIEW_GAP = 8;
-const EMPTY_ACCESSORY_PREVIEW_SRC = "/piko/accessories/emperor-new-clothes-preview.png";
+const EMPTY_ACCESSORY_PREVIEW_SRC = pikoAssetUrl("accessories/emperor-new-clothes-preview.png");
 const PRIMARY_ACTION_BUTTON_CLASS =
   "rounded-[9px] bg-primary text-primary-foreground shadow-none hover:bg-primary/90 active:bg-primary/80 disabled:bg-primary disabled:text-primary-foreground";
 

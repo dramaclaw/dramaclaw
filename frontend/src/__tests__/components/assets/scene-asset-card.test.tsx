@@ -125,9 +125,9 @@ describe("SceneAssetCard", () => {
     expect(screen.queryByText("/tmp/director_worlds/hall/v1")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "上传/替换 自定义 包" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除 自定义 包" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "正面→导演世界" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "背面→导演世界" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "360→导演世界" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "正面→导演世界" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "背面→导演世界" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "360→导演世界" })).toBeEnabled();
     expect(screen.queryByText(/voxel/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/DirectorStage/i)).not.toBeInTheDocument();
 
@@ -162,6 +162,30 @@ describe("SceneAssetCard", () => {
     expect(screen.getByRole("alertdialog")).toHaveTextContent("8");
     fireEvent.click(screen.getByRole("button", { name: "确认并启动" }));
     expect(handlers.onGenerateStagePly).toHaveBeenCalledWith("pano");
+  });
+
+  it("only disables world generation when the world surface is closed", () => {
+    const handlers = renderCard({
+      name: "皇宫大殿",
+      scene_type: "interior",
+      environment_prompt: "",
+      description: "",
+      aliases: [],
+      notes: "",
+      master_url: "/static/master.png",
+      reverse_master_url: "/static/reverse.png",
+      pano_url: "/static/pano.png",
+    }, { worldUnavailableMessage: "世界模型维护中" });
+
+    expect(screen.getByText("世界模型维护中")).toBeVisible();
+    for (const name of ["正面→导演世界", "背面→导演世界", "360→导演世界"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    for (const name of ["生成 360", "上传/替换 360", "上传/替换 自定义 包", "打开导演世界"]) {
+      expect(screen.getByRole("button", { name })).toBeEnabled();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "打开导演世界" }));
+    expect(handlers.onOpenStageViewer).toHaveBeenCalledOnce();
   });
 
   it("disables Director World conversion when the organization price is unavailable", () => {

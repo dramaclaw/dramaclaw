@@ -11,6 +11,11 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { LEGACY_PROJECT_REIMPORT_EVENT } from "@/lib/api-errors";
 import { Header } from "@/components/layout/header";
 import {
   endRouteSwitch,
@@ -57,6 +62,12 @@ function AppLayout() {
   const validateSession = useAuthStore((s) => s.validateSession);
   const refreshAvatar = useAuthStore((s) => s.refreshAvatar);
   const [validated, setValidated] = useState(false);
+  const [reimportOpen, setReimportOpen] = useState(false);
+  useEffect(() => {
+    const showReimport = () => setReimportOpen(true);
+    window.addEventListener(LEGACY_PROJECT_REIMPORT_EVENT, showReimport);
+    return () => window.removeEventListener(LEGACY_PROJECT_REIMPORT_EVENT, showReimport);
+  }, []);
   const [pikoStationOpen, setPikoStationOpen] = useState(false);
   useEffect(() => {
     const open = () => setPikoStationOpen(true);
@@ -255,6 +266,20 @@ function AppLayout() {
             {!isFreezoneCompose && <Header ambientBackground={isProjectDashboard} />}
             {!isFreezoneCompose && <MyBuddyCompanion />}
             <AccessoryUnlockPrompt />
+            <AlertDialog open={reimportOpen} onOpenChange={setReimportOpen}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("common.legacyProjectTitle")}</AlertDialogTitle>
+                  <AlertDialogDescription>{t("common.legacyProjectReimport")}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => void navigate({ to: "/", hash: "create-project" })}>
+                    {t("common.legacyProjectCreate")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <VersionUpdateDialog />
             <PikoInspirationStation
               open={pikoStationOpen}

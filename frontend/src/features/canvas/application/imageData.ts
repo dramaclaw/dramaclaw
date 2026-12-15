@@ -211,11 +211,12 @@ export function withImageCacheBust(imageUrl: string, token: string | number | nu
 // 元素已经没有新东西可教我们，调用方改从记录里读（见 nodeBodyImageMeasurement）。
 // 尺寸未知的节点照旧加载原图、照旧测量、照旧落库，下次挂载自然就用上变体了。
 //
-// 前端只请求生产会预热的 320px thumb。按 displayEdge × zoom × devicePixelRatio
-// 算出这一格需要的设备像素；thumb 盖不住就回原图，避免放大模糊。
+// 副本阶梯是 320 / 640 / 1280（thumb / thumb2x / card）。按 displayEdge × zoom ×
+// devicePixelRatio 算出这一格需要的设备像素，挑盖得住的最小一档；1280 也盖不住
+// 就回原图，避免放大模糊。
 //
-// 用 zoom 但不怕抖：pickMediaVariant 的输出只有 thumb 和 null，节点订阅的是这个
-// 量化结果而不是 zoom 本身，只在跨过 320px 阈值时切换 src。
+// 用 zoom 但不怕抖：pickMediaVariant 的输出只有三档和 null，节点订阅的是这个
+// 量化结果而不是 zoom 本身，只在跨过档位阈值时切换 src。
 //
 // 全屏查看器 / 下载 / 导出 / 各类编辑器一律仍然拿原图，见各调用点的
 // viewerSourceUrl。

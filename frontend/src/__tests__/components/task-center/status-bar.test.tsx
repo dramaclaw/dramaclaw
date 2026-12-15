@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
@@ -99,7 +100,7 @@ describe("TaskStatusBar", () => {
       name: enTranslation.pikoMiniGame.statusTooltip,
     });
     const artwork = container.querySelector<HTMLImageElement>(
-      'img[src="/piko/entry/piko-game-launcher.png"]',
+      `img[src="${pikoAssetUrl("entry/piko-game-launcher.png")}"]`,
     );
 
     expect(artwork).toHaveAttribute("alt", "");

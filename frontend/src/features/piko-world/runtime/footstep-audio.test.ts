@@ -1,3 +1,4 @@
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { afterEach, expect, it, vi } from "vitest";
 import { createGrassFootsteps, GRASS_STEP_SOURCES } from "./footstep-audio";
 import { readFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { readFileSync } from "node:fs";
 afterEach(() => { vi.unstubAllGlobals(); });
 it("ships three short PCM recordings", () => {
   for (const src of GRASS_STEP_SOURCES) {
-    const file = readFileSync("public" + src);
+    const file = readFileSync(pikoAssetFixturePath(src));
     expect(file.toString("ascii",0,4)).toBe("RIFF");
     expect(file.length).toBeLessThan(30000);
   }

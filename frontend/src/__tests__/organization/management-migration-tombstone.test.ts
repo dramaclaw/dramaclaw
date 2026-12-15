@@ -182,15 +182,20 @@ describe("organization administration migration tombstone", () => {
 
   it("uses ordinary global nginx policy with no invitation exceptions", () => {
     const nginx = source("docker/nginx.conf.template");
+    const spaLocation = nginx.match(/^([ \t]+)location[ \t]+\/[ \t]*\{([\s\S]*?)^\1\}/m)?.[2] ?? "";
 
     expect(nginx).toContain("access_log /var/log/nginx/access.log combined;");
-    expect(nginx).toContain('add_header Cache-Control "no-cache" always;');
-    expect(nginx).toContain('add_header Referrer-Policy "strict-origin-when-cross-origin" always;');
+    expect(spaLocation).toContain('add_header Cache-Control "no-cache" always;');
+    expect(spaLocation).toContain('add_header Referrer-Policy "strict-origin-when-cross-origin" always;');
+    expect(spaLocation).not.toContain('add_header Referrer-Policy "no-referrer"');
+    expect(spaLocation).not.toContain('add_header Cache-Control "no-store"');
+
+    // Invitation-specific locations and maps must stay absent. Other endpoints
+    // can choose their own cache and referrer headers.
     expect(nginx).not.toContain("$invite_");
     expect(nginx).not.toMatch(/\^\\?\/invite\//);
-    expect(nginx).not.toContain("/api/v1/org/invites/");
-    expect(nginx).not.toContain('add_header Referrer-Policy "no-referrer"');
-    expect(nginx).not.toContain('add_header Cache-Control "no-store"');
+    expect(nginx).not.toMatch(/^[ \t]*location[ \t]+(?:(?:=|\^~|~\*?)[ \t]+)?["']?\^?\\?\/invite(?:\\?\/|[ \t"'{\$]|$)/m);
+    expect(nginx).not.toContain("/api/v1/org/invites");
   });
 
   it("does not retain CE-gated organization management dead code", () => {

@@ -27,7 +27,6 @@ SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = [
-    "src/novelvideo/assets/ladybug-json/**",
     "LICENSES/MIT.txt",
 ]
 precedence = "override"

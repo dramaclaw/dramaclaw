@@ -88,6 +88,30 @@ async def test_home_first_screen(store, monkeypatch):
     })]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frame_type", ["scope.changed", "history.page"])
+async def test_history_frame_reports_codex_unavailable(store, monkeypatch, frame_type):
+    scope = ChatScope(kind="home")
+    append_users(store, scope, 1)
+    monkeypatch.setattr(service, "read_codex_scope_history", AsyncMock(
+        side_effect=CodexHistoryUnavailable("private diagnostic text"),
+    ))
+    websocket = RecordingWebSocket()
+    user = {"username": "alice"}
+
+    if frame_type == "scope.changed":
+        await routes._send_scope_changed(websocket, user, "alice", scope)
+    else:
+        await routes._send_history_page(
+            websocket, user, "alice", scope, '{"codex":"older","row":2,"codex_done":false}',
+        )
+
+    frame, = websocket.frames
+    assert frame["type"] == frame_type
+    assert [message["content"] for message in frame["history"]] == ["user1"]
+    assert frame.get("history_unavailable") is True
+
+
 def websocket_app(monkeypatch):
     effects = []
 

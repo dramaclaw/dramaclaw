@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { MAYOR_IDLE_DURATION, MAYOR_IDLE_TIMELINE, mayorIdleFrameAt } from "./mayor-idle";
@@ -7,7 +8,7 @@ it("uses the approved non-uniform timeline unchanged", () => {
   const approved = JSON.parse(readFileSync("../piko-world/art/review/mayor-idle-v1/mayor-idle.json", "utf8"));
   expect(MAYOR_IDLE_TIMELINE).toEqual(approved.timeline);
   expect(MAYOR_IDLE_DURATION).toBe(5280);
-  const runtime = readFileSync("public/piko/world/characters/mayor-idle-v1/mayor-idle-sheet.png");
+  const runtime = readFileSync(pikoAssetFixturePath("world/characters/mayor-idle-v1/mayor-idle-sheet.png"));
   const source = readFileSync("../piko-world/art/review/mayor-idle-v1/mayor-idle-sheet.png");
   expect(runtime.equals(source)).toBe(true);
 });

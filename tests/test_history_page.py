@@ -87,6 +87,10 @@ async def no_codex(before):
     return None
 
 
+async def unavailable_codex(before):
+    raise CodexHistoryUnavailable("private diagnostic text")
+
+
 @pytest.mark.asyncio
 async def test_merge(history_page, chat, caplog):
     append(chat, "user", "user1", turn_id="business-0001")
@@ -214,11 +218,8 @@ async def test_codex_unavailable(history_page, chat, caplog):
     append(chat, "assistant", "old", turn_id="business-0001",
            idempotency_key="assistant:business-0001")
 
-    async def unavailable(before):
-        raise CodexHistoryUnavailable("private diagnostic text")
-
     with caplog.at_level(logging.INFO, logger="novelvideo.chat.history_page"):
-        page = await read_page(history_page, chat, unavailable)
+        page = await read_page(history_page, chat, unavailable_codex)
     assert [(m["role"], m["content"]) for m in page.history] == [
         ("user", "hello"), ("assistant", "old"),
     ]
@@ -228,6 +229,37 @@ async def test_codex_unavailable(history_page, chat, caplog):
     assert "scope=home" in warnings[0].message
     assert "private diagnostic text" not in caplog.text
     assert "hello" not in caplog.text
+    assert page.codex_unavailable is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [False, True], ids=["unavailable", "available"])
+async def test_history_cards_stay_in_their_turn(history_page, chat, available):
+    store, scope = chat
+    append_turns(chat, 5)
+    error = append(chat, "assistant", "error-0005", turn_id="business-0005",
+                   metadata={"chat_error": True})
+    for index in (3, 4):
+        store.append_ui_event(USER, scope, f"business-{index:04d}", {
+            "type": "assistant.clarification.request", "submitted": True,
+            "clarification_id": f"question-{index}",
+        })
+
+    read = codex_reader(5) if available else unavailable_codex
+    page = await read_page(history_page, chat, read)
+    messages = {message["id"]: message for message in page.history}
+    assert not messages[error["id"]].get("ui_events")
+    assert {
+        message["id"]: [(message["turn_id"], event["turn_id"], event["clarification_id"])
+                        for event in message["ui_events"]]
+        for message in page.history if message.get("ui_events")
+    } == {
+        (f"assistant:turn-{index:04d}" if available else f"ui-events:business-{index:04d}"): [
+            (f"business-{index:04d}", f"business-{index:04d}", f"question-{index}"),
+        ]
+        for index in (3, 4)
+    }
+    assert page.codex_unavailable is (not available)
 
 
 @pytest.mark.asyncio
@@ -414,16 +446,28 @@ async def test_whole_browser_page_byte_bound_and_complete_ids(history_page, chat
         assert len(json.dumps(page.history, ensure_ascii=False).encode()) <= (
             4 * 1024 * 1024 + 64 * 1024
         )
-    assert [m["id"] for p in reversed(pages) for m in p.history
-            if isinstance(m["id"], int)] == row_ids
-    assert [m["id"] for p in reversed(pages) for m in p.history
-            if isinstance(m["id"], str)] == [
+    source_ids = []
+    for page in reversed(pages):
+        assistant_turns = {
+            m["turn_id"] for m in page.history
+            if m["role"] == "assistant" and not str(m["id"]).startswith("ui-events:")
+        }
+        for message in page.history:
+            if str(message["id"]).startswith("ui-events:"):
+                assert message["turn_id"] not in assistant_turns
+                assert message["role"] == "assistant"
+                assert message["id"] == f"ui-events:{message['turn_id']}"
+                assert message["ui_events"]
+            else:
+                source_ids.append(message["id"])
+    assert [i for i in source_ids if isinstance(i, int)] == row_ids
+    assert [i for i in source_ids if isinstance(i, str)] == [
         f"assistant:turn-{index:04d}" for index in range(1, 101)
     ]
 
 
 @pytest.mark.asyncio
-async def test_chat_ui_events_attach_to_user_message_when_turn_has_no_assistant(
+async def test_chat_ui_events_follow_user_in_assistant_row_when_turn_has_no_assistant(
     history_page, chat,
 ):
     store, scope = chat
@@ -434,8 +478,10 @@ async def test_chat_ui_events_attach_to_user_message_when_turn_has_no_assistant(
 
     page = await read_page(history_page, chat, no_codex)
 
-    assert [(m["role"], m["content"]) for m in page.history] == [("user", "加个视频节点")]
+    assert [(m["role"], m["content"]) for m in page.history] == [("user", "加个视频节点"), ("assistant", "")]
+    assert not page.history[0].get("ui_events")
+    assert page.history[1]["id"] == "ui-events:turn-a"
     assert [(e["type"], e["clarification_id"], e["question"])
-            for e in page.history[0]["ui_events"]] == [
+            for e in page.history[1]["ui_events"]] == [
         ("assistant.clarification.request", "c1", "继续?"),
     ]

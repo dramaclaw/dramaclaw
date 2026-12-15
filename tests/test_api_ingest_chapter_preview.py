@@ -58,7 +58,10 @@ def _structured_config(project_dir):
     )
 
 
-def _project_scope_resolver(project_dir):
+def _project_scope_resolver(project_dir, *, structured=True):
+    if structured:
+        _structured_config(project_dir)
+
     async def resolve(*args, **kwargs):
         return _legacy_resolution(project_dir)
 
@@ -818,7 +821,7 @@ async def test_upload_novel_text_too_large_preserves_existing_same_name(
         _project_scope_resolver(tmp_path),
     )
 
-    replacement = "第一章 超长正文\n" + "字" * 100_001
+    replacement = "第一章 超长正文\n" + "字" * 1_000_001
     upload = UploadFile(
         file=io.BytesIO(replacement.encode("utf-8")),
         filename="novel.txt",
@@ -833,11 +836,11 @@ async def test_upload_novel_text_too_large_preserves_existing_same_name(
     assert response["ok"] is False
     assert response["error_type"] == "text_too_large"
     assert response["data"] == {
-        "limit_chars": 100_000,
-        "actual_chars": 100_008,
+        "limit_chars": 1_000_000,
+        "actual_chars": 1_000_008,
     }
-    assert "100,008 字" in response["error"]
-    assert "100,000 字" in response["error"]
+    assert "1,000,008 字" in response["error"]
+    assert "1,000,000 字" in response["error"]
     assert existing.read_text(encoding="utf-8") == NOVEL_TEXT
     assert list((uploads_dir / ".staging").glob("upload-*")) == []
 
@@ -859,7 +862,7 @@ async def test_upload_novel_file_too_large_preserves_existing_same_name(
     )
 
     upload = UploadFile(
-        file=io.BytesIO(b"x" * (512 * 1024 + 1)),
+        file=io.BytesIO(b"x" * (8 * 1024 * 1024 + 1)),
         filename="novel.txt",
     )
     response = await ingest.upload_novel(
@@ -870,9 +873,9 @@ async def test_upload_novel_file_too_large_preserves_existing_same_name(
 
     assert response == {
         "ok": False,
-        "error": "文件超过 512KB 上限，请压缩文件或拆分正文后重新上传。",
+        "error": "文件超过 8MB 上限，请压缩文件或拆分正文后重新上传。",
         "error_type": "file_too_large",
-        "data": {"limit_bytes": 512 * 1024},
+        "data": {"limit_bytes": 8 * 1024 * 1024},
     }
     assert existing.read_text(encoding="utf-8") == NOVEL_TEXT
     assert list((uploads_dir / ".staging").glob("upload-*")) == []
@@ -906,6 +909,7 @@ async def test_start_ingest_rejects_unsupported_extension_before_ray(
 ):
     from novelvideo.api.routes import ingest
 
+    _structured_config(tmp_path)
     uploads_dir = tmp_path / "uploads"
     uploads_dir.mkdir()
     (uploads_dir / "novel.pdf").write_bytes(b"%PDF-1.7")
@@ -931,9 +935,10 @@ async def test_start_ingest_rejects_existing_file_over_character_limit(
 ):
     from novelvideo.api.routes import ingest
 
+    _structured_config(tmp_path)
     uploads_dir = tmp_path / "uploads"
     uploads_dir.mkdir()
-    oversized_text = "第一章\n" + "字" * 100_001
+    oversized_text = "第一章\n" + "字" * 1_000_001
     (uploads_dir / "novel.txt").write_text(oversized_text, encoding="utf-8")
     monkeypatch.setattr(
         ingest,
@@ -959,8 +964,8 @@ async def test_start_ingest_rejects_existing_file_over_character_limit(
     assert response["ok"] is False
     assert response["error_type"] == "text_too_large"
     assert response["data"] == {
-        "limit_chars": 100_000,
-        "actual_chars": 100_004,
+        "limit_chars": 1_000_000,
+        "actual_chars": 1_000_004,
     }
 
 
@@ -970,9 +975,10 @@ async def test_start_ingest_rejects_existing_file_over_size_limit_before_parse(
 ):
     from novelvideo.api.routes import ingest
 
+    _structured_config(tmp_path)
     uploads_dir = tmp_path / "uploads"
     uploads_dir.mkdir()
-    (uploads_dir / "novel.txt").write_bytes(b"x" * (1024 * 1024 + 1))
+    (uploads_dir / "novel.txt").write_bytes(b"x" * (8 * 1024 * 1024 + 1))
     monkeypatch.setattr(
         ingest,
         "resolve_project_scope",
@@ -996,9 +1002,9 @@ async def test_start_ingest_rejects_existing_file_over_size_limit_before_parse(
 
     assert response == {
         "ok": False,
-        "error": "文件超过 1MB 上限，请压缩文件或拆分正文后重新上传。",
+        "error": "文件超过 8MB 上限，请压缩文件或拆分正文后重新上传。",
         "error_type": "file_too_large",
-        "data": {"limit_bytes": 1024 * 1024},
+        "data": {"limit_bytes": 8 * 1024 * 1024},
     }
 
 
@@ -1136,7 +1142,7 @@ async def test_start_ingest_preserves_legacy_canonical_novel_for_reimport(
     monkeypatch.setattr(
         ingest,
         "resolve_project_scope",
-        _project_scope_resolver(tmp_path),
+        _project_scope_resolver(tmp_path, structured=False),
     )
 
     response = await ingest.start_ingest(
@@ -1150,9 +1156,9 @@ async def test_start_ingest_preserves_legacy_canonical_novel_for_reimport(
     )
 
     assert response["ok"] is False
-    assert "project context" in response["error"]
+    assert response["code"] == "LEGACY_PROJECT_REIMPORT_REQUIRED"
     preserved = tmp_path / "uploads" / "novel.txt"
-    assert preserved.read_text(encoding="utf-8") == NOVEL_TEXT
+    assert not preserved.exists()
     assert canonical.read_text(encoding="utf-8") == NOVEL_TEXT
 
 
@@ -1171,7 +1177,7 @@ async def test_legacy_long_novel_remains_limited_before_queue(
             json.dumps({"knowledge_pipeline": pipeline})
         )
     monkeypatch.setattr(
-        ingest, "resolve_project_scope", _project_scope_resolver(tmp_path)
+        ingest, "resolve_project_scope", _project_scope_resolver(tmp_path, structured=False)
     )
     text = "第一章\n" + "字" * 110_000
     upload = UploadFile(file=io.BytesIO(text.encode()), filename="legacy.txt")
@@ -1182,7 +1188,8 @@ async def test_legacy_long_novel_remains_limited_before_queue(
         user={"username": "admin"},
     )
     assert response["ok"] is False
-    assert response["data"]["limit_chars"] == 100_000
+    assert response["code"] == "LEGACY_PROJECT_REIMPORT_REQUIRED"
+    assert not (tmp_path / "uploads").exists()
     uploads = tmp_path / "uploads"
     uploads.mkdir(exist_ok=True)
     (uploads / "legacy.txt").write_text(text)
@@ -1195,7 +1202,7 @@ async def test_legacy_long_novel_remains_limited_before_queue(
         user={"username": "admin"},
     )
     assert response["ok"] is False
-    assert response["data"]["limit_chars"] == 100_000
+    assert response["code"] == "LEGACY_PROJECT_REIMPORT_REQUIRED"
 
 
 @pytest.mark.asyncio
@@ -1245,14 +1252,11 @@ async def test_structured_import_limits_match_upload_and_start(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry_count", [1, 2])
-@pytest.mark.parametrize("structured", [False, True])
 async def test_upload_docx_rejects_total_expanded_size_and_preserves_original(
-    tmp_path, monkeypatch, entry_count, structured
+    tmp_path, monkeypatch, entry_count
 ):
     from novelvideo.api.routes import ingest
 
-    if structured:
-        _structured_config(tmp_path)
     monkeypatch.setattr(
         ingest, "resolve_project_scope", _project_scope_resolver(tmp_path)
     )

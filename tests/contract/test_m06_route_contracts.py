@@ -445,6 +445,9 @@ def _assert_skill_task_shape(payload: dict, *, task_type: str):
 def test_m06_ingest_upload_preview_and_unsupported_format(m06_client_factory):
     client, _backend, _task_manager, _project_dir, _assets, _store = m06_client_factory("inline")
 
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(_assets.ctx.state_dir, knowledge_pipeline="structured_v1")
+
     response = client.post(
         f"/api/v1/projects/{_PROJECT}/ingest/upload",
         files={
@@ -552,6 +555,8 @@ def test_m06_ingest_start_task_shape_is_ce_ee_isomorphic(m06_client_factory, bac
     from novelvideo.project_config import load_project_config_file_from_state_dir
 
     client, task_backend, _task_manager, project_dir, _assets, _store = m06_client_factory(backend)
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(_assets.ctx.state_dir, knowledge_pipeline="structured_v1")
     upload = project_dir / "uploads" / "novel.txt"
     upload.parent.mkdir(parents=True, exist_ok=True)
     upload.write_text(
@@ -575,6 +580,43 @@ def test_m06_ingest_start_task_shape_is_ce_ee_isomorphic(m06_client_factory, bac
         ]
         == "novel.txt"
     )
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_freezone_world_surface(m06_client_factory, world_surface, available):
+    client, backend, _, _, assets, _ = m06_client_factory("inline")
+    access, meter = world_surface(available)
+
+    response = client.post(
+        f"/api/v1/projects/{_PROJECT}/freezone/image-to-3gs",
+        json={"source_url": assets.image_url, "source_kind": "master"},
+    )
+
+    if available:
+        assert response.status_code == 200
+        assert backend.calls[-1]["queue_kind"] == "world"
+    else:
+        assert response.status_code == 403
+        assert response.json()["detail"] == {
+            "code": "product_surface_unavailable",
+            "surface_code": "world",
+            "message": "世界模型维护中",
+        }
+        assert backend.calls == []
+        assert meter.calls == []
+        assert meter.charges == []
+    access.assert_awaited_once_with("user-alice")
+
+
+def test_freezone_scene_360_uses_default_queue_when_world_disabled(m06_client_factory, world_surface):
+    client, backend, _, _, assets, _ = m06_client_factory("inline")
+    world_surface(False)
+    response = client.post(
+        f"/api/v1/projects/{_PROJECT}/freezone/scene-360",
+        json={"reference_url": assets.scene_master_url, "mode": "candidate"},
+    )
+    assert response.status_code == 200
+    assert backend.calls[-1]["queue_kind"] == "default"
 
 
 def _freezone_task_cases(client: TestClient, assets: SimpleNamespace):

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Gamepad2, Play, Volume2, VolumeX, X } from "lucide-react";
@@ -115,38 +116,38 @@ const PIKO_GAME_LIBRARY = [
   {
     id: "inspiration-station",
     titleKey: "pikoMiniGame.title",
-    posterSrc: "/piko/games/posters/spark-shots-hover-frame.jpg",
-    videoSrc: "/piko/games/previews/spark-shots-hover.mp4",
+    posterSrc: pikoAssetUrl("games/posters/spark-shots-hover-frame.jpg"),
+    videoSrc: pikoAssetUrl("games/previews/spark-shots-hover.mp4"),
   },
   {
     id: "memory-match",
     titleKey: "pikoMiniGame.memory.title",
-    posterSrc: "/piko/games/posters/find-a-pair-hover-frame.jpg",
-    videoSrc: "/piko/games/previews/find-a-pair-hover.mp4",
+    posterSrc: pikoAssetUrl("games/posters/find-a-pair-hover-frame.jpg"),
+    videoSrc: pikoAssetUrl("games/previews/find-a-pair-hover.mp4"),
   },
   {
     id: "breakout",
     titleKey: "pikoMiniGame.breakout.title",
-    posterSrc: "/piko/games/posters/bricks-begone-hover-frame.jpg",
-    videoSrc: "/piko/games/previews/bricks-begone-hover.mp4",
+    posterSrc: pikoAssetUrl("games/posters/bricks-begone-hover-frame.jpg"),
+    videoSrc: pikoAssetUrl("games/previews/bricks-begone-hover.mp4"),
   },
   {
     id: "stack-up",
     titleKey: "pikoMiniGame.stackGame.title",
-    posterSrc: "/piko/games/posters/stack-dont-panic-hover-frame.jpg",
-    videoSrc: "/piko/games/previews/stack-dont-panic-hover.mp4",
+    posterSrc: pikoAssetUrl("games/posters/stack-dont-panic-hover-frame.jpg"),
+    videoSrc: pikoAssetUrl("games/previews/stack-dont-panic-hover.mp4"),
   },
   {
     id: "flying",
     titleKey: "pikoMiniGame.flying.title",
-    posterSrc: "/piko/games/posters/dont-crash-hover-frame.jpg",
-    videoSrc: "/piko/games/previews/dont-crash-hover.mp4",
+    posterSrc: pikoAssetUrl("games/posters/dont-crash-hover-frame.jpg"),
+    videoSrc: pikoAssetUrl("games/previews/dont-crash-hover.mp4"),
   },
   {
     id: "leap",
     titleKey: "pikoMiniGame.leap.title",
-    posterSrc: "/piko/games/posters/stick-the-landing-hover-frame.jpg",
-    videoSrc: "/piko/games/previews/stick-the-landing-hover.mp4",
+    posterSrc: pikoAssetUrl("games/posters/stick-the-landing-hover-frame.jpg"),
+    videoSrc: pikoAssetUrl("games/previews/stick-the-landing-hover.mp4"),
   },
 ] as const satisfies readonly PikoGameLibraryItem[];
 
@@ -288,11 +289,11 @@ const FINALE_CONFETTI = Array.from({ length: 12 }, (_, index) => ({
 
 const POWER_UP_ORDER: PowerUpKind[] = ["magnet", "rapid", "jelly"];
 
-const POWER_UP_COLLECT_SOUND_SRC = "/piko/sounds/power-up-collect.wav";
-const ULTIMATE_NEARLY_READY_SOUND_SRC = "/piko/sounds/ultimate-nearly-ready.wav";
-const ULTIMATE_READY_SOUND_SRC = "/piko/sounds/ultimate-ready.wav";
-const ULTIMATE_CAST_SOUND_SRC = "/piko/sounds/ultimate-cast.wav";
-const BGM_SOUND_SRC = "/piko/sounds/bgm.mp3";
+const POWER_UP_COLLECT_SOUND_SRC = pikoAssetUrl("sounds/power-up-collect.wav");
+const ULTIMATE_NEARLY_READY_SOUND_SRC = pikoAssetUrl("sounds/ultimate-nearly-ready.wav");
+const ULTIMATE_READY_SOUND_SRC = pikoAssetUrl("sounds/ultimate-ready.wav");
+const ULTIMATE_CAST_SOUND_SRC = pikoAssetUrl("sounds/ultimate-cast.wav");
+const BGM_SOUND_SRC = pikoAssetUrl("sounds/bgm.mp3");
 const BGM_VOLUME = 0.5;
 const BGM_FADE_MS = 2_200;
 const BGM_RESTART_BEFORE_END_SECONDS = 3.2;

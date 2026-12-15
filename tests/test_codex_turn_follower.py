@@ -16,6 +16,7 @@ from openai_codex.client import CodexClient as ProtocolClient
 
 from novelvideo.api.routes import chat as routes
 from novelvideo.chat import backend_sdk, codex_app_server, service
+from novelvideo.chat.history_page import HistoryPage
 from novelvideo.chat.runtime_port import ChatBackendEvent
 from novelvideo.chat.store import ChatScope, chat_store
 
@@ -386,7 +387,7 @@ async def test_websocket_follows_persisted_turn(runtime, monkeypatch, tmp_path, 
         return_value={"username": "test-user"},
     ))
     monkeypatch.setattr(routes, "_scope_for_authenticated_user", lambda _: runtime)
-    monkeypatch.setattr(routes, "_history", AsyncMock(return_value=SimpleNamespace(
+    monkeypatch.setattr(routes, "_history", AsyncMock(return_value=HistoryPage(
         history=[], before=None, has_more=False,
     )))
     monkeypatch.setattr(routes, "register_chat_websocket", AsyncMock())

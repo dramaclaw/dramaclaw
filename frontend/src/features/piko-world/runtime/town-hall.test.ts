@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { Sprite, Texture, TextureSource } from "pixi.js";
@@ -14,7 +15,7 @@ import { MAP_EXIT_MARKERS } from "../piko-map-connections";
 import { navigationIssues } from "./navigation-editor";
 import { TOWN_HALL_BUTTERFLIES, createAnimalMotion } from "./courtyard-animals";
 import { pointInPolygon } from "./navigation-geometry";
-const read = (name: string, map = "town-hall-interior") => JSON.parse(readFileSync(`public/piko/world/maps/${map}/${name}`, "utf8"));
+const read = (name: string, map = "town-hall-interior") => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${map}/${name}`), "utf8"));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it("keeps the full butterfly flight envelopes clear of furniture masks", () => {
   const { occluders } = PikoMapPackageSchema.shape.occlusion.parse(read("data/occlusion.json"));

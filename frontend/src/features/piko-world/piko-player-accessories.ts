@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetUrl } from "@/lib/piko-assets";
 import { useState } from "react";
 import { safeLocalStorageSet } from "@/lib/localStorageQuota";
 import type { Facing } from "./runtime/character-movement";
@@ -19,7 +20,7 @@ export function isPlayerAccessorySelection(value: unknown): value is PlayerAcces
 export const accessoryDefinition = (id: PlayerAccessorySelection) => PLAYER_ACCESSORIES.find(item => item.id === id);
 export const playerAccessoryNameGap = (id: PlayerAccessorySelection, scale: number) =>
   6 + Math.max(0, -(accessoryDefinition(id)?.y ?? 0)) * scale;
-export const accessorySrc = (item: typeof PLAYER_ACCESSORIES[number]) => `/piko/accessories/${item.file}.png`;
+export const accessorySrc = (item: typeof PLAYER_ACCESSORIES[number]) => pikoAssetUrl(`accessories/${item.file}.png`);
 export function accessoryPose(id: PlayerAccessoryId, facing: Facing) {
   const item = accessoryDefinition(id)!;
   const side = facing === "west" || facing === "east";

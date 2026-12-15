@@ -591,16 +591,6 @@ def _clear_agent_singletons() -> list[str]:
     return cleared
 
 
-def _cognee_runtime_status() -> str:
-    module = sys.modules.get("novelvideo.cognee.config")
-    if module is None:
-        return "not_loaded"
-    restart_required = getattr(module, "cognee_gateway_restart_required", None)
-    if callable(restart_required) and restart_required():
-        return "restart_required"
-    return "ready"
-
-
 def refresh_model_gateway_runtime() -> dict[str, Any]:
     """Invalidate CE caches after a model gateway settings.db write.
 
@@ -645,5 +635,5 @@ def refresh_model_gateway_runtime() -> dict[str, Any]:
         },
         "runtimeVersion": version,
         "clearedCaches": cleared,
-        "cognee": _cognee_runtime_status(),
+        "cognee": "not_loaded",
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoPublishedAsset } from "@/__tests__/piko-asset-fixture";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { PikoLoadingScreen } from "./PikoLoadingScreen";
 vi.mock("./piko-audio", () => ({ playPikoUiSound: vi.fn(), unlockPikoNotifications: vi.fn() }));
@@ -47,7 +47,7 @@ describe("Piko loading screen", () => {
   it("ships exactly the selected twelve backgrounds and the two active controls", () => {
     expect(PIKO_LOADING_BACKGROUNDS).toHaveLength(12);
     for (const path of [...PIKO_LOADING_BACKGROUNDS, ...Object.values(PIKO_LOADING_CONTROLS)]) {
-      expect(existsSync(`public${path}`), path).toBe(true);
+      expect(Boolean(pikoPublishedAsset(path)), path).toBe(true);
     }
   });
   it("holds fast loads for 3.5 seconds then enters automatically without buttons", async () => {

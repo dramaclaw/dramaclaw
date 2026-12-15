@@ -304,3 +304,19 @@ async def test_legacy_gets_the_same_atomic_publish(tmp_path, monkeypatch):
         assert "陈舟" in await sqlite.load_episode_content(2)
     finally:
         await sqlite.close()
+
+async def test_chapter_metadata_uses_structured_agent(structured_store, monkeypatch):
+    from pydantic_ai.models.test import TestModel
+    from novelvideo import config
+
+    expected = {
+        "title": "归来", "summary": "林默回乡。", "conflict": "故人争执",
+        "cliffhanger": "", "key_events": ["重逢"], "characters": ["林默"],
+    }
+
+    def model_for_project(*args, **kwargs):
+        assert kwargs["capability"] == "cognee.llm"
+        return TestModel(custom_output_args=expected)
+
+    monkeypatch.setattr(config, "get_newapi_text_pydantic_model", model_for_project)
+    assert await structured_store._generate_episode_metadata(1, CHAPTERED) == expected

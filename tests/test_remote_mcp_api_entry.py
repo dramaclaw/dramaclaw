@@ -673,6 +673,14 @@ def test_unavailable_key_service_is_not_a_rejection(monkeypatch, fake_api, caplo
     assert_secret_free(caplog.text)
 
 
+async def test_codex_tool_api_url_does_not_affect_key_check(monkeypatch, fake_api):
+    monkeypatch.setenv("DRAMACLAW_CODEX_TOOL_API_URL", "http://api.example.test:8780")
+    async with client_for(entry_app(monkeypatch)) as client:
+        response = await client.post("/mcp/tools", json=rpc("tools/list"), headers=bearer(KEY_A))
+    assert response.status_code == 200
+    assert fake_api.port.checks == 1
+
+
 def test_insecure_api_address_is_refused_before_the_key_check(monkeypatch, fake_api):
     monkeypatch.setenv("DRAMACLAW_API_URL", "http://api.example.test:8780")
 

@@ -7813,7 +7813,8 @@ describe("story approval continuity translations", () => {
 });
 
 describe("older chat history pages", () => {
-  const scope = { kind: "project", id: "history-pages", surface: "director", canvasId: null };
+  const scope = { kind: "project", id: "history-pages", surface: "director", canvasId: null } as const;
+  const cacheKey = `${MESSAGE_CACHE_PREFIX}${scopeSessionKeyForTest(scope)}`;
   const turn = (number: number) => ["user", "assistant"].map((role, index) => ({
     id: `turn-${number}-${role}`,
     role,
@@ -7873,6 +7874,192 @@ describe("older chat history pages", () => {
     vi.stubGlobal("WebSocket", TestSocket);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("keeps existing replies and only adds new rows until an authoritative snapshot arrives", async () => {
+    const hook = await setup();
+    try {
+      const [knownUser] = turn(3);
+      const [newUser, errorRow] = turn(4);
+      await frame({
+        type: "scope.changed", scope, history_unavailable: true, before: null, has_more: false,
+        busy: true, turn_id: "turn-4",
+        history: [{ ...knownUser, content: "Duplicate row" }, newUser, { ...errorRow, chat_error: true }],
+      });
+      expect(hook.result.current.messages.map(message => [message.id, message.text])).toEqual([
+        ["turn-3-user", "Turn 3 user"], ["turn-3-assistant", "Turn 3 assistant"],
+        ["turn-4-user", "Turn 4 user"], ["turn-4-assistant", "Turn 4 assistant"],
+      ]);
+      expect(JSON.parse(localStorage.getItem(cacheKey)!).messages).toContainEqual(
+        expect.objectContaining({ id: "turn-3-assistant", text: "Turn 3 assistant" }),
+      );
+      expect(hook.result.current.hasOlderHistory).toBe(true);
+      expect(hook.result.current.busy).toBe(true);
+      expect(hook.result.current.activeTurnId).toBe("turn-4");
+      expect(hook.result.current.error).toBe(i18next.t("chatSnapshot.historyUnavailable"));
+
+      await snapshot(turn(4).map(message => ({ ...message, content: `Recovered ${message.id}` })), null, false);
+      expect(hook.result.current.messages.map(message => message.text)).toEqual([
+        "Recovered turn-4-user", "Recovered turn-4-assistant",
+      ]);
+      expect(hook.result.current.busy).toBe(false);
+      expect(hook.result.current.activeTurnId).toBeNull();
+      expect(hook.result.current.error).toBeNull();
+    } finally { hook.unmount(); }
+  });
+
+  const clarification = (key: string) => ({
+    type: "assistant.clarification.request", bridge_key: key, clarification_id: key,
+    questions: [{ id: "q1", question: "Which style?" }],
+  });
+  it.each(["older stand-in", "older real reply", "replacement snapshot", "partial snapshot"])(
+    "reconciles split-turn cards on arrival of %s", async (arrival) => {
+      const hook = await setup();
+      try {
+        const [user, assistant] = turn(2);
+        const real = { ...assistant, ui_events: [{ ...clarification("k"), submitted: false }] };
+        const standIn = { ...assistant, id: "ui-events:turn-2", content: "",
+          ui_events: [{ ...clarification("k"), submitted: true }, clarification("extra")] };
+        const realFirst = arrival === "older stand-in";
+        await snapshot(realFirst ? [real] : [user, standIn]);
+        if (!realFirst) {
+          expect(hook.result.current.messages.find(m => m.id === standIn.id)?.uiEvents)
+            .toEqual(standIn.ui_events);
+        }
+        if (arrival.startsWith("older")) {
+          act(() => hook.result.current.loadOlderHistory());
+          await page(realFirst ? [user, standIn] : [real]);
+        } else {
+          await frame({ type: "scope.changed", scope, history: [real],
+            history_unavailable: arrival === "partial snapshot" });
+        }
+        const messages = hook.result.current.messages;
+        expect(messages.map(m => m.id)).not.toContain(standIn.id);
+        expect(messages.filter(m => m.uiEvents?.length)).toMatchObject([
+          { id: real.id, uiEvents: [...real.ui_events, clarification("extra")] },
+        ]);
+      } finally { hook.unmount(); }
+    },
+  );
+
+  const partialCards = (turnId: string, keys: string[]) => frame({
+    type: "scope.changed", scope, history_unavailable: true, busy: true, turn_id: turnId,
+    history: [
+      { id: 57, role: "user", turn_id: turnId, content: "Local prompt" },
+      { id: `ui-events:${turnId}`, role: "assistant", turn_id: turnId, content: "",
+        ui_events: keys.map(clarification) },
+    ],
+  });
+  const liveReply = (turnId: string) => frame({
+    type: "chat.item", scope, turn_id: turnId, message_id: "assistant:live",
+    item_id: "msg-live", card: { id: "msg-live", type: "text", text: "Reply" },
+  });
+
+  it("recovers a missed card on an actionable assistant row and keeps one card after live text", async () => {
+    const hook = await setup();
+    try {
+      act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
+      const turnId = hook.result.current.activeTurnId!;
+      const rows = () => hook.result.current.messages.filter(m => m.turnId === turnId);
+      await partialCards(turnId, ["ka"]);
+      expect(rows().filter(m => m.role === "user").map(m => m.id)).toEqual([`user-${turnId}`]);
+      expect(rows().filter(m => m.role === "assistant")).toMatchObject([
+        { id: `ui-events:${turnId}`, uiEvents: [clarification("ka")] },
+      ]);
+      act(() => hook.result.current.updateUiEvent(turnId, () => true,
+        event => ({ ...event as object, submitted: true })));
+      const cards = () => rows().flatMap(m => m.uiEvents ?? []);
+      expect(cards()).toMatchObject([{ bridge_key: "ka", submitted: true }]);
+      await liveReply(turnId);
+      expect(rows()).toContainEqual(expect.objectContaining({ text: "Reply" }));
+      await partialCards(turnId, ["ka"]);
+      expect(rows().filter(m => m.role === "assistant")).toMatchObject([
+        { id: "assistant:live", text: "Reply", uiEvents: [{ bridge_key: "ka", submitted: true }] },
+      ]);
+      expect(cards()).toHaveLength(1);
+    } finally { hook.unmount(); }
+  });
+
+  it("merges partial cards onto the assistant with the matching id when a turn has two replies", async () => {
+    const hook = await setup();
+    try {
+      const [user, first] = turn(3);
+      const second = { ...first, id: "second-reply", content: "Second reply" };
+      await snapshot([user, first, second]);
+      await frame({
+        type: "scope.changed", scope, history_unavailable: true, busy: false,
+        history: [{ ...second, ui_events: [clarification("kb")] }],
+      });
+      const carriers = hook.result.current.messages.filter(m => m.uiEvents?.length);
+      expect(carriers).toMatchObject([{ id: second.id, uiEvents: [clarification("kb")] }]);
+    } finally { hook.unmount(); }
+  });
+
+  it("keeps submitted live cards, their order and array identity on a repeated partial subset", async () => {
+    const hook = await setup();
+    try {
+      act(() => { expect(hook.result.current.send("Local prompt")).toBe(true); });
+      const turnId = hook.result.current.activeTurnId!;
+      await liveReply(turnId);
+      for (const key of ["ka", "kb"]) {
+        await frame({ type: "assistant.clarification.event", scope, turn_id: turnId,
+          bridge_key: key, event: clarification(key) });
+      }
+      act(() => hook.result.current.updateUiEvent(turnId, () => true,
+        event => ({ ...event as object, submitted: true })));
+      const displayed = hook.result.current.messages;
+      const assistant = () => hook.result.current.messages.find(m => m.turnId === turnId && m.role === "assistant")!;
+      const existing = assistant().uiEvents;
+      await partialCards(turnId, ["kb"]);
+      expect(assistant().uiEvents).toMatchObject([
+        { bridge_key: "ka", submitted: true }, { bridge_key: "kb", submitted: true },
+      ]);
+      expect(assistant().uiEvents).toBe(existing);
+      expect(hook.result.current.messages).toBe(displayed);
+      await partialCards(turnId, ["kb", "kc"]);
+      expect(hook.result.current.messages.flatMap(m => m.uiEvents ?? [])).toMatchObject([
+        { bridge_key: "ka", submitted: true }, { bridge_key: "kb", submitted: true }, clarification("kc"),
+      ]);
+    } finally { hook.unmount(); }
+  });
+
+  it("preserves cached replies when a store-only snapshot would fill the cache", async () => {
+    const hook = await setup();
+    try {
+      const history = Array.from({ length: 51 }, (_, index) => turn(index + 4)[0]);
+      await frame({ type: "scope.changed", scope, history, history_unavailable: true, busy: false });
+      expect(JSON.parse(localStorage.getItem(cacheKey)!).messages).toContainEqual(
+        expect.objectContaining({ id: "turn-3-assistant", text: "Turn 3 assistant" }),
+      );
+    } finally { hook.unmount(); }
+  });
+
+  it("keeps the older cursor retryable when a store-only page reports no more history", async () => {
+    const hook = await setup();
+    try {
+      act(() => { hook.result.current.loadOlderHistory(); });
+      const [olderUser] = turn(2);
+      const [knownUser] = turn(3);
+      await frame({
+        type: "history.page", scope, history_unavailable: true, before: null, has_more: false,
+        history: [olderUser, { ...knownUser, content: "Duplicate row" }],
+      });
+      expect(hook.result.current.messages.map(message => message.text)).toEqual([
+        "Turn 2 user", "Turn 3 user", "Turn 3 assistant",
+      ]);
+      expect(hook.result.current.hasOlderHistory).toBe(true);
+      expect(hook.result.current.loadingOlderHistory).toBe(false);
+      expect(hook.result.current.error).toBe(i18next.t("chatSnapshot.historyUnavailable"));
+      act(() => { hook.result.current.loadOlderHistory(); });
+      expect(sent).toEqual([
+        { type: "scope.set", scope, history_before: "c3" },
+        { type: "scope.set", scope, history_before: "c3" },
+      ]);
+      await page(turn(2), null, false);
+      expect(hook.result.current.messages.map(message => message.id)).toEqual(allIds.slice(2, 6));
+      expect(hook.result.current.hasOlderHistory).toBe(false);
+      expect(hook.result.current.error).toBeNull();
+    } finally { hook.unmount(); }
+  });
 
   it("P1 loads older pages once per request and stops at an empty final page", async () => {
     const hook = await setup();

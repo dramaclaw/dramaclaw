@@ -66,12 +66,86 @@ export const LOD_SHELL_EXEMPT_TYPES: ReadonlySet<string> = new Set([
 const mediaActiveNodes = new Set<string>();
 
 export function setNodeMediaActive(nodeId: string, active: boolean): void {
+  if (active === mediaActiveNodes.has(nodeId)) return;
   if (active) mediaActiveNodes.add(nodeId);
   else mediaActiveNodes.delete(nodeId);
+  notifyKeepAllMounted();
 }
 
 export function isNodeMediaActive(nodeId: string): boolean {
   return mediaActiveNodes.has(nodeId);
+}
+
+/* ------------------------------------------------------------------------- *
+ * 低缩放档「暂停视口裁剪」信号
+ *
+ * 低缩放档同样开着 onlyRenderVisibleElements，平移出视口的节点会被 React Flow
+ * 整个卸载。withLodShell 的豁免只能挡住「换成 shell」，挡不住卸载，而有几类节点
+ * 卸载就会出错：
+ *   - 正在播放的音频/视频：播放中断、进度归零（媒体活跃信号自动算在内）；
+ *   - 镜头上下文节点编辑中：草稿只在 onBlur 落盘，卸载不派发 blur；
+ *   - 技能节点续接任务中：卸载会取消续接，后端完成了也无人写回（由 Canvas 按
+ *     节点数据登记，见 hasClientResumableSkillNode）。
+ * React Flow 不支持按节点豁免裁剪，所以只要有这样的节点，低缩放档就整体关掉
+ * 裁剪（此档节点都是轻量 shell，与裁剪上线前的行为一致）；没有时照常裁剪。
+ * 高缩放档不受影响：那一档关裁剪等于把所有完整组件挂上，代价太大。
+ * ------------------------------------------------------------------------- */
+
+// 每次登记一个独立 token：同一原因可能先撤后登（effect 重跑、续接重启），
+// 旧的撤销函数晚到时只能撤掉它自己那一次。
+const mountHolds = new Set<symbol>();
+const keepAllMountedListeners = new Set<() => void>();
+
+function notifyKeepAllMounted(): void {
+  for (const listener of keepAllMountedListeners) listener();
+}
+
+/** 登记一次「必须保持挂载」，返回只撤销本次登记的函数（重复调用无副作用）。 */
+export function holdNodeMounted(reason: string): () => void {
+  const token = Symbol(reason);
+  mountHolds.add(token);
+  notifyKeepAllMounted();
+  return () => {
+    if (mountHolds.delete(token)) notifyKeepAllMounted();
+  };
+}
+
+/**
+ * 画布上是否有等客户端续接的技能节点。
+ *
+ * 技能节点的续接逻辑在组件内部，而且要等技能注册表返回才开始；冷启动时屏外的
+ * 技能节点可能在那之前就被裁剪卸载。所以由 Canvas 直接按节点数据判断，与组件
+ * 是否挂载、注册表是否就绪无关。条件与 SkillNode 续接 effect 的入口一致。
+ */
+export function hasClientResumableSkillNode(
+  nodes: ReadonlyArray<{ type?: string; data: unknown }>,
+): boolean {
+  return nodes.some((node) => {
+    if (node.type !== 'skillNode') return false;
+    const data = node.data as {
+      isGenerating?: unknown;
+      skillRunId?: unknown;
+      generationOwner?: unknown;
+    };
+    return (
+      data.isGenerating === true
+      && typeof data.skillRunId === 'string'
+      && data.skillRunId.length > 0
+      && data.generationOwner !== 'server'
+    );
+  });
+}
+
+/** true 表示当前应关掉视口裁剪：低缩放档且有节点不能被卸载。 */
+export function shouldKeepAllNodesMounted(): boolean {
+  return lowDetailActive && (mountHolds.size > 0 || mediaActiveNodes.size > 0);
+}
+
+export function subscribeKeepAllNodesMounted(listener: () => void): () => void {
+  keepAllMountedListeners.add(listener);
+  return () => {
+    keepAllMountedListeners.delete(listener);
+  };
 }
 
 /** 手势进行中挂在画布容器上；CSS 侧据此关掉 backdrop-filter / shadow / filter。 */
@@ -127,6 +201,7 @@ export function setCanvasLowDetail(active: boolean): void {
   const wasDeferred = isCanvasMeasurementDeferred();
   lowDetailActive = active;
   notifyIfSettled(wasDeferred);
+  notifyKeepAllMounted();
 }
 
 /** true 表示「现在读布局不划算」，调用方应跳过测量。 */
@@ -173,11 +248,10 @@ export function beginCanvasHydrateBurst(): void {
 /* ------------------------------------------------------------------------- *
  * 换画布时的缩放档同步
  *
- * 相机在挂节点之前就用 reactFlow.setViewport 摆好了，但 Canvas 的
- * lowDetailActive（驱动 onlyRenderVisibleElements）只由 onMove/onMoveEnd 更新，
- * 而 ReactFlow 的程序化 setViewport 要到下一拍才派发这些事件。于是新画布的节点
- * 是按「上一张画布的缩放档」挂载的：0.6 → 0.2 会先按裁剪只挂十几个再翻成全量，
- * 0.2 → 0.6 会先全量挂 354 个再裁回十几个——两个方向都白挂一整波。
+ * 相机在挂节点之前就用 reactFlow.setViewport 摆好了，但 Canvas 的低缩放档信号
+ * （wrapper 上的 low-detail class 与 setCanvasLowDetail）只由 onMove/onMoveEnd
+ * 更新，而 ReactFlow 的程序化 setViewport 要到下一拍才派发这些事件，新画布会先按
+ * 「上一张画布的缩放档」渲染一拍。
  *
  * 这里给 hydrate 一条直达通道：在同一个事件里同步喂给 Canvas 目标缩放，React 会
  * 把它和 setCanvasData 批进同一次提交，节点一次就按最终档挂好。

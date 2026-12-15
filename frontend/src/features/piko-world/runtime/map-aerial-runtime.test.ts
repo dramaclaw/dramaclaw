@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { afterEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { Texture, TextureSource, Ticker } from "pixi.js";
@@ -48,7 +49,7 @@ it("reads the four registered square bird frames", () => {
 
 it("keeps the aerial source assets in their registered RGBA dimensions", () => {
   const readPngContract = (src: string) => {
-    const png = readFileSync(`public/piko/world/maps/welcome-courtyard/${src}`);
+    const png = readFileSync(pikoAssetFixturePath(`world/maps/welcome-courtyard/${src}`));
     return [png.readUInt32BE(16), png.readUInt32BE(20), png[25]];
   };
   expect(readPngContract(COURTYARD_BIRD_ATLAS_SRC)).toEqual([2048, 512, 6]);

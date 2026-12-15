@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { pikoAssetFixturePath } from "@/__tests__/piko-asset-fixture";
 import { readFileSync } from "node:fs";
 import { expect, it, vi, afterEach } from "vitest";
 import { PikoNavigationSchema, PikoOcclusionSchema } from "./map-package-schema";
@@ -8,7 +9,7 @@ import { canActivateTransport, createExitGate, enabledMapExits, prepareMapTravel
 import { pointInPolygon } from "./navigation-geometry";
 import { MAP_EXIT_MARKERS } from "../piko-map-connections";
 
-const read = (map: string, file: string) => JSON.parse(readFileSync(`public/piko/world/maps/${map}/${file}`, "utf8"));
+const read = (map: string, file: string) => JSON.parse(readFileSync(pikoAssetFixturePath(`world/maps/${map}/${file}`), "utf8"));
 const courtyard = PikoNavigationSchema.parse(read("welcome-courtyard", "data/navigation.json"));
 const market = PikoNavigationSchema.parse(read("artisan-market", "data/navigation.json"));
 afterEach(() => vi.unstubAllGlobals());

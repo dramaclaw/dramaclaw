@@ -38,7 +38,7 @@ def test_identity_runner_result_includes_auto_promoted_characters():
 
 
 @pytest.mark.asyncio
-async def test_identity_runner_preserves_task_billing_context(monkeypatch):
+async def test_identity_runner_preserves_task_billing_context(monkeypatch, tmp_path):
     from novelvideo.task_backend.runners import identity
 
     progress_updates: list[dict] = []
@@ -57,16 +57,6 @@ async def test_identity_runner_preserves_task_billing_context(monkeypatch):
             )
 
     class FakeSQLiteStore:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def initialize(self):
-            pass
-
-        async def load_graph_state(self):
-            pass
-
-    class FakeCogneeStore:
         def __init__(self, *args, **kwargs):
             self.episode = SimpleNamespace(number=1, identity_ids=["hero_default"])
             self.character = SimpleNamespace(
@@ -106,16 +96,17 @@ async def test_identity_runner_preserves_task_billing_context(monkeypatch):
     monkeypatch.setattr(identity, "get_task_manager", lambda: FakeTaskManager())
     monkeypatch.setattr(identity, "get_usage_meter", lambda: ForbiddenUsageMeter(), raising=False)
     monkeypatch.setattr("novelvideo.sqlite_store.SQLiteStore", FakeSQLiteStore)
-    monkeypatch.setattr("novelvideo.cognee.CogneeStore", FakeCogneeStore)
     monkeypatch.setattr(
         "novelvideo.agents.identity_planner.IdentityPlanner",
         FakeIdentityPlanner,
     )
 
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(tmp_path, knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(
         owner_project_label="alice/demo",
         output_dir="/tmp/out",
-        state_dir="/tmp/state",
+        state_dir=tmp_path,
     )
     result = await identity._run_identity_planner(
         {"task_type": "identity_planner", "episode": 1},
@@ -128,7 +119,7 @@ async def test_identity_runner_preserves_task_billing_context(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_identity_runner_rechecks_character_prerequisite(monkeypatch):
+async def test_identity_runner_rechecks_character_prerequisite(monkeypatch, tmp_path):
     from novelvideo.identity_prerequisites import IdentityCharactersRequiredError
     from novelvideo.task_backend.runners import identity
 
@@ -149,16 +140,6 @@ async def test_identity_runner_rechecks_character_prerequisite(monkeypatch):
         async def load_graph_state(self):
             pass
 
-    class EmptyCogneeStore:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def initialize(self):
-            pass
-
-        async def load_graph_state(self):
-            pass
-
         def get_all_characters(self):
             return []
 
@@ -167,12 +148,13 @@ async def test_identity_runner_rechecks_character_prerequisite(monkeypatch):
 
     monkeypatch.setattr(identity, "get_task_manager", FakeTaskManager)
     monkeypatch.setattr("novelvideo.sqlite_store.SQLiteStore", FakeSQLiteStore)
-    monkeypatch.setattr("novelvideo.cognee.CogneeStore", EmptyCogneeStore)
 
+    from novelvideo.project_config import save_project_config_in_state_dir
+    save_project_config_in_state_dir(tmp_path, knowledge_pipeline="structured_v1")
     ctx = SimpleNamespace(
         owner_project_label="alice/demo",
         output_dir="/tmp/out",
-        state_dir="/tmp/state",
+        state_dir=tmp_path,
     )
     with pytest.raises(IdentityCharactersRequiredError):
         await identity._run_identity_planner(

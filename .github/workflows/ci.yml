@@ -47,10 +47,6 @@ jobs:
         run: uv run ruff check --output-format=github .
       - name: Verify Workflow MCP contracts
         run: uv run python scripts/check_workflow_agent_contracts.py --json
-      # Ladybug 的 JSON 扩展随仓库自带（src/novelvideo/assets/ladybug-json），按绝对路径
-      # 加载、不再联网下载。这里先校验文件并真实加载一次，升级 ladybug 而没换文件会在此失败。
-      - name: Verify the bundled Ladybug JSON extension
-        run: uv run python -m novelvideo.ladybug_json_extension
       # canvas core 是 Node 子进程，产品镜像跑在 Node 22（见 Dockerfile node-runtime）；
       # runner 自带的 Node 更新，会拒绝它的启动参数。这里固定 Node 22 并构建
       # frontend/dist-canvas-server，环境变量让本 job 的 canvas core 测试缺条件时失败而非跳过。

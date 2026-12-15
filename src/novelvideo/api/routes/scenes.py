@@ -14,6 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from starlette.concurrency import run_in_threadpool
 
+from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired, is_cognee_legacy
 from novelvideo.api.asset_metadata import newest_updated_at, tree_updated_at
 from novelvideo.api.auth import get_api_user
 from novelvideo.api.upload_workers import (
@@ -26,6 +27,7 @@ from novelvideo.api.deps import (
     make_sqlite_store_for_context,
     make_static_url_for_context,
 )
+from novelvideo.api.routes.product_surfaces import require_world_generation_access
 from novelvideo.api.schemas import (
     PanoViewerCorrection,
     SceneCreate,
@@ -270,7 +272,7 @@ async def _start_or_enqueue_scene_pano(
         ctx,
         product_surface="mainline",
         task_type="scene_pano_generation",
-        queue_kind="world",
+        queue_kind="default",
         episode=0,
         scope=scope,
         payload={
@@ -1307,6 +1309,8 @@ async def build_scenes(project: str, user: dict = Depends(get_api_user)):
         )
     )
     if ctx is not None:
+        if is_cognee_legacy(ctx.state_dir):
+            return LegacyProjectReimportRequired().response()
         if not has_imported_novel(project_dir):
             return novel_import_required_response()
         # Answered before the queue, not inside it. Enqueueing reserves a
@@ -1652,6 +1656,8 @@ async def _start_3gs_single_face_task(
     ctx, username, project_name, project_dir, output_dir, store = (
         await _resolve_scene_project(project, user)
     )
+    if ctx is not None:
+        await require_world_generation_access(ctx.requester_user_id)
     scene = await _require_scene(store, name)
     if scene is None:
         return {"ok": False, "error": f"Scene '{name}' not found"}
@@ -1744,6 +1750,8 @@ async def generate_scene_3gs_pano_ply(
     ctx, username, project_name, project_dir, output_dir, store = (
         await _resolve_scene_project(project, user)
     )
+    if ctx is not None:
+        await require_world_generation_access(ctx.requester_user_id)
     scene = await _require_scene(store, name)
     if scene is None:
         return {"ok": False, "error": f"Scene '{name}' not found"}

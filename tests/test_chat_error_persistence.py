@@ -21,6 +21,14 @@ def test_local_codex_errors_are_not_translated_as_upstream_failures(cause):
     assert "上游" not in message
 
 
+def test_unreachable_remote_codex_identifies_the_service():
+    from novelvideo.chat.codex_app_server import CodexAppServerUnreachable
+
+    message = chat_routes._user_facing_chat_error(CodexAppServerUnreachable("private address"))
+    assert "无法连接独立 Codex 服务" in message
+    assert "private address" not in message
+
+
 def test_missing_hermes_fork_is_a_local_runtime_failure():
     from novelvideo.chat.hermes_fork_requirement import HermesForkMissing
 
