@@ -20,6 +20,7 @@ import {
 import { CANVAS_NODE_TYPES, isThreeDWorldNode, type CanvasNode, type ThreeDWorldNodeData } from '@/features/canvas/domain/canvasNodes';
 import type { DirectorWorldSource } from '@/features/viewer-kit/three-d/directorManifest';
 import { ThreeDWorldNode } from '@/features/canvas/nodes/ThreeDWorldNode';
+import { queryKeys } from '@/lib/query-keys';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { upstreamNodesInEdgeOrder } from '@/features/canvas/nodes/referenceOrdering';
 
@@ -43,6 +44,7 @@ interface Fixture {
   name: string;
   renderedSourceNodeId?: string;
   manual?: boolean;
+  worldDisabled?: boolean;
   source?: Record<string, unknown>;
   data?: Partial<ThreeDWorldNodeData>;
   upstream?: 'text';
@@ -58,6 +60,7 @@ const fixtures: Fixture[] = [
   { name: 'text upstream refusal', upstream: 'text' },
   { name: 'poll timeout', fault: 'timeout' },
   { name: 'manual generate button', manual: true },
+  { name: 'world generation disabled', manual: true, worldDisabled: true },
 ];
 const originalUpdate = useCanvasStore.getState().updateNodeData;
 function currentData() {
@@ -117,6 +120,10 @@ it.each(fixtures)('$name', async fixture => {
     writes.push(structuredClone(patch)); originalUpdate(nodeId, patch);
   } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const items = fixture.worldDisabled ? [{
+    surface_code: 'world', available: false, unavailable_message: '世界模型维护中',
+  }] : [];
+  client.setQueryData(queryKeys.productSurfaces(), { ok: true, data: { items } });
   render(<I18nextProvider i18n={translator}><QueryClientProvider client={client}><ReactFlowProvider><Target /></ReactFlowProvider></QueryClientProvider></I18nextProvider>);
   const initial = { ...structuredClone(currentData()), ...(fixture.renderedSourceNodeId ? { sourceNodeId: fixture.renderedSourceNodeId } : {}) };
   const state = useCanvasStore.getState();
@@ -131,6 +138,17 @@ it.each(fixtures)('$name', async fixture => {
   const off = canvasEventBus.subscribe('freezone/node-action-result', event => events.push(event));
   const offAccepted = canvasEventBus.subscribe('freezone/node-action-accepted', event => accepted.push(event));
   try {
+    if (fixture.worldDisabled) {
+      const button = screen.getByRole('button', { name: translate('nodeToolbar.generateDirectorWorld') });
+      expect(button).toBeDisabled();
+      expect(screen.getByText('世界模型维护中')).toBeVisible();
+      act(() => { dispatchNodeAction({ nodeId: id, action: 'generate_3gs_world', requestId: fixture.name }); });
+      await waitFor(() => expect(events).toEqual([expect.objectContaining({ status: 'error', error: '世界模型维护中' })]));
+      expect(accepted).toEqual([]);
+      expect(currentData().plyUrl).toBe(initial.plyUrl);
+      expect(vi.mocked(apiCall).mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+      return;
+    }
     if (fixture.manual) {
       fireEvent.click(screen.getByTitle(translate('nodeToolbar.generateDirectorWorld')));
       await waitFor(() => expect(currentData().plyUrl).toBe(worldUrl));
