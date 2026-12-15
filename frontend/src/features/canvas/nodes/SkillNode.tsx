@@ -40,7 +40,6 @@ import {
   subscribeNodeAction,
 } from '@/features/canvas/application/nodeActionResult';
 import { canvasEventBus } from '@/features/canvas/application/canvasServices';
-import { holdNodeMounted } from '@/features/canvas/application/canvasLod';
 import {
   type CanvasEdge,
   type CanvasNode,
@@ -1148,8 +1147,6 @@ export const SkillNode = memo(({ id, data, width, selected }: SkillNodeProps) =>
     }
     resumeRunRef.current = resumeKey;
     let cancelled = false;
-    // 卸载会取消续接、结果无人写回：续接期间低缩放档不能把本节点裁掉。
-    const releaseMountHold = holdNodeMounted(`skill-resume:${id}`);
     const startedAt =
       typeof data.generationStartedAt === 'number' && Number.isFinite(data.generationStartedAt)
         ? data.generationStartedAt
@@ -1193,7 +1190,6 @@ export const SkillNode = memo(({ id, data, width, selected }: SkillNodeProps) =>
           });
         }
       } finally {
-        releaseMountHold();
         if (resumeRunRef.current === resumeKey) {
           resumeRunRef.current = null;
         }
@@ -1202,7 +1198,6 @@ export const SkillNode = memo(({ id, data, width, selected }: SkillNodeProps) =>
 
     return () => {
       cancelled = true;
-      releaseMountHold();
     };
   }, [
     data.generationOwner,

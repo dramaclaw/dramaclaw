@@ -86,6 +86,8 @@ import {
   onCanvasHydrateViewport,
   setCanvasGestureActive,
   setCanvasLowDetail,
+  hasClientResumableSkillNode,
+  holdNodeMounted,
   shouldKeepAllNodesMounted,
   subscribeKeepAllNodesMounted,
 } from '@/features/canvas/application/canvasLod';
@@ -2019,6 +2021,12 @@ export function Canvas({
   const keepAllNodesMounted = useSyncExternalStore(
     subscribeKeepAllNodesMounted,
     shouldKeepAllNodesMounted,
+  );
+  // 待续接的技能节点由画布层登记，不等节点组件挂载和技能注册表返回。
+  const skillResumePending = useCanvasStore((s) => hasClientResumableSkillNode(s.nodes));
+  useEffect(
+    () => (skillResumePending ? holdNodeMounted('skill-resume') : undefined),
+    [skillResumePending],
   );
   const applyLowDetailClass = useCallback((zoom: number) => {
     const lowDetail = isLowDetailZoom(zoom);
