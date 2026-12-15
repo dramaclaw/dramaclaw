@@ -721,6 +721,28 @@ def resolve_openai_image_size(
         width_i = min(max_edge, _round_openai_edge(width_i * scale))
         height_i = min(max_edge, _round_openai_edge(height_i * scale))
 
+    # Rounding both edges up can undo the pixel cap. For capped presets, prefer
+    # an exact aspect ratio on the 16px grid, without shrinking an unusual
+    # ratio to a much smaller resolution just to get an exact match.
+    if explicit_dimensions is None and effective_min_pixels <= max_pixels < width_i * height_i:
+        min_area = max(effective_min_pixels, max_pixels * 0.95)
+        candidates: list[tuple[int, int]] = []
+        for h in range(height_i, 0, -16):
+            if width_i * h < min_area:
+                break
+            min_width = _round_openai_edge(min_area / h)
+            max_width = min(width_i, max_pixels // h // 16 * 16)
+            if min_width > max_width:
+                continue
+            w = max(min_width, min(max_width, round(h * ratio / 16) * 16))
+            if abs(w / h - ratio) <= 0.01 * ratio:
+                candidates.append((w, h))
+        if not candidates:
+            raise ValueError("no aligned image size satisfies the configured pixel limits")
+        width_i, height_i = min(
+            candidates, key=lambda pair: (abs(pair[0] / pair[1] - ratio), -pair[0] * pair[1])
+        )
+
     return f"{width_i}x{height_i}"
 
 
