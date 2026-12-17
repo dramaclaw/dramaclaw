@@ -9,7 +9,7 @@ vi.mock("@/features/canvas/application/derivedMedia", () => ({
   generateDerivedMedia: generate,
 }));
 vi.mock("@/features/canvas/ui/ImageDerivedActions", () => ({
-  useDerivedVideoCost: () => ({
+  useDerivedImageCost: () => ({
     available: true,
     cost: { data: { data: { display: "80" } } },
   }),
@@ -33,14 +33,16 @@ function node(data: Record<string, unknown>): CanvasNode {
   } as CanvasNode;
 }
 describe("derived media toolbar states", () => {
-  it("requires confirmation before regenerating a paid video", () => {
+  it.each(["GIF", "SVG"])("requires confirmation before regenerating a paid %s", (format) => {
     generate.mockClear();
-    render(<DerivedMediaActions node={node({ sourceImageUrl: "/a.png", generationError: "failed" })} />);
-    fireEvent.click(screen.getByRole("button", { name: "重新生成视频" }));
+    const input = node({ sourceImageUrl: "/a.png", generationError: "failed" });
+    if (format === "SVG") input.type = "vectorSvgNode";
+    render(<DerivedMediaActions node={input} />);
+    fireEvent.click(screen.getByRole("button", { name: "重新生成 " + format }));
     expect(generate).not.toHaveBeenCalled();
-    expect(screen.getByText(/视频按报价计费/)).toBeTruthy();
+    expect(screen.getByText(/按一次图片生成的报价计费/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "确认生成" }));
-    expect(generate).toHaveBeenCalledWith("p", "gif", "gif", "/a.png", undefined, "c", expect.any(Function));
+    expect(generate).toHaveBeenCalledWith("p", "gif", format.toLowerCase(), "/a.png", undefined, "c", expect.any(Function));
   });
   it("offers preview/download after success without duplicate delete or retry", () => {
     render(<DerivedMediaActions node={node({ imageUrl: "/a.gif" })} />);

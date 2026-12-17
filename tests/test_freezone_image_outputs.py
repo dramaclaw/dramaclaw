@@ -47,104 +47,157 @@ async def test_gif_missing_source(tmp_path):
         await transcode_gif(tmp_path / "missing.mp4", tmp_path / "result.gif")
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("ratio_config", "expected_ratio"),
-    [
-        ({"ratioOptions": ["16:9", "4:3", "1:1", "3:4", "9:16"]}, "1:1"),
-        ({}, "1:1"),
-        ({"ratioOptions": ["9:16"]}, "9:16"),
-        ({"ratioOptions": []}, "auto"),
-        ({"ratioOptions": ["auto"]}, "auto"),
-    ],
-)
-async def test_animate_uses_locked_frame_and_requests_gif(
-    monkeypatch, tmp_path, ratio_config, expected_ratio
-):
-    from novelvideo.api.schemas import FreezoneImageAnimateRequest
+@pytest.mark.parametrize("kind", ["svg", "gif"])
+async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
+    import base64
+    import io
+
+    import httpx
     from PIL import Image
+    from novelvideo import config
+    from novelvideo.api.schemas import FreezoneImageAnimateRequest, FreezoneImageVectorizeRequest
+    from novelvideo.generators import nanobanana_grid
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+    from novelvideo.task_backend.runners import freezone
 
     source = tmp_path / "image.png"
-    Image.new("RGB", (320, 320), "orange").save(source)
-    ctx = SimpleNamespace(project_id="mine", requester_user_id="admin")
+    Image.new("RGB", (288, 512), "orange").save(source)
+    ctx = SimpleNamespace(project_id="mine", requester_user_id="admin", output_dir=tmp_path)
 
-    async def project(*a, **kw):
+    async def project(*args, **kwargs):
         return ctx, "admin", "mine", tmp_path, str(tmp_path)
 
-    async def backend(*a, **kw):
-        return "newapi"
+    async def catalog(media_type, *, requester_user_id):
+        assert (media_type, requester_user_id) == ("image", "admin")
+        return get_bundled_media_model_catalog("image")
 
-    async def catalog(*a, **kw):
-        # Default EE Seedance Fast runtime projection: ratioOptions is absent.
-        return [
-            {
-                "id": "newapi_seedance-2.0-fast",
-                "apiModel": "newapi_seedance-2.0-fast",
-                "gatewayModel": "seedance-2.0-fast",
-                "catalogId": "ee-seedance-fast",
-                "request": {"endpoint": "video/generations", "parameters": []},
-                "supportedModes": [
-                    "text_to_video", "first_frame", "first_last_frame", "all_reference"
-                ],
-                "minDuration": 4,
-                "maxDuration": 15,
-                "resolutionOptions": ["480p", "720p"],
-                "humanReview": True,
-                **ratio_config,
-            },
-        ]
-
-    from novelvideo import model_gateway_settings
-
-    def forbidden_cache():
-        pytest.fail("image animation must not read the mutable CE catalog cache")
-
-    monkeypatch.setattr(model_gateway_settings, "_effective_official_media_catalog", forbidden_cache)
-    monkeypatch.setattr(model_gateway_settings, "_official_media_catalog_cache_path", forbidden_cache)
-
-    captured = {}
-
-    async def enqueue(**kw):
-        captured.update(kw)
-        return {"ok": True}
+    async def enqueue(**kwargs):
+        return kwargs
 
     monkeypatch.setattr(routes, "_resolve_freezone_project", project)
-    monkeypatch.setattr(routes, "_resolve_catalog_video_backend", backend)
     monkeypatch.setattr(routes, "_scoped_media_model_catalog", catalog)
-    monkeypatch.setattr(routes, "_start_or_enqueue_freezone_video_gen", enqueue)
-    await routes.freezone_image_animate(
+    monkeypatch.setattr(routes, "_enqueue_claimed_workflow_media", enqueue)
+    request = FreezoneImageVectorizeRequest if kind == "svg" else FreezoneImageAnimateRequest
+    route = routes.freezone_image_vectorize if kind == "svg" else routes.freezone_image_animate
+    job = await route(
         "mine",
-        FreezoneImageAnimateRequest(image_url="/static/projects/mine/image.png"),
+        request(image_url="/static/projects/mine/image.png", canvas_id="canvas", node_id="result"),
         {},
     )
-    assert captured["image_animate_gif"] is True
-    assert captured["reference_items"] == [
-        {"type": "image", "path": str(source.resolve()), "role": "首帧"}
-    ]
-    assert captured["generate_audio"] is False
-    assert captured["duration_seconds"] == 4
-    assert captured["gen_mode"] == "first_last_frame"
-    assert captured["aspect_ratio"] == expected_ratio
-    from novelvideo.generators.video_generator import NewApiVideoGenerator
-    from novelvideo.media_model_request_schema import enforce_newapi_media_geometry_contract
+    assert job["task_type"] == "freezone_gen"
+    payload = job["payload"]
+    assert payload["reference_paths"] == [str(source)]
+    assert payload["node_id"] == "result"
+    assert payload["canvas_id"] == "canvas"
+    assert payload["model_params"] == {"output_format": kind}
+    assert payload["billing"]["pricing_kind"] == "image"
+    assert payload["billing"]["pricing_model"] == "LingShan-G26-Fast"
+    assert payload["billing"]["pricing_quantity"] == 1
+    assert payload["billing"]["pricing_params"] == {"size": "1K", "quality": "low"}
 
-    metadata = {"resolution": "720p", "ratio": captured["aspect_ratio"]}
-    payload = {"model": "seedance-2.0-fast", "seconds": "4", "metadata": metadata}
-    NewApiVideoGenerator._canonicalize_video_payload(payload, metadata)
-    wire_payload = enforce_newapi_media_geometry_contract(payload, media_type="video")
-    assert wire_payload["metadata"]["ratio"] == expected_ratio
-    if expected_ratio == "1:1":
-        assert wire_payload["width"] == wire_payload["height"]
+    posted = []
+    result = b'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L10 10"/></svg>'
+    if kind == "gif":
+        data = io.BytesIO()
+        Image.new("RGB", (16, 16), "red").save(
+            data,
+            format="GIF",
+            save_all=True,
+            loop=0,
+            append_images=[Image.new("RGB", (16, 16), "blue")],
+            duration=200,
+        )
+        result = data.getvalue()
+
+    def handle(request):
+        import json
+
+        assert request.url.path == "/v1/images/edits"
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(result).decode()}]})
+
+    async def relay(refs):
+        assert refs[0][0] == source.read_bytes()
+        return ["https://media.example/ref.png"]
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handle), **kw)
+    )
+    monkeypatch.setenv("NEWAPI_IMAGE_EDIT_REFERENCE_FORMAT", "images")
+    monkeypatch.setattr(nanobanana_grid, "_relay_reference_images_for_newapi", relay)
+    monkeypatch.setattr(
+        config,
+        "get_effective_newapi_gateway_config",
+        lambda: SimpleNamespace(
+            api_key="test",
+            base_url="https://example.test/v1",
+        ),
+    )
+    monkeypatch.setattr(freezone, "_update", lambda *args, **kw: None)
+    monkeypatch.setattr(freezone, "_append_node_history", lambda **kw: None)
+    monkeypatch.setattr(
+        "novelvideo.api.deps.make_static_url_for_context",
+        lambda ctx, rel, **kw: "/static/projects/mine/" + rel,
+    )
+    completed = await freezone._run_freezone_gen_async(job, ctx)
+    assert len(posted) == 1
+    wire = posted[0]
+    assert wire["image"] == ["https://media.example/ref.png"]
+    assert wire["model"] == "LingShan-G26-Fast"
+    assert wire["quality"] == "low"
+    assert wire["output_format"] == kind
+    assert wire["metadata"] == {"ratio": "9:16", "resolution": "1k"}
+    assert (wire["width"], wire["height"]) == (624, 1104)
+    assert set(wire) == {
+        "model", "prompt", "n", "image", "metadata", "width", "height",
+        "quality", "output_format", "response_format",
+    }
+    assert wire["n"] == 1
+    assert completed["output_url"].endswith("." + kind)
+    assert Path(completed["output_path"]).read_bytes() == result
+    monkeypatch.setattr(
+        routes,
+        "get_task_manager",
+        lambda: SimpleNamespace(get_task_for_project=lambda *a, **kw: None),
+    )
+    monkeypatch.setattr(
+        routes, "make_static_url_for_context", lambda ctx, rel, **kw: "/static/projects/mine/" + rel
+    )
+    recovered = await routes.freezone_job_result("mine", "freezone_gen", job["job_id"], {})
+    assert recovered["data"]["url"] == completed["output_url"]
 
 
 @pytest.mark.parametrize(
-    "capabilities",
-    [None, {"gatewayModel": "custom-video-model"}, {"ratioOptions": None}],
+    "kind, content",
+    [
+        ("gif", b"not a gif"),
+        ("svg", b"not an svg"),
+        (
+            "svg",
+            b'<?xml version="1.0" encoding="UTF-7"?><svg xmlns="http://www.w3.org/2000/svg"><path/></svg>',
+        ),
+        (
+            "svg",
+            b'<?xml-stylesheet href="https://example.com"?><svg xmlns="http://www.w3.org/2000/svg"><path/></svg>',
+        ),
+        ("svg", b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect/></svg>'),
+        ("svg", b'<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>'),
+        (
+            "svg",
+            b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.com"/></svg>',
+        ),
+        (
+            "svg",
+            b'<svg xmlns="http://www.w3.org/2000/svg"><path fill="url(https://example.com)"/></svg>',
+        ),
+    ],
 )
-def test_image_animation_does_not_invent_unknown_or_explicit_capabilities(capabilities):
-    assert routes._image_animate_ratio_options(
-        "newapi_seedance-2.0-fast", capabilities
-    ) is None
+def test_invalid_derived_output_is_rejected(kind, content):
+    from novelvideo.freezone.image_outputs import validate_derived_output
+
+    with pytest.raises(ValueError):
+        validate_derived_output(kind, content)
 
 
 def test_local_conversion_queue_placement():
@@ -327,3 +380,101 @@ async def test_gif_rejects_playlist_input(tmp_path):
     with pytest.raises(RuntimeError):
         await transcode_gif(playlist, output)
     assert not output.exists()
+
+
+@pytest.mark.parametrize("kind", ["svg", "gif"])
+@pytest.mark.parametrize("visible", [True, False])
+async def test_derived_image_requires_visible_g26_and_format(kind, visible, tmp_path, monkeypatch):
+    from novelvideo.api.schemas import FreezoneImageAnimateRequest
+    from PIL import Image
+
+    Image.new("RGB", (64, 64), "orange").save(tmp_path / "image.png")
+    ctx = SimpleNamespace(project_id="mine", requester_user_id="user")
+
+    async def project(*args, **kwargs):
+        assert kwargs["required_role"] == "editor"
+        return ctx, "admin", "mine", tmp_path, str(tmp_path)
+
+    async def catalog(media_type, *, requester_user_id):
+        assert requester_user_id == "user"
+        if not visible:
+            return [{"apiModel": "LingShan-G2", "providerId": "newapi"}]
+        from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+        entry = next(
+            m for m in get_bundled_media_model_catalog("image")
+            if m["apiModel"] == "LingShan-G26-Fast"
+        )
+        entry["request"]["parameters"] = [{
+            "key": "output_format", "requestPath": "output_format", "control": "select",
+            "options": ["gif" if kind == "svg" else "svg"],
+        }]
+        public = routes._public_media_model_catalog([entry])[0]
+        assert public["derivedOutputFormats"] == ["gif" if kind == "svg" else "svg"]
+        return [entry]
+
+    monkeypatch.setattr(routes, "_resolve_freezone_project", project)
+    monkeypatch.setattr(routes, "_scoped_media_model_catalog", catalog)
+    monkeypatch.setattr(
+        routes, "_enqueue_claimed_workflow_media", lambda **kw: pytest.fail("queued")
+    )
+    with pytest.raises(HTTPException) as exc:
+        await routes._generate_derived_image(
+            "mine",
+            FreezoneImageAnimateRequest(image_url="/static/projects/mine/image.png"),
+            {},
+            kind,
+        )
+    assert exc.value.status_code == 409
+
+
+def test_single_frame_gif_cannot_replace_a_result(tmp_path):
+    from PIL import Image
+    from novelvideo.freezone.image_outputs import write_derived_output
+
+    file = tmp_path / "image.gif"
+    Image.new("RGB", (8, 8), "red").save(file)
+    invalid = file.read_bytes()
+    file.unlink()
+    with pytest.raises(ValueError):
+        write_derived_output(file, "gif", invalid)
+    assert not list(tmp_path.iterdir())
+
+
+def test_gif_frame_and_sheet_fit_gateway_and_provider_limits():
+    from novelvideo.freezone.image_outputs import DERIVED_IMAGE_DIMENSIONS
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+    model = next(
+        m for m in get_bundled_media_model_catalog("image") if m["apiModel"] == "LingShan-G26-Fast"
+    )
+    assert set(model["ratioOptions"]) == DERIVED_IMAGE_DIMENSIONS.keys()
+    for ratio, (width, height) in DERIVED_IMAGE_DIMENSIONS.items():
+        w, h = map(int, ratio.split(":"))
+        assert width / height == pytest.approx(w / h, rel=0.01)
+        assert width % 16 == height % 16 == 0
+        assert 655360 <= width * height <= 8294400 / 9
+        assert 3 * max(width, height) <= 3840
+
+
+async def test_ordinary_image_requests_cannot_select_native_outputs(monkeypatch):
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+    async def catalog(media_type, *, requester_user_id):
+        models = get_bundled_media_model_catalog(media_type)
+        entry = next(m for m in models if m["apiModel"] == "LingShan-G26-Fast")
+        entry["request"]["parameters"][0]["default"] = "gif"
+        return [entry]
+
+    monkeypatch.setattr(routes, "_scoped_media_model_catalog", catalog)
+    schema, params, entry = await routes._resolve_catalog_request(
+        "image", "LingShan-G26-Fast", {"output_format": "svg"},
+        mode="image_to_image", requester_user_id="user",
+    )
+    assert "output_format" not in params
+    assert schema["parameters"][0].get("default") is None
+    assert entry["request"]["parameters"][0]["default"] == "gif"
+    public = routes._public_media_model_catalog([entry])[0]
+    assert public["request"]["parameters"] == []
+    assert public["derivedOutputFormats"] == ["svg", "gif"]
+    assert entry["request"]["parameters"][0]["requestPath"] == "output_format"

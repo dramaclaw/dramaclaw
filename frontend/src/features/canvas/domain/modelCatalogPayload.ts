@@ -60,6 +60,7 @@ export interface FreezoneImageModelInfo extends ReferenceMediaLimits {
   label: string;
   resolutionOptions?: string[];
   qualityOptions?: string[];
+  derivedOutputFormats?: string[];
   ratioOptions?: string[];
   referenceImageMax?: number | null;
   request?: MediaModelRequestSchema;
@@ -164,6 +165,9 @@ function modelEntryFromObject(entry: Record<string, unknown>): FreezoneImageMode
     resolutionOptions: pickStringArray(entry, "resolutionOptions", "resolution_options"),
     pickerGuide: readPickerGuide(entry.pickerGuide),
     qualityOptions: pickStringArray(entry, "qualityOptions", "quality_options"),
+    ...(Array.isArray(entry.derivedOutputFormats)
+      ? { derivedOutputFormats: pickStringArray(entry, "derivedOutputFormats") }
+      : {}),
     ratioOptions: pickStringArray(entry, "ratioOptions", "ratio_options"),
     ...readReferenceMediaLimits(entry),
     referenceImageMax: pickNumber(entry, "referenceImageMax", "reference_image_max"),

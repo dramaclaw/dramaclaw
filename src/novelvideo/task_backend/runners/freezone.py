@@ -931,6 +931,7 @@ async def _run_freezone_gen_async(
             model_params=payload.get("model_params") or None,
             request_schema=payload.get("request_schema") or None,
             output_task_type=task_type,
+            **({"derived_format": payload["derived_format"]} if payload.get("derived_format") else {}),
         )
 
     variants = [asyncio.create_task(generate_variant(index)) for index in range(variant_count)]

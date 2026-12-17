@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 import { useTranslation } from 'react-i18next';
-import { useFreezoneVideoModels } from "../hooks/useFreezoneVideoModels";
+import { useFreezoneImageModels } from "../hooks/useFreezoneImageModels";
 import { CreditCostInline } from "@/components/credit-cost-inline";
 import { useGenerationCreditCost } from "@/lib/queries/generation-credit-cost";
 import { BillingRuleNotConfiguredError } from "@/lib/api-errors";
@@ -27,30 +27,30 @@ import {
   generateDerivedMedia,
   type DerivedMediaKind,
 } from "../application/derivedMedia";
-export function useDerivedVideoCost() {
-  const catalog = useFreezoneVideoModels();
+
+export function useDerivedImageCost(kind: DerivedMediaKind) {
+  const catalog = useFreezoneImageModels();
   const model = catalog.models.find((m) =>
-    m.id === "newapi_seedance-2.0-fast" || m.apiModel === "newapi_seedance-2.0-fast",
+    m.providerId === "newapi" && m.apiModel === "LingShan-G26-Fast" &&
+    m.derivedOutputFormats?.includes(kind),
   );
   const cost = useGenerationCreditCost(
     "feature",
-    model ? "freezone.video_generate" : null,
+    model ? "freezone.image_generate" : null,
     {
       surface: "canvas",
       quantity: 1,
       params: {
         catalog_id: model?.catalogId,
-        video_backend: model?.apiModel,
-        pricing_quantity: 4,
-        operation: "firstLastFrame",
-        resolution: "720p",
-        generate_audio: false,
-        video_input_present: false,
-        input_video_duration_seconds: 0,
+        image_selection: model?.apiModel,
+        pricing_model: model?.apiModel,
+        pricing_quantity: 1,
+        size: "1K",
+        quality: "low",
       },
     },
   );
-  return { cost, available: Boolean(model) };
+  return { cost, available: Boolean(model), loading: catalog.isLoading || cost.isLoading };
 }
 
 export function ImageDerivedActions({
@@ -90,7 +90,7 @@ export function ImageDerivedOverlay({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { cost, available } = useDerivedVideoCost();
+  const { cost, available, loading } = useDerivedImageCost(kind);
   const store = useCanvasStore();
   if (
     !["uploadNode", "imageNode", "imageGenNode", "exportImageNode"].includes(
@@ -100,14 +100,10 @@ export function ImageDerivedOverlay({
     return null;
   const imageUrl = resolveNodeSourceImageUrl(node);
   if (!imageUrl) return null;
+  const disabled = !available || loading || Boolean(cost.error);
   const submit = () => {
     const { project, canvas } = readUrl();
-    if (
-      !project ||
-      !kind ||
-      (kind === "gif" && (!available || cost.isLoading || Boolean(cost.error)))
-    )
-      return;
+    if (!project || disabled) return;
     const id = store.addNode(
       kind === "svg" ? "vectorSvgNode" : "animatedGifNode",
       store.findNodePosition(node.id, 360, 300),
@@ -129,20 +125,15 @@ export function ImageDerivedOverlay({
       (patch) => store.updateNodeData(id, patch),
     );
   };
-  const disabled =
-    kind === "gif" && (!available || cost.isLoading || Boolean(cost.error));
-  const message =
-    kind === "svg"
-      ? t('canvas.derivedMedia.svgDescription')
-      : !available
-        ? t('canvas.derivedMedia.videoUnavailable')
-        : cost.error
-          ? cost.error instanceof BillingRuleNotConfiguredError
-            ? t('canvas.derivedMedia.billingMissing')
-            : t('canvas.derivedMedia.quoteUnavailable')
-          : cost.isLoading
-            ? t('canvas.derivedMedia.quoteLoading')
-            : t('canvas.derivedMedia.videoSettings');
+  const message = loading
+    ? t('canvas.derivedMedia.quoteLoading')
+    : !available
+      ? t('canvas.derivedMedia.imageUnavailable', { format: kind.toUpperCase() })
+      : cost.error
+        ? cost.error instanceof BillingRuleNotConfiguredError
+          ? t('canvas.derivedMedia.billingMissing')
+          : t('canvas.derivedMedia.quoteUnavailable')
+        : t('canvas.derivedMedia.imageSettings', { format: kind.toUpperCase() });
   return (
     <NodeToolbar
       nodeId={node.id}
@@ -187,8 +178,8 @@ export function ImageDerivedOverlay({
             )}
           </div>
           <CreditCostInline
-            display={kind === "svg" ? t('canvas.derivedMedia.free') : cost.data?.data.display}
-            promotion={kind === "gif" ? cost.data?.data.promotion : undefined}
+            display={cost.data?.data.display}
+            promotion={cost.data?.data.promotion}
           />
           <button
             type="button"

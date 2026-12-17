@@ -1,13 +1,18 @@
 # 图片节点的 SVG 与 GIF 输出
 
-图片顶部工具栏的「矢量图」「动态图」会创建独立结果节点。节点支持预览、下载、删除及重试；任务引用持久化到画布，刷新后恢复等待。
+图片工具栏的「矢量图」「动态图」使用 NewAPI 的 `LingShan-G26-Fast`，各发起一次 `freezone_gen` 图片任务。结果节点支持预览、下载、删除和重新生成，刷新后可继续等待。
 
-- SVG：`POST /projects/{project}/freezone/image/vectorize`，请求 `image_url`、`canvas_id`、`node_id`。本地 vtracer 转换，免费。
-- GIF：`POST /projects/{project}/freezone/image/animate`，请求同上。先生成首帧锁定、4 秒、720p、无音频视频，再转为循环 GIF。视频按目录规则计费，转码免费。
-- 仅重试转换：`POST /projects/{project}/freezone/image/animate-gif`，请求 `video_url`、`canvas_id`、`node_id`。已有视频时不重复生成视频。
+| 功能 | 项目接口（POST） | DC-Media 图片编辑参数 |
+| --- | --- | --- |
+| 矢量图 | `/api/v1/projects/{project}/freezone/image/vectorize` | `output_format=svg` |
+| 动态图 | `/api/v1/projects/{project}/freezone/image/animate` | `output_format=gif`，实测默认 9 帧，每帧 200 毫秒 |
 
-路径以 `/api/v1` 为前缀。只接受当前项目媒体。视频任务使用 `video` lane，两个本地转换任务使用项目 home node 的 `ffmpeg` lane。EE 必须同时启动对应消费者；部署镜像必须包含 ffmpeg 和 vtracer（两个仓库的 Dockerfile 已包含安装）。本地开发需要把 vtracer 所在目录加入 worker 的 PATH。
+两个接口均接收 `image_url`、`canvas_id`、`node_id`。服务端校验项目编辑权限、项目内源文件和当前用户的图片模型目录，通过现有图片生成任务调用 `/v1/images/edits`。按 [DC-Media 第 6 节](https://github.com/dramaclaw/dramaclaw-gateway/blob/main/dc-media-protocol.md) 发送 `image: [URL]` 和顶层 `output_format`，供应商私有参数只在虾驿内部处理。按原图选择最接近的可用比例。GIF 的每帧和整张帧图都要满足像素限制，方图使用 832×832，9∶16 使用 624×1104。尺寸表在 `freezone/image_outputs.py`。
 
-转换支持超时、取消清理、输出大小限制、原子写入以及源路径约束。GIF 限制为 12 fps、480 像素宽、最长 15 秒、最大 30 MiB；SVG 最大 12 MiB，复杂照片可能损失细节。
+只保存通过格式检查的静态 SVG（最大 12 MiB）和多帧 GIF（最大 30 MiB）。文件保存至项目的 `freezone/_outputs/freezone_gen/`。生成失败时显示错误，由用户确认后重新生成。已生成视频的旧节点仍可调用 `/image/animate-gif` 免费重试转码。
 
-视频成功但 GIF 子任务投递失败时，视频结果保留，节点可重试本地转换。上游生成失败时显示错误并支持重新生成。
+## 上线与验证
+
+1. 先部署虾驿的 Qianfan 适配器。适配器收到 `output_format=svg` 后为 GPT Image 2.6 补充编写模型 `gpt-5.5`。使用链接作为参考图时，向上游发送 JSON 的 `svg.model`。使用文件或内联图片时，向上游发送表单字段 `svg[model]`。确认上游账号允许使用该 SVG 编写模型。
+2. 在对应的媒体模型目录开放 `LingShan-G26-Fast`。自定义 NewAPI 和 EE 各自使用已配置的目录。参照 `src/novelvideo/official_media_models.json` 在 `request.parameters` 中声明 `output_format`，为 `image_to_image` 模式选择已开放的 `gif`、`svg`，不设置默认格式。EE 需核对 `freezone.image_generate` 中该模型的 1K、low 单张报价及实际结算，特别是 SVG 编写模型的额外成本。
+3. 在画布选中一张图片，分别点击两个入口，确认报价后生成。检查只发起一个图片任务，刷新后仍能恢复。下载 SVG 检查矢量形状，下载 GIF 检查多帧播放。若出现缺少 `svg.model` 的错误，核对实际接收请求的网关版本。

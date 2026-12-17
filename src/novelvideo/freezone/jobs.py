@@ -67,6 +67,7 @@ async def run_freezone_gen(
     model_params: Optional[dict[str, Any]] = None,
     request_schema: Optional[dict[str, Any]] = None,
     output_task_type: str = "freezone_gen",
+    derived_format: Literal["svg", "gif"] | None = None,
     egress_context: TrustedEgressContext | None = None,
     egress_business_task_id: str | None = None,
 ) -> Path:
@@ -75,6 +76,24 @@ async def run_freezone_gen(
     Routes through nanobanana_grid for the supported SuperTale providers.
     """
     out = output_path_for_job(project_dir, output_task_type or "freezone_gen", job_id)
+    if derived_format:
+        from novelvideo.freezone.image_outputs import DERIVED_IMAGE_MODEL, validate_source_image
+
+        if (
+            derived_format not in {"svg", "gif"}
+            or provider != "newapi"
+            or model != DERIVED_IMAGE_MODEL
+            or not reference_paths
+            or len(reference_paths) != 1
+            or Path(job_id).name != job_id
+            or job_id in {"", ".", ".."}
+        ):
+            raise ValueError("Invalid derived image job")
+        source = Path(reference_paths[0]).resolve()
+        if not source.is_relative_to(project_dir.resolve()):
+            raise ValueError("素材不属于当前项目。")
+        await asyncio.to_thread(validate_source_image, source)
+        out = out.with_suffix("." + derived_format)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     # Routing (v1.2):
@@ -123,6 +142,8 @@ async def run_freezone_gen(
             model_override=model,
             image_size_override=image_size,
         )
+    if derived_format:
+        cfg["derived_format"] = derived_format
     cfg["newapi_model_params"] = model_params or {}
     cfg["newapi_request_schema"] = request_schema or {}
     if reference_paths:

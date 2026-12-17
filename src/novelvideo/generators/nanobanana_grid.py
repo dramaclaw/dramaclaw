@@ -568,6 +568,7 @@ def _newapi_image_model_supports_quality(model: str | None) -> bool:
     model_name = str(model or "").strip().lower()
     return model_name in {
         "lingshan-g2",
+        "lingshan-g26-fast",
         "gpt-image-2",
         "image-2",
         "image-2-official",
@@ -3061,6 +3062,7 @@ async def _generate_image(
     configured_provider = (
         str((config or {}).get("provider") or "newapi").strip().lower()
     )
+    derived_format = (config or {}).get("derived_format")
     request = {
         "model": str((config or {}).get("model") or ""),
         "prompt": prompt,
@@ -3070,6 +3072,7 @@ async def _generate_image(
         "aspect_ratio": aspect_ratio,
         "image_size": image_size,
         "quality": quality or "",
+        **({"derived_format": derived_format} if derived_format else {}),
     }
     organization_egress = await _prepare_organization_image_egress(
         egress_context=context,
@@ -3165,13 +3168,15 @@ async def _generate_image(
                 "aspect_ratio": aspect_ratio,
                 "image_size": image_size,
                 "quality": quality or generator.openai_image_quality,
+                **({"derived_format": derived_format} if derived_format else {}),
                 "request_schema": generator.newapi_request_schema,
                 "model_params": generator.newapi_model_params,
             },
             base_url=generator.base_url,
             trace=trace,
             egress_context=context,
-            delivery_path=output_path,
+            # Validate native SVG/GIF bytes before publishing anything to the project.
+            delivery_path=None if derived_format else output_path,
             delivery_state=delivery_state,
             read_copied_bytes=False,
         )
@@ -3222,7 +3227,11 @@ async def _generate_image(
 
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    if not (generator.provider == "newapi" and delivery_state.get("copied")):
+    if derived_format:
+        from novelvideo.freezone.image_outputs import write_derived_output
+
+        await asyncio.to_thread(write_derived_output, output, derived_format, image_bytes)
+    elif not (generator.provider == "newapi" and delivery_state.get("copied")):
         output.write_bytes(image_bytes)
     await _complete_organization_image_egress(
         organization_egress,
@@ -3700,7 +3709,8 @@ async def _call_newapi_image_api(
         return None, "", "DramaClawAPI API key is missing"
 
     image_config = image_config or {}
-    reference_image_format = str(
+    derived_format = image_config.get("derived_format")
+    reference_image_format = "dc-media" if derived_format else str(
         image_config.get("reference_image_format")
         or os.environ.get("NEWAPI_IMAGE_EDIT_REFERENCE_FORMAT")
         or "dc-media"
@@ -3720,9 +3730,10 @@ async def _call_newapi_image_api(
         "prompt": prompt,
         "n": 1,
         "response_format": "url",
-        "watermark": False,
         "metadata": metadata,
     }
+    if not derived_format:
+        payload["watermark"] = False
     if aspect_ratio in {"auto", "adaptive"}:
         # Images use ``auto`` as the public follow-input ratio value. Keep
         # resolution independent and let NewAPI infer the geometry.
@@ -3732,17 +3743,22 @@ async def _call_newapi_image_api(
         # width/height carry the pixel expectation. All three values come from
         # this same aspect-ratio/resolution pair.
         metadata["ratio"] = aspect_ratio
-        try:
-            size = resolve_openai_image_size(
-                aspect_ratio,
-                image_size,
-                model,
-                allow_dynamic_resolution=True,
-                min_pixels=request_schema.get("minPixels"),
-            )
-        except ValueError as exc:
-            return None, "", str(exc)
-        width, height = (int(value) for value in size.split("x", 1))
+        if derived_format:
+            from novelvideo.freezone.image_outputs import DERIVED_IMAGE_DIMENSIONS
+
+            width, height = DERIVED_IMAGE_DIMENSIONS[aspect_ratio]
+        else:
+            try:
+                size = resolve_openai_image_size(
+                    aspect_ratio,
+                    image_size,
+                    model,
+                    allow_dynamic_resolution=True,
+                    min_pixels=request_schema.get("minPixels"),
+                )
+            except ValueError as exc:
+                return None, "", str(exc)
+            width, height = (int(value) for value in size.split("x", 1))
         payload["width"] = width
         payload["height"] = height
     include_quality = bool(
@@ -3813,6 +3829,8 @@ async def _call_newapi_image_api(
         request_schema,
         image_config.get("model_params") or {},
     )
+    if derived_format and payload.get("output_format") != derived_format:
+        return None, "", "Image output format does not match the catalog request"
     payload = enforce_newapi_media_geometry_contract(payload, media_type="image")
 
     if base_url:

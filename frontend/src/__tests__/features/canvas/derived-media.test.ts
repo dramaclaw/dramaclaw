@@ -28,6 +28,20 @@ import {
 } from '@/features/canvas/application/derivedMedia';
 describe('derived media task lifecycle', () => {
   beforeEach(() => vi.clearAllMocks());
+  it.each(['svg', 'gif'] as const)('publishes a native %s without waiting for a video task', async (kind) => {
+    mocks.apiCall.mockResolvedValueOnce({ task_type: 'freezone_gen', task_key: 'image', job_id: 'job' });
+    mocks.awaitTaskCompletion.mockResolvedValueOnce({ result: { output_url: '/result.' + kind } });
+    const update = vi.fn();
+    await generateDerivedMedia('p', 'n', kind, '/source.png', undefined, 'canvas', update);
+    expect(mocks.apiCall).toHaveBeenCalledWith(
+      'projects/p/freezone/image/' + (kind === 'svg' ? 'vectorize' : 'animate'),
+      expect.objectContaining({ json: { image_url: '/source.png', canvas_id: 'canvas', node_id: 'n' } }),
+    );
+    expect(mocks.awaitTaskCompletion).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ imageUrl: '/result.' + kind, isGenerating: false }),
+    );
+  });
   it('persists child identity before waiting and finishes as GIF', async () => {
     mocks.awaitTaskCompletion
       .mockResolvedValueOnce({

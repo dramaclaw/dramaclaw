@@ -15,7 +15,7 @@ import { readUrl } from "@/lib/url-params";
 import { useCanvasStore } from "@/stores/canvasStore";
 import type { CanvasNode } from "../domain/canvasNodes";
 import { generateDerivedMedia } from "../application/derivedMedia";
-import { useDerivedVideoCost } from "./ImageDerivedActions";
+import { useDerivedImageCost } from "./ImageDerivedActions";
 import {
   TOOLBAR_MENU_CONTENT_CLASS,
   TOOLBAR_TEXT_BUTTON_CLASS,
@@ -24,13 +24,13 @@ import {
 export function DerivedMediaActions({ node }: { node: CanvasNode }) {
   const { t } = useTranslation();
   const store = useCanvasStore();
-  const { cost, available } = useDerivedVideoCost();
+  const gif = node.type === "animatedGifNode";
+  const { cost, available, loading } = useDerivedImageCost(gif ? "gif" : "svg");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const gif = node.type === "animatedGifNode";
   const url = typeof node.data.imageUrl === "string" ? node.data.imageUrl : "";
   const videoUrl =
-    typeof node.data.sourceVideoUrl === "string"
+    gif && typeof node.data.sourceVideoUrl === "string"
       ? node.data.sourceVideoUrl
       : undefined;
   const busy = node.data.isGenerating === true;
@@ -90,7 +90,7 @@ export function DerivedMediaActions({ node }: { node: CanvasNode }) {
         </UiChipButton>
       </>
     );
-  if (!gif || videoUrl)
+  if (videoUrl)
     return (
       <UiChipButton className={TOOLBAR_TEXT_BUTTON_CLASS} onClick={retry}>
         <RefreshCw />
@@ -103,25 +103,25 @@ export function DerivedMediaActions({ node }: { node: CanvasNode }) {
         render={<UiChipButton className={TOOLBAR_TEXT_BUTTON_CLASS} />}
       >
         <RefreshCw />
-        {t('canvas.derivedMedia.regenerateVideo')}
+        {t('canvas.derivedMedia.regenerateImage', { format: gif ? 'GIF' : 'SVG' })}
       </PopoverTrigger>
       <PopoverContent
         side="top"
         className={`nodrag space-y-3 ${TOOLBAR_MENU_CONTENT_CLASS}`}
       >
-        <p className="text-sm">{t('canvas.derivedMedia.regenerateDescription')}</p>
+        <p className="text-sm">{t('canvas.derivedMedia.imageSettings', { format: gif ? 'GIF' : 'SVG' })}</p>
         <p className="text-xs text-text-muted">
-          {t('canvas.derivedMedia.videoBilling')}
+          {t('canvas.derivedMedia.imageBilling')}
         </p>
-        {cost.error && (
+        {!loading && (!available || cost.error) && (
           <p role="alert" className="text-xs text-destructive">
-            {t('canvas.derivedMedia.quoteUnavailable')}
+            {available ? t('canvas.derivedMedia.quoteUnavailable') : t('canvas.derivedMedia.imageUnavailable', { format: gif ? 'GIF' : 'SVG' })}
           </p>
         )}
         <div className="flex items-center justify-between">
           <CreditCostInline display={cost.data?.data.display} promotion={cost.data?.data.promotion} />
           <UiChipButton
-            disabled={!available || cost.isLoading || Boolean(cost.error)}
+            disabled={!available || loading || Boolean(cost.error)}
             onClick={retry}
           >
             {t('canvas.derivedMedia.confirm')}

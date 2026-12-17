@@ -33,6 +33,7 @@ export interface ModelOption {
   label: string;
   resolutionOptions?: string[];
   qualityOptions?: string[];
+  derivedOutputFormats?: string[];
   humanReview?: boolean;
   supportsGenerateAudio?: boolean;
   minDuration?: number | null;

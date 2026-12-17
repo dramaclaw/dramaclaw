@@ -74,12 +74,9 @@ export async function generateDerivedMedia(
     isGenerating: true,
     generationStartedAt: Date.now(),
     generationError: null,
-    generationStage:
-      kind === 'svg'
-        ? i18n.t('canvas.derivedMedia.convertSvg')
-        : videoUrl
-          ? i18n.t('canvas.derivedMedia.convertGif')
-          : i18n.t('canvas.derivedMedia.generateVideo'),
+    generationStage: videoUrl
+      ? i18n.t('canvas.derivedMedia.convertGif')
+      : i18n.t('canvas.derivedMedia.generateImage', { format: kind.toUpperCase() }),
   });
   try {
     const operation =

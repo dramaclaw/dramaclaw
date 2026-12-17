@@ -1202,6 +1202,7 @@ async def _start_or_enqueue_freezone_gen_job(
     product_operation_id: str = "",
     generation_attempt_id: str = "",
     variant_count: int = 1,
+    derived_format: Literal["svg", "gif"] | None = None,
     model_id: str | None = None,
     catalog_id: str | None = None,
     gen_mode: str | None = None,
@@ -1230,7 +1231,7 @@ async def _start_or_enqueue_freezone_gen_job(
     job_id = _new_job_id()
     resolved_provider, resolved_model = _split_provider_and_model(provider, model)
     normalized_provider = _resolve_freezone_image_provider(resolved_provider)
-    image_selection = infer_image_generation_selection(
+    image_selection = resolved_model if derived_format else infer_image_generation_selection(
         normalized_provider,
         resolved_model,
         fallback=model,
@@ -1245,7 +1246,7 @@ async def _start_or_enqueue_freezone_gen_job(
         "pricing_quantity": variant_count,
         **({"quality": quality} if quality else {}),
         **({"catalog_id": catalog_id} if catalog_id else {}),
-        **({"pricing_model": resolved_model} if catalog_id else {}),
+        **({"pricing_model": resolved_model} if catalog_id or derived_format else {}),
     }
     if _generation_billing_probe.get():
         raise _GenerationBillingProbe("freezone.image_generate", raw_params, variant_count)
@@ -1269,6 +1270,7 @@ async def _start_or_enqueue_freezone_gen_job(
                 "project_dir": str(project_dir),
                 "prompt": prompt_text,
                 **({"variant_count": variant_count} if variant_count > 1 else {}),
+                **({"derived_format": derived_format} if derived_format else {}),
                 "aspect_ratio": aspect_ratio,
                 "image_size": image_size,
                 "reference_paths": reference_paths,
@@ -9790,7 +9792,37 @@ def _media_model_catalog_is_authoritative() -> bool:
     return True
 
 
-_SERVER_MANAGED_MEDIA_MODEL_PARAMETER_KEYS = frozenset({"thinking_level"})
+def _server_managed_media_keys(entry: dict[str, Any]) -> set[str]:
+    from novelvideo.freezone.image_outputs import DERIVED_IMAGE_MODEL
+
+    keys = {"thinking_level"}
+    # Native SVG/GIF have their own actions, validators and file extensions.
+    # Keep the regular image form and other media formats independent.
+    if DERIVED_IMAGE_MODEL in _catalog_entry_identifiers(entry):
+        keys.add("output_format")
+    return keys
+
+
+def _derived_image_formats(entry: dict[str, Any]) -> list[str]:
+    """Use the same scoped capabilities for toolbar quotes and job submission."""
+    if entry.get("referenceImageMax") == 0:
+        return []
+    for key, value in (("qualityOptions", "low"), ("resolutionOptions", "1k")):
+        if value not in {str(item).lower() for item in entry.get(key) or []}:
+            return []
+    try:
+        schema = media_request_schema_for_mode(entry.get("request"), "image_to_image")
+    except MediaModelSchemaError:
+        return []
+    if (
+        schema.get("endpoint") != "images/generations"
+        or "output_format" in (schema.get("omitPaths") or [])
+    ):
+        return []
+    for item in schema.get("parameters") or []:
+        if item["key"] == item["requestPath"] == "output_format" and item["control"] == "select":
+            return [kind for kind in ("svg", "gif") if kind in item["options"]]
+    return []
 
 
 def _public_media_model_catalog(
@@ -9805,12 +9837,14 @@ def _public_media_model_catalog(
             public_request = dict(request)
             parameters = request.get("parameters")
             if isinstance(parameters, list):
+                managed = _server_managed_media_keys(entry)
+                if "output_format" in managed:
+                    public_entry["derivedOutputFormats"] = _derived_image_formats(entry)
                 public_request["parameters"] = [
                     dict(parameter)
                     for parameter in parameters
                     if isinstance(parameter, dict)
-                    and str(parameter.get("key") or "")
-                    not in _SERVER_MANAGED_MEDIA_MODEL_PARAMETER_KEYS
+                    and str(parameter.get("key") or "") not in managed
                 ]
             public_entry["request"] = public_request
         result.append(public_entry)
@@ -10002,9 +10036,15 @@ async def _resolve_catalog_request(
         defined_keys = {
             str(parameter["key"]) for parameter in full_schema.get("parameters") or []
         }
-        server_managed_keys = (
-            defined_keys & _SERVER_MANAGED_MEDIA_MODEL_PARAMETER_KEYS
-        )
+        server_managed_keys = defined_keys & _server_managed_media_keys(entry)
+        if "output_format" in server_managed_keys:
+            # Only the dedicated action can select this format. Catalog defaults
+            # must never write vector or animated content to a regular PNG job.
+            schema["parameters"] = [
+                {**item, "default": None, "required": False}
+                if item["key"] == "output_format" else item
+                for item in schema.get("parameters") or []
+            ]
         filtered_params = {
             key: value
             for key, value in (model_params or {}).items()
@@ -10059,29 +10099,6 @@ def _catalog_ratio_options(capabilities: dict[str, Any] | None) -> list[str] | N
         return None
     normalized = [str(option).strip() for option in options if str(option).strip()]
     return normalized or None
-
-
-def _image_animate_ratio_options(
-    model: str, capabilities: dict[str, Any] | None
-) -> list[str] | None:
-    # Only fill a missing field on an already-authorized catalog entry. Explicit
-    # restrictions (including empty/auto-only lists) remain authoritative.
-    if capabilities is None or "ratioOptions" in capabilities:
-        return _catalog_ratio_options(capabilities)
-    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
-
-    identifier = str(
-        capabilities.get("gatewayModel") or capabilities.get("gateway_model") or model
-    )
-    entry = next(
-        (
-            item
-            for item in get_bundled_media_model_catalog("video")
-            if identifier in _catalog_entry_identifiers(item)
-        ),
-        None,
-    )
-    return _catalog_ratio_options(entry)
 
 
 def _catalog_reference_limits(
@@ -11239,73 +11256,95 @@ def _image_output_source(project_dir, ctx, username, project_name, url) -> str:
     return str(source)
 
 
-@router.post("/projects/{project}/freezone/image/animate", tags=[TAG_FREEZONE_VIDEO])
+async def _generate_derived_image(
+    project: str,
+    body: FreezoneImageAnimateRequest,
+    user: dict,
+    kind: Literal["gif", "svg"],
+):
+    from novelvideo.freezone.image_outputs import (
+        DERIVED_IMAGE_DIMENSIONS,
+        DERIVED_IMAGE_MODEL,
+        validate_source_image,
+    )
+    from novelvideo.freezone.reference_validation import validate_reference_media
+
+    ctx, username, project_name, project_dir, output_dir = await _resolve_freezone_project(
+        project, user, required_role="editor"
+    )
+    source = _image_output_source(project_dir, ctx, username, project_name, body.image_url)
+    try:
+        await asyncio.to_thread(validate_source_image, Path(source))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    schema, params, entry = await _resolve_catalog_request(
+        "image", DERIVED_IMAGE_MODEL, {},
+        mode="image_to_image", requester_user_id=ctx.requester_user_id,
+    )
+    if not entry or entry.get("referenceImageMax") == 0:
+        raise HTTPException(409, "当前没有支持参考图的 G26 Fast 模型")
+    provider, model = _catalog_image_execution_selection(
+        entry, requested_provider="newapi", requested_model=DERIVED_IMAGE_MODEL
+    )
+    if model != DERIVED_IMAGE_MODEL or kind not in _derived_image_formats(entry):
+        raise HTTPException(409, f"当前图片模型未开放 {kind.upper()} 输出")
+    params = validate_media_model_params(schema, {**params, "output_format": kind})
+    errors = await asyncio.to_thread(
+        validate_reference_media, [{"type": "image", "path": source}], entry, project_dir
+    )
+    if errors:
+        raise HTTPException(400, detail={"code": "REFERENCE_MEDIA_INVALID", "errors": errors})
+    options = entry.get("ratioOptions", DERIVED_IMAGE_DIMENSIONS) or []
+    min_pixels = entry.get("minPixels") or 0
+    ratio = supported_image_aspect_ratio(source, [
+        key for key, (width, height) in DERIVED_IMAGE_DIMENSIONS.items()
+        if key in options and width * height >= min_pixels
+    ])
+    if ratio == "auto":
+        raise HTTPException(400, "无法读取图片或模型没有可用的固定比例")
+    label = "生成动态图 GIF" if kind == "gif" else "生成矢量图 SVG"
+    return await _start_or_enqueue_freezone_gen_job(
+        ctx=ctx,
+        username=username,
+        project=project_name,
+        project_dir=project_dir,
+        output_dir=output_dir,
+        reference_urls=[body.image_url],
+        camera=None,
+        style=None,
+        prompt=(
+            "以参考图为基础，生成自然、无缝循环的动态 GIF。保持主体、构图、画风与背景稳定，"
+            "仅让主体做轻微、清晰可见的循环动作。固定镜头，不新增元素。"
+            if kind == "gif"
+            else "将参考图重绘为可编辑的静态 SVG 矢量图。保留原图构图、主体轮廓、文字和主要颜色，"
+            "使用简洁的路径和几何形状，不嵌入位图、脚本或外部资源。"
+        ),
+        aspect_ratio=ratio,
+        image_size="1K",
+        quality="low",
+        provider=provider,
+        model=model,
+        model_id=_catalog_entry_id(entry) or model,
+        catalog_id=_catalog_entry_id(entry) or None,
+        canvas_id=body.canvas_id,
+        node_id=body.node_id,
+        product_operation_id=body.product_operation_id,
+        generation_attempt_id=body.generation_attempt_id,
+        request_schema=schema,
+        model_params=params,
+        derived_format=kind,
+        task_display={"task_label": label, "display_name": label},
+    )
+
+
+@router.post("/projects/{project}/freezone/image/animate", tags=[TAG_FREEZONE_IMAGE])
 async def freezone_image_animate(
     project: str,
     body: FreezoneImageAnimateRequest,
     user: dict = Depends(get_api_user),
 ):
-    """将当前项目的画布图片作为锁定首帧，生成固定规格的动态图。"""
-    ctx, username, project_name, project_dir, output_dir = await _resolve_freezone_project(
-        project, user
-    )
-    source_paths = [_image_output_source(project_dir, ctx, username, project_name, body.image_url)]
-
-    model = "newapi_seedance-2.0-fast"
-    try:
-        backend = await _resolve_catalog_video_backend(
-            model,
-            requester_user_id=ctx.requester_user_id,
-        )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    request_schema, model_params, capabilities = await _resolve_catalog_request(
-        "video", model, {}, mode="firstLastFrame", requester_user_id=ctx.requester_user_id
-    )
-    _require_catalog_video_mode(capabilities, "firstLastFrame")
-
-    try:
-        return await _start_or_enqueue_freezone_video_gen(
-            ctx=ctx,
-            username=username,
-            project=project_name,
-            project_dir=project_dir,
-            output_dir=output_dir,
-            job_id=_new_job_id(),
-            prompt="保持首帧的主体、构图、画风与背景稳定，仅添加自然轻微的循环动作。镜头固定，无切换，无新增元素。",
-            reference_items=[{"type": "image", "path": source_paths[0], "role": "首帧"}],
-            aspect_ratio=supported_image_aspect_ratio(
-                source_paths[0],
-                _image_animate_ratio_options(model, capabilities),
-            ),
-            resolution=normalize_video_resolution_for_backend(
-                backend, "720p", _catalog_resolution_options(capabilities)
-            ),
-            duration_seconds=normalize_video_duration_for_backend(
-                backend, 4, *_catalog_duration_bounds(capabilities)
-            ),
-            generate_audio=False,
-            human_review=False,
-            scene_optimize=None,
-            backend=backend,
-            canvas_id=body.canvas_id,
-            node_id=body.node_id,
-            product_operation_id=body.product_operation_id,
-            generation_attempt_id=body.generation_attempt_id,
-            model_id=model,
-            catalog_id=_catalog_entry_id(capabilities) or None,
-            # 当前模型目录的关键帧能力统一为 first_last_frame；仅提供首帧
-            # 是该模式的合法子集，不走已废弃的单独 first_frame 模式。
-            gen_mode="first_last_frame",
-            requested_gen_mode="firstLastFrame",
-            model_params=model_params,
-            request_schema=request_schema,
-            capabilities=capabilities,
-            image_animate_gif=True,
-        )
-    except RuntimeError as exc:
-        _handle_task_start_runtime_error("failed to start image animate task", exc)
-        raise HTTPException(503, f"failed to start image animate task: {exc}") from exc
+    """从当前项目的图片生成循环 GIF。"""
+    return await _generate_derived_image(project, body, user, "gif")
 
 
 @router.post("/projects/{project}/freezone/image/vectorize", tags=[TAG_FREEZONE_IMAGE])
@@ -11314,24 +11353,8 @@ async def freezone_image_vectorize(
     body: FreezoneImageVectorizeRequest,
     user: dict = Depends(get_api_user),
 ):
-    """将当前项目的图片节点异步转换为 SVG。"""
-    ctx, username, project_name, project_dir, _output_dir = await _resolve_freezone_project(
-        project, user, required_role="editor"
-    )
-    source_paths = [_image_output_source(project_dir, ctx, username, project_name, body.image_url)]
-
-    return await _enqueue_freezone_background_job(
-        ctx=ctx,
-        project_dir=project_dir,
-        task_type="freezone_image_vectorize",
-        job_id=_new_job_id(),
-        payload={
-            "source_path": str(source_paths[0]),
-            "canvas_id": body.canvas_id,
-            "node_id": body.node_id,
-        },
-        queue_kind="ffmpeg",
-    )
+    """从当前项目的图片生成 SVG。"""
+    return await _generate_derived_image(project, body, user, "svg")
 
 
 @router.post("/projects/{project}/freezone/image/animate-gif", tags=[TAG_FREEZONE_VIDEO])
@@ -13730,7 +13753,10 @@ async def freezone_job_result(
                 data = _public_freezone_video_story_result(data)
             return {"ok": True, "data": data}
     if not out.exists():
-        for suffix in (".webp", ".mp4", ".mov", ".webm"):
+        suffixes = (".webp", ".mp4", ".mov", ".webm")
+        if task_type == "freezone_gen":
+            suffixes = (".svg", ".gif", *suffixes)
+        for suffix in suffixes:
             candidate = out.with_suffix(suffix)
             if candidate.exists():
                 out = candidate
