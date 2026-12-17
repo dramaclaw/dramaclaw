@@ -6799,6 +6799,9 @@
       "dropReference": "取消引用此素材",
       "promptPlaceholderUpstream": "上游内容已自动接入，可继续补充提示词…",
       "promptPlaceholder": "描述你想要生成的画面内容，@引用素材",
+      "templateModelsLoading": "正在加载图片模型，请稍候。",
+      "templateModelsUnavailable": "图片模型加载失败，请刷新页面后重试。",
+      "templateNeedsReference": "此模板需要参考图，请先添加图片或连接上游图片节点。",
       "translatePrompt": "翻译提示词（中英文互译）",
       "generate": "生成",
       "param": {

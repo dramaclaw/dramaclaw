@@ -6799,6 +6799,9 @@
       "dropReference": "ဤ asset ကို reference မလုပ်တော့ပါ",
       "promptPlaceholderUpstream": "Upstream content ချိတ်ဆက်ပြီးပါပြီ — prompt အသေးစိတ် ထပ်ထည့်ပါ…",
       "promptPlaceholder": "လိုချင်သော ပုံကို ဖော်ပြပါ၊ asset များကို ရည်ညွှန်းရန် @ ကို သုံးပါ",
+      "templateModelsLoading": "ပုံဖန်တီးသည့် မော်ဒယ်များကို ဖွင့်နေပါသည်။ ခဏစောင့်ပါ။",
+      "templateModelsUnavailable": "ပုံဖန်တီးသည့် မော်ဒယ်များကို ဖွင့်၍မရပါ။ စာမျက်နှာကို ပြန်ဖွင့်ပြီး ထပ်စမ်းကြည့်ပါ။",
+      "templateNeedsReference": "ဤပုံစံကို သုံးရန် ရည်ညွှန်းပုံထည့်ပါ သို့မဟုတ် ပုံအမှတ်တစ်ခုနှင့် ချိတ်ဆက်ပါ။",
       "translatePrompt": "Prompt ကို ဘာသာပြန်ပါ (တရုတ် ↔ အင်္ဂလိပ်)",
       "generate": "ဖန်တီးရန်",
       "param": {

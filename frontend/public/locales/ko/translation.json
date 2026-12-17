@@ -6799,6 +6799,9 @@
       "dropReference": "이 에셋 참조 해제",
       "promptPlaceholderUpstream": "이전 노드의 콘텐츠가 연결되었습니다. 프롬프트에 세부 내용을 추가하세요…",
       "promptPlaceholder": "원하는 이미지를 설명해 주세요. @로 에셋을 참조할 수 있습니다",
+      "templateModelsLoading": "이미지 모델을 불러오는 중입니다. 잠시 기다려 주세요.",
+      "templateModelsUnavailable": "이미지 모델을 불러오지 못했습니다. 페이지를 새로고침한 후 다시 시도해 주세요.",
+      "templateNeedsReference": "이 템플릿에는 참조 이미지가 필요합니다. 이미지를 추가하거나 이미지 노드를 연결하세요.",
       "translatePrompt": "프롬프트 번역(중국어 ↔ 영어)",
       "generate": "생성",
       "param": {

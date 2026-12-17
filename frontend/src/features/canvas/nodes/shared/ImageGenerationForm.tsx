@@ -621,6 +621,8 @@ export const ImageGenerationForm = memo((props: ImageGenerationFormProps) => {
     promptPlaceholder,
   } = props;
 
+  // The template editor sits on a fixed dark canvas surface in both themes.
+  const panelTone = promptLeadingChip ? 'dark' : '';
   const updateNodeData = useCanvasStore((state) => state.updateNodeData);
   const promptEditorRef = useRef<PromptMentionEditorHandle>(null);
 
@@ -653,7 +655,7 @@ export const ImageGenerationForm = memo((props: ImageGenerationFormProps) => {
   return (
     <>
       <div
-        className={`flex shrink-0 items-center gap-2 pl-3 pt-3 ${
+        className={`${panelTone} flex shrink-0 items-center gap-2 pl-3 pt-3 ${
           compact ? 'pr-3' : 'pr-10'
         }`}
       >
@@ -748,10 +750,10 @@ export const ImageGenerationForm = memo((props: ImageGenerationFormProps) => {
             ? t('node.imageGen.promptPlaceholderUpstream')
             : t('node.imageGen.promptPlaceholder'))
         }
-        className={`nodrag nowheel min-h-0 w-full flex-1 overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent px-3 py-2 text-sm leading-6 text-text-dark outline-none ${CANVAS_NODE_INPUT_PLACEHOLDER_CLASS}`}
+        className={`${panelTone} nodrag nowheel min-h-0 w-full flex-1 overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent px-3 py-2 text-sm leading-6 text-text-dark outline-none ${CANVAS_NODE_INPUT_PLACEHOLDER_CLASS}`}
       />
 
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
+      <div className={`${panelTone} flex shrink-0 items-center justify-between gap-2 px-3 py-2`}>
         <div className="flex min-w-0 items-center gap-2">
           <ProviderModelPicker
             selectedModelId={modelId}

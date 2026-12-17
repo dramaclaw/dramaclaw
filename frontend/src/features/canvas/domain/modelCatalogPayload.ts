@@ -52,6 +52,8 @@ export interface FreezoneImageModelInfo extends ReferenceMediaLimits {
   catalogId?: string;
   /** Stable picker id, e.g. `"newapi_gpt_image2"`. */
   id: string;
+  /** Legacy model IDs supplied by the catalog. */
+  aliases?: string[];
   /** Provider tab id (`huimeng` / `openrouter` / `openai`). */
   providerId: FreezoneProvider;
   /** Value sent to backend `model` field. */
@@ -155,8 +157,10 @@ function modelEntryFromObject(entry: Record<string, unknown>): FreezoneImageMode
   const id = pickString(entry, "id") ?? `${providerId}/${apiModel}`;
   const label = pickString(entry, "label", "displayName", "display_name") ?? apiModel;
   const catalogId = pickString(entry, "catalogId", "catalog_id");
+  const aliases = pickStringArray(entry, "aliases");
   return {
     ...(catalogId ? { catalogId } : {}),
+    ...(aliases.length ? { aliases } : {}),
     id,
     providerId,
     apiModel,

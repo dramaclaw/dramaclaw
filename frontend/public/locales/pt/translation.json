@@ -6938,6 +6938,9 @@
       "dropReference": "Deixar de utilizar este recurso como referência",
       "promptPlaceholderUpstream": "O conteúdo anterior está ligado — acrescente mais detalhes ao pedido…",
       "promptPlaceholder": "Descreva a imagem que pretende; utilize @ para referenciar recursos",
+      "templateModelsLoading": "Carregando modelos de imagem. Aguarde.",
+      "templateModelsUnavailable": "Não foi possível carregar os modelos de imagem. Atualize a página e tente novamente.",
+      "templateNeedsReference": "Adicione uma imagem de referência ou conecte um nó de imagem para usar este modelo.",
       "translatePrompt": "Traduzir pedido (chinês ↔ inglês)",
       "generate": "Gerar",
       "param": {
