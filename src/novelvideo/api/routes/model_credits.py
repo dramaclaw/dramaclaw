@@ -66,7 +66,10 @@ def _clean_quantity(value: object) -> int:
 def _image_model_supports_quality(model: str) -> bool:
     model_name = str(model or "").strip().lower()
     return (
-        model_name in {"lingshan-g2", "lingshan-g26-fast", "gpt-image-2", "image-2", "image-2-official"}
+        model_name in {
+            "lingshan-g2", "lingshan-g26-fast", "lingshan-g26-pro",
+            "gpt-image-2", "image-2", "image-2-official",
+        }
         or "gpt-image" in model_name
     )
 

@@ -42,6 +42,22 @@ describe('derived media task lifecycle', () => {
       expect.objectContaining({ imageUrl: '/result.' + kind, isGenerating: false }),
     );
   });
+  it('submits the quoted Pro model and preserves the choice on a failed node', async () => {
+    mocks.apiCall.mockRejectedValueOnce(new Error('failed'));
+    const update = vi.fn();
+    await generateDerivedMedia('p', 'n', 'gif', '/source.png', undefined, 'canvas', update, {
+      id: 'pro-option', apiModel: 'LingShan-G26-Pro', catalogId: 'pro-id',
+    });
+    expect(mocks.apiCall).toHaveBeenCalledWith(
+      'projects/p/freezone/image/animate',
+      expect.objectContaining({ json: expect.objectContaining({
+        model: 'LingShan-G26-Pro', catalog_id: 'pro-id',
+      }) }),
+    );
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      derivedImageModelId: 'pro-option',
+    }));
+  });
   it('persists child identity before waiting and finishes as GIF', async () => {
     mocks.awaitTaskCompletion
       .mockResolvedValueOnce({

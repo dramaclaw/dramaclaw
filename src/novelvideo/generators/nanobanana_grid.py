@@ -85,6 +85,7 @@ from novelvideo.image_request_usage import (
     update_image_request_status,
 )
 from novelvideo.utils.reference_image import (
+    REFERENCE_IMAGE_MAX_EDGE,
     PreparedReference,
     ReferenceImageTooLarge,
     fit_reference_image,
@@ -92,6 +93,7 @@ from novelvideo.utils.reference_image import (
     prepare_reference_image,
 )
 from novelvideo.storage.media_relay import (
+    AI_REFERENCE_JPEG_QUALITY,
     IMAGE_TRANSFORM_AI_REFERENCE_JPEG,
     media_relay_ttl_seconds,
     relay_tenant_image_bytes_from_context,
@@ -376,6 +378,7 @@ def _load_reference_image_bytes(
     *,
     compress_quality: int | None = 60,
     min_short_side: int = 0,
+    max_edge: int = REFERENCE_IMAGE_MAX_EDGE,
 ) -> tuple[PreparedReference, str]:
     """Read a reference image file and return bounded ``(bytes, mime_type)``.
 
@@ -393,6 +396,7 @@ def _load_reference_image_bytes(
         quality=int(compress_quality) if not lossless else 95,
         lossless=lossless,
         min_short_side=min_short_side,
+        max_edge=max_edge,
     )
     if prepared is None:
         raise ValueError(f"{source.name} is not a decodable image")
@@ -569,6 +573,7 @@ def _newapi_image_model_supports_quality(model: str | None) -> bool:
     return model_name in {
         "lingshan-g2",
         "lingshan-g26-fast",
+        "lingshan-g26-pro",
         "gpt-image-2",
         "image-2",
         "image-2-official",
@@ -3156,7 +3161,23 @@ async def _generate_image(
                 error_detail,
             )
     elif generator.provider == "newapi":
-        ref_bytes = [(Path(path).read_bytes(), path) for path in ref_paths]
+        if derived_format == "gif":
+            from novelvideo.freezone.image_outputs import DERIVED_IMAGE_DIMENSIONS
+
+            # The provider fetches the relay URL under a short timeout. Bound
+            # the reference to one GIF frame, preserving its aspect ratio.
+            frame_edge = max(DERIVED_IMAGE_DIMENSIONS[aspect_ratio])
+            ref_bytes = [
+                await asyncio.to_thread(
+                    _load_reference_image_bytes,
+                    path,
+                    compress_quality=AI_REFERENCE_JPEG_QUALITY,
+                    max_edge=frame_edge,
+                )
+                for path in ref_paths
+            ]
+        else:
+            ref_bytes = [(Path(path).read_bytes(), path) for path in ref_paths]
         trace: dict[str, str] = {}
         delivery_state: dict[str, bool | str] = {}
         image_bytes, _, error_detail = await _call_newapi_image_api(

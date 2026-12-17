@@ -5940,8 +5940,8 @@
       "generateImage": "Gerando {{format}}",
       "regenerateImage": "Gerar {{format}} novamente",
       "imageBilling": "A cobrança segue o preço cotado para uma imagem.",
-      "imageUnavailable": "Saída {{format}} indisponível no G26 Fast",
-      "imageSettings": "Gerar {{format}} a partir da imagem original com G26 Fast"
+      "imageUnavailable": "Saída {{format}} indisponível no G26",
+      "imageSettings": "Gerar {{format}} a partir da imagem original com {{model}}"
     },
     "videoExtend": {
       "boundMin": "O clipe selecionado tem de ter, pelo menos, {{seconds}}s",

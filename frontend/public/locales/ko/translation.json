@@ -5940,8 +5940,8 @@
       "generateImage": "{{format}} 생성 중",
       "regenerateImage": "{{format}} 다시 생성",
       "imageBilling": "이미지 한 장의 예상 비용이 청구됩니다.",
-      "imageUnavailable": "G26 Fast에서 {{format}} 출력을 사용할 수 없습니다",
-      "imageSettings": "G26 Fast로 원본 이미지에서 {{format}} 생성"
+      "imageUnavailable": "G26에서 {{format}} 출력을 사용할 수 없습니다",
+      "imageSettings": "{{model}}로 원본 이미지에서 {{format}} 생성"
     },
     "videoExtend": {
       "boundMin": "선택한 클립의 길이는 {{seconds}}초 이상이어야 합니다",

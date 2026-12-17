@@ -8,6 +8,7 @@ import {
   generationTaskDescriptor,
 } from './resumeGeneration';
 import { providerErrorMessage } from '@/lib/api-errors';
+import type { ModelOption } from '../domain/modelOptions';
 export type DerivedMediaKind = 'svg' | 'gif';
 export async function completeDerivedMedia(
   project: string,
@@ -69,8 +70,10 @@ export async function generateDerivedMedia(
   videoUrl: string | undefined,
   canvasId: string | null,
   update: (patch: Record<string, unknown>) => void,
+  model?: Pick<ModelOption, 'id' | 'apiModel' | 'catalogId'>,
 ) {
   update({
+    ...(!videoUrl && model ? { derivedImageModelId: model.id } : {}),
     isGenerating: true,
     generationStartedAt: Date.now(),
     generationError: null,
@@ -87,6 +90,7 @@ export async function generateDerivedMedia(
         method: 'POST',
         json: {
           ...(videoUrl ? { video_url: videoUrl } : { image_url: imageUrl }),
+          ...(!videoUrl && model ? { model: model.apiModel, catalog_id: model.catalogId } : {}),
           canvas_id: canvasId || 'default',
           node_id: nodeId,
         },

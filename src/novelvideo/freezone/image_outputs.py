@@ -107,7 +107,7 @@ async def vectorize_image(source: Path, output: Path) -> Path:
         raise ValueError("图片细节过于复杂，转换超时，请使用更简单的图片。") from exc
 
 
-DERIVED_IMAGE_MODEL = "LingShan-G26-Fast"
+DERIVED_IMAGE_MODELS = ("LingShan-G26-Fast", "LingShan-G26-Pro")
 # The gateway checks a single frame (>= 655360 pixels). The provider checks
 # the full 3x3 sheet (<= 3840 per edge and <= 8294400 pixels). Align to 16px.
 DERIVED_IMAGE_DIMENSIONS = {

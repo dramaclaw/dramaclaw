@@ -9793,12 +9793,12 @@ def _media_model_catalog_is_authoritative() -> bool:
 
 
 def _server_managed_media_keys(entry: dict[str, Any]) -> set[str]:
-    from novelvideo.freezone.image_outputs import DERIVED_IMAGE_MODEL
+    from novelvideo.freezone.image_outputs import DERIVED_IMAGE_MODELS
 
     keys = {"thinking_level"}
     # Native SVG/GIF have their own actions, validators and file extensions.
     # Keep the regular image form and other media formats independent.
-    if DERIVED_IMAGE_MODEL in _catalog_entry_identifiers(entry):
+    if _catalog_entry_identifiers(entry).intersection(DERIVED_IMAGE_MODELS):
         keys.add("output_format")
     return keys
 
@@ -11264,7 +11264,7 @@ async def _generate_derived_image(
 ):
     from novelvideo.freezone.image_outputs import (
         DERIVED_IMAGE_DIMENSIONS,
-        DERIVED_IMAGE_MODEL,
+        DERIVED_IMAGE_MODELS,
         validate_source_image,
     )
     from novelvideo.freezone.reference_validation import validate_reference_media
@@ -11277,16 +11277,17 @@ async def _generate_derived_image(
         await asyncio.to_thread(validate_source_image, Path(source))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    requested_model = body.model.strip() or DERIVED_IMAGE_MODELS[0]
     schema, params, entry = await _resolve_catalog_request(
-        "image", DERIVED_IMAGE_MODEL, {},
+        "image", body.catalog_id or requested_model, {},
         mode="image_to_image", requester_user_id=ctx.requester_user_id,
     )
     if not entry or entry.get("referenceImageMax") == 0:
-        raise HTTPException(409, "当前没有支持参考图的 G26 Fast 模型")
+        raise HTTPException(409, "当前没有支持参考图的 G26 模型")
     provider, model = _catalog_image_execution_selection(
-        entry, requested_provider="newapi", requested_model=DERIVED_IMAGE_MODEL
+        entry, requested_provider="newapi", requested_model=requested_model
     )
-    if model != DERIVED_IMAGE_MODEL or kind not in _derived_image_formats(entry):
+    if model != requested_model or model not in DERIVED_IMAGE_MODELS or kind not in _derived_image_formats(entry):
         raise HTTPException(409, f"当前图片模型未开放 {kind.upper()} 输出")
     params = validate_media_model_params(schema, {**params, "output_format": kind})
     errors = await asyncio.to_thread(

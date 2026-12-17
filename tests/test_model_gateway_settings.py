@@ -3529,11 +3529,12 @@ def test_official_media_model_catalog_uses_ce_export_shape():
     images = get_official_media_model_catalog("image")
     videos = get_official_media_model_catalog("video")
 
-    assert len(images) == 9
-    g26 = next(entry for entry in images if entry["id"] == "LingShan-G26-Fast")
-    assert g26["providerId"] == "newapi"
-    assert g26["apiModel"] == g26["gatewayModel"] == "LingShan-G26-Fast"
-    assert "low" in g26["qualityOptions"] and "1k" in g26["resolutionOptions"]
+    assert len(images) == 10
+    for name in ("LingShan-G26-Fast", "LingShan-G26-Pro"):
+        g26 = next(entry for entry in images if entry["id"] == name)
+        assert g26["providerId"] == "newapi"
+        assert g26["apiModel"] == g26["gatewayModel"] == name
+        assert "low" in g26["qualityOptions"] and "1k" in g26["resolutionOptions"]
     assert len(videos) == 9
     assert {"seedance-1.0-pro-fast", "seedance-1.5-pro"}.isdisjoint(
         entry["id"] for entry in videos

@@ -69,7 +69,28 @@
             {"key": "output_format", "label": "输出格式", "control": "select", "options": ["svg", "gif"], "modes": ["image_to_image"], "requestPath": "output_format"}
           ]
         },
-        "referenceImageFormats": ["png", "jpeg", "webp"],
+        "referenceImageFormats": ["png", "jpeg", "webp", "mpo"],
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"],
+        "qualityOptions": ["low", "medium", "high"],
+        "resolutionOptions": ["1K", "2K", "4K"]
+      }
+    },
+    "LingShan-G26-Pro": {
+      "provider": "newapi",
+      "upstreamModel": "LingShan-G26-Pro",
+      "mediaType": "image",
+      "label": "LingShan G26 Pro",
+      "enabled": true,
+      "sortOrder": 14,
+      "aliases": [],
+      "config": {
+        "request": {
+          "endpoint": "images/generations",
+          "parameters": [
+            {"key": "output_format", "label": "输出格式", "control": "select", "options": ["svg", "gif"], "modes": ["image_to_image"], "requestPath": "output_format"}
+          ]
+        },
+        "referenceImageFormats": ["png", "jpeg", "webp", "mpo"],
         "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"],
         "qualityOptions": ["low", "medium", "high"],
         "resolutionOptions": ["1K", "2K", "4K"]

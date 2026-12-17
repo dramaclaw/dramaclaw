@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
+import { useState } from "react";
 import { useTranslation } from 'react-i18next';
 import { useFreezoneImageModels } from "../hooks/useFreezoneImageModels";
 import { CreditCostInline } from "@/components/credit-cost-inline";
@@ -7,6 +8,7 @@ import { BillingRuleNotConfiguredError } from "@/lib/api-errors";
 import { UiChipButton } from "@/components/ui";
 import { TOOLBAR_TEXT_BUTTON_CLASS } from "./nodeToolbarStyles";
 import { NodeToolbar, Position } from "@xyflow/react";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import { ZoomScaledToolbar } from "./ZoomScaledToolbar";
 import { NODE_TOOLBAR_CLASS } from "./nodeToolbarConfig";
 import { CANVAS_NODE_TOOLBAR_PILL_CLASS } from "./nodeFrameStyles";
@@ -28,12 +30,20 @@ import {
   type DerivedMediaKind,
 } from "../application/derivedMedia";
 
-export function useDerivedImageCost(kind: DerivedMediaKind) {
+const G26_MODELS = ["LingShan-G26-Fast", "LingShan-G26-Pro"];
+
+export function useDerivedImageCost(kind: DerivedMediaKind, previousModelId?: string) {
+  const { t } = useTranslation();
   const catalog = useFreezoneImageModels();
-  const model = catalog.models.find((m) =>
-    m.providerId === "newapi" && m.apiModel === "LingShan-G26-Fast" &&
+  const [selectedId, setSelectedId] = useState(previousModelId);
+  const models = catalog.models.filter((m) =>
+    m.providerId === "newapi" && G26_MODELS.includes(m.apiModel) &&
     m.derivedOutputFormats?.includes(kind),
   );
+  // Only default a new action. A stale selection needs an explicit replacement.
+  const model = selectedId
+    ? models.find((m) => m.id === selectedId)
+    : models.find((m) => m.apiModel === G26_MODELS[0]) ?? models[0];
   const cost = useGenerationCreditCost(
     "feature",
     model ? "freezone.image_generate" : null,
@@ -50,7 +60,18 @@ export function useDerivedImageCost(kind: DerivedMediaKind) {
       },
     },
   );
-  return { cost, available: Boolean(model), loading: catalog.isLoading || cost.isLoading };
+  return {
+    cost,
+    model,
+    available: Boolean(model),
+    loading: catalog.isLoading || cost.isLoading,
+    picker: {
+      models,
+      selectedModelId: model?.id ?? "",
+      onChange: setSelectedId,
+      placeholder: t("modelPicker.model"),
+    },
+  };
 }
 
 export function ImageDerivedActions({
@@ -90,7 +111,7 @@ export function ImageDerivedOverlay({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { cost, available, loading } = useDerivedImageCost(kind);
+  const { cost, available, loading, model, picker } = useDerivedImageCost(kind);
   const store = useCanvasStore();
   if (
     !["uploadNode", "imageNode", "imageGenNode", "exportImageNode"].includes(
@@ -103,7 +124,7 @@ export function ImageDerivedOverlay({
   const disabled = !available || loading || Boolean(cost.error);
   const submit = () => {
     const { project, canvas } = readUrl();
-    if (!project || disabled) return;
+    if (!project || disabled || !model) return;
     const id = store.addNode(
       kind === "svg" ? "vectorSvgNode" : "animatedGifNode",
       store.findNodePosition(node.id, 360, 300),
@@ -123,6 +144,7 @@ export function ImageDerivedOverlay({
       undefined,
       canvas,
       (patch) => store.updateNodeData(id, patch),
+      model,
     );
   };
   const message = loading
@@ -133,7 +155,7 @@ export function ImageDerivedOverlay({
         ? cost.error instanceof BillingRuleNotConfiguredError
           ? t('canvas.derivedMedia.billingMissing')
           : t('canvas.derivedMedia.quoteUnavailable')
-        : t('canvas.derivedMedia.imageSettings', { format: kind.toUpperCase() });
+        : t('canvas.derivedMedia.imageSettings', { format: kind.toUpperCase(), model: model?.label });
   return (
     <NodeToolbar
       nodeId={node.id}
@@ -145,7 +167,7 @@ export function ImageDerivedOverlay({
     >
       <ZoomScaledToolbar origin="top center">
         <div
-          className={`flex min-w-[420px] items-center gap-2 ${CANVAS_NODE_TOOLBAR_PILL_CLASS}`}
+          className={`flex min-w-[420px] items-center gap-2 not-dark:!bg-surface ${CANVAS_NODE_TOOLBAR_PILL_CLASS}`}
           onClick={(event) => event.stopPropagation()}
         >
           <button
@@ -177,6 +199,7 @@ export function ImageDerivedOverlay({
               </span>
             )}
           </div>
+          {picker.models.length > 0 && <ProviderModelPicker {...picker} />}
           <CreditCostInline
             display={cost.data?.data.display}
             promotion={cost.data?.data.promotion}
@@ -189,7 +212,7 @@ export function ImageDerivedOverlay({
             className={`${NODE_GENERATE_BUTTON_BASE_CLASS} shrink-0 ${disabled ? NODE_GENERATE_BUTTON_DISABLED_CLASS : NODE_GENERATE_BUTTON_ENABLED_CLASS}`}
             onClick={submit}
           >
-            <ArrowUp className="h-4 w-4" />
+            <ArrowUp className="h-4 w-4 not-dark:text-text-dark" />
           </button>
         </div>
       </ZoomScaledToolbar>

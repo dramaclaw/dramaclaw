@@ -5823,8 +5823,8 @@
       "generateImage": "Đang tạo {{format}}",
       "regenerateImage": "Tạo lại {{format}}",
       "imageBilling": "Tính phí theo báo giá cho một ảnh.",
-      "imageUnavailable": "G26 Fast chưa hỗ trợ xuất {{format}}",
-      "imageSettings": "Tạo {{format}} từ ảnh gốc bằng G26 Fast"
+      "imageUnavailable": "G26 chưa hỗ trợ xuất {{format}}",
+      "imageSettings": "Tạo {{format}} từ ảnh gốc bằng {{model}}"
     },
     "videoExtend": {
       "boundMin": "Đoạn video đã chọn phải dài ít nhất {{seconds}} giây",

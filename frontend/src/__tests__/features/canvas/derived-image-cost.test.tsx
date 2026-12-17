@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ catalog: vi.fn(), quote: vi.fn() }));
@@ -45,7 +45,40 @@ describe("Derived image pricing", () => {
     expect(mocks.quote).toHaveBeenLastCalledWith("feature", null, expect.any(Object));
   });
 
-  it("does not substitute another model when G26 Fast is absent", () => {
+  it("defaults to Fast and switches the quote and catalog ID together", () => {
+    const pro = {
+      id: "pro-id", catalogId: "pro-id", providerId: "newapi", apiModel: "LingShan-G26-Pro",
+      derivedOutputFormats: ["gif"],
+    };
+    const fast = { ...pro, id: "fast-id", catalogId: "fast-id", apiModel: "LingShan-G26-Fast" };
+    mocks.catalog.mockReturnValue({ models: [pro, fast] });
+    const { result, rerender } = renderHook(() => useDerivedImageCost("gif"));
+    expect(result.current.model).toEqual(fast);
+    act(() => result.current.picker.onChange(pro.id));
+    expect(result.current.model).toEqual(pro);
+    expect(mocks.quote).toHaveBeenLastCalledWith(
+      "feature", "freezone.image_generate",
+      expect.objectContaining({ params: expect.objectContaining({
+        catalog_id: "pro-id", image_selection: pro.apiModel, pricing_model: pro.apiModel,
+      }) }),
+    );
+    mocks.catalog.mockReturnValue({ models: [fast] });
+    rerender();
+    expect(result.current.available).toBe(false);
+    expect(mocks.quote).toHaveBeenLastCalledWith("feature", null, expect.any(Object));
+  });
+
+  it("allows a Pro-only catalog and honors its per-format settings", () => {
+    const pro = {
+      catalogId: "pro-id", providerId: "newapi", apiModel: "LingShan-G26-Pro",
+      derivedOutputFormats: ["gif"],
+    };
+    mocks.catalog.mockReturnValue({ models: [pro] });
+    expect(renderHook(() => useDerivedImageCost("gif")).result.current.model).toEqual(pro);
+    expect(renderHook(() => useDerivedImageCost("svg")).result.current.available).toBe(false);
+  });
+
+  it("does not substitute an unrelated image model", () => {
     mocks.catalog.mockReturnValue({ models: [{
       id: "LingShan-G2", apiModel: "LingShan-G2", providerId: "newapi",
     }] });

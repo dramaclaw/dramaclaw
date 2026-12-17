@@ -693,10 +693,14 @@ MAX_OMNI_REFERENCE_IMAGE_ASPECT = 2.5
 def _read_reference_image_size(path: Path) -> tuple[int, int] | None:
     """只读文件头拿尺寸；读不出（文件不存在 / 不是图片）返回 None 交给厂商判。"""
     try:
-        from PIL import Image
+        from PIL import ExifTags, Image
 
         with Image.open(path) as img:
             width, height = img.size
+            # Reference upload applies EXIF transpose. Match the displayed dimensions
+            # without decoding the full image just to select its aspect ratio.
+            if img.getexif().get(ExifTags.Base.Orientation) in (5, 6, 7, 8):
+                width, height = height, width
     except Exception:  # noqa: BLE001 - 任何读取失败都不该替厂商拦请求
         return None
     if width <= 0 or height <= 0:

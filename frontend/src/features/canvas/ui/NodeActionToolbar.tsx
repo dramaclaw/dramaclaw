@@ -1710,7 +1710,7 @@ export const NodeActionToolbar = memo(
               </UiChipButton>
             )}
             {canHandleImage && <ImageDerivedActions node={node} onOpen={onOpenDerivedMedia} />}
-            {(node.type === "vectorSvgNode" || node.type === "animatedGifNode") && <DerivedMediaActions node={node} />}
+            {(node.type === "vectorSvgNode" || node.type === "animatedGifNode") && <DerivedMediaActions key={node.id} node={node} />}
             {/* AI 改图按钮暂时隐藏（保留代码，等需求恢复时取消注释）
         {!isImageEdit && canHandleImage && (
           <UiChipButton

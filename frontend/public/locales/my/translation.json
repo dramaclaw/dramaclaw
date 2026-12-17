@@ -5940,8 +5940,8 @@
       "generateImage": "{{format}} ဖန်တီးနေသည်",
       "regenerateImage": "{{format}} ပြန်ဖန်တီးရန်",
       "imageBilling": "ပုံတစ်ပုံအတွက် ဖော်ပြထားသည့် စျေးနှုန်းအတိုင်း ကျသင့်ပါမည်။",
-      "imageUnavailable": "G26 Fast တွင် {{format}} ထုတ်ပေးမှုကို အသုံးပြု၍မရပါ",
-      "imageSettings": "G26 Fast ဖြင့် မူရင်းပုံမှ {{format}} ဖန်တီးရန်"
+      "imageUnavailable": "G26 တွင် {{format}} ထုတ်ပေးမှုကို အသုံးပြု၍မရပါ",
+      "imageSettings": "{{model}} ဖြင့် မူရင်းပုံမှ {{format}} ဖန်တီးရန်"
     },
     "videoExtend": {
       "boundMin": "ရွေးထားသော ကလစ်သည် အနည်းဆုံး {{seconds}}s ရှိရမည်",

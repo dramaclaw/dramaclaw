@@ -15,6 +15,7 @@ import { readUrl } from "@/lib/url-params";
 import { useCanvasStore } from "@/stores/canvasStore";
 import type { CanvasNode } from "../domain/canvasNodes";
 import { generateDerivedMedia } from "../application/derivedMedia";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import { useDerivedImageCost } from "./ImageDerivedActions";
 import {
   TOOLBAR_MENU_CONTENT_CLASS,
@@ -25,7 +26,10 @@ export function DerivedMediaActions({ node }: { node: CanvasNode }) {
   const { t } = useTranslation();
   const store = useCanvasStore();
   const gif = node.type === "animatedGifNode";
-  const { cost, available, loading } = useDerivedImageCost(gif ? "gif" : "svg");
+  const { cost, available, loading, model, picker } = useDerivedImageCost(
+    gif ? "gif" : "svg",
+    typeof node.data.derivedImageModelId === "string" ? node.data.derivedImageModelId : undefined,
+  );
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const url = typeof node.data.imageUrl === "string" ? node.data.imageUrl : "";
@@ -36,7 +40,7 @@ export function DerivedMediaActions({ node }: { node: CanvasNode }) {
   const busy = node.data.isGenerating === true;
   const retry = () => {
     const { project, canvas } = readUrl();
-    if (!project || busy) return;
+    if (!project || busy || (!videoUrl && (!model || loading || cost.error))) return;
     setConfirmOpen(false);
     void generateDerivedMedia(
       project,
@@ -46,6 +50,7 @@ export function DerivedMediaActions({ node }: { node: CanvasNode }) {
       videoUrl,
       canvas,
       (patch) => store.updateNodeData(node.id, patch),
+      videoUrl ? undefined : model,
     );
   };
   if (busy)
@@ -98,36 +103,43 @@ export function DerivedMediaActions({ node }: { node: CanvasNode }) {
       </UiChipButton>
     );
   return (
-    <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
-      <PopoverTrigger
-        render={<UiChipButton className={TOOLBAR_TEXT_BUTTON_CLASS} />}
-      >
-        <RefreshCw />
-        {t('canvas.derivedMedia.regenerateImage', { format: gif ? 'GIF' : 'SVG' })}
-      </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        className={`nodrag space-y-3 ${TOOLBAR_MENU_CONTENT_CLASS}`}
-      >
-        <p className="text-sm">{t('canvas.derivedMedia.imageSettings', { format: gif ? 'GIF' : 'SVG' })}</p>
-        <p className="text-xs text-text-muted">
-          {t('canvas.derivedMedia.imageBilling')}
-        </p>
-        {!loading && (!available || cost.error) && (
-          <p role="alert" className="text-xs text-destructive">
-            {available ? t('canvas.derivedMedia.quoteUnavailable') : t('canvas.derivedMedia.imageUnavailable', { format: gif ? 'GIF' : 'SVG' })}
+    <>
+      {picker.models.length > 0 && <ProviderModelPicker {...picker} />}
+      <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <PopoverTrigger
+          render={<UiChipButton className={TOOLBAR_TEXT_BUTTON_CLASS} />}
+        >
+          <RefreshCw />
+          {t('canvas.derivedMedia.regenerateImage', { format: gif ? 'GIF' : 'SVG' })}
+        </PopoverTrigger>
+        <PopoverContent
+          side="top"
+          className={`nodrag space-y-3 not-dark:!bg-surface ${TOOLBAR_MENU_CONTENT_CLASS}`}
+        >
+          {model && (
+            <p className="text-sm">
+              {t('canvas.derivedMedia.imageSettings', { format: gif ? 'GIF' : 'SVG', model: model.label })}
+            </p>
+          )}
+          <p className="text-xs text-text-muted">
+            {t('canvas.derivedMedia.imageBilling')}
           </p>
-        )}
-        <div className="flex items-center justify-between">
-          <CreditCostInline display={cost.data?.data.display} promotion={cost.data?.data.promotion} />
-          <UiChipButton
-            disabled={!available || loading || Boolean(cost.error)}
-            onClick={retry}
-          >
-            {t('canvas.derivedMedia.confirm')}
-          </UiChipButton>
-        </div>
-      </PopoverContent>
-    </Popover>
+          {!loading && (!available || cost.error) && (
+            <p role="alert" className="text-xs text-destructive">
+              {available ? t('canvas.derivedMedia.quoteUnavailable') : t('canvas.derivedMedia.imageUnavailable', { format: gif ? 'GIF' : 'SVG' })}
+            </p>
+          )}
+          <div className="flex items-center justify-between">
+            <CreditCostInline display={cost.data?.data.display} promotion={cost.data?.data.promotion} />
+            <UiChipButton
+              disabled={!available || loading || Boolean(cost.error)}
+              onClick={retry}
+            >
+              {t('canvas.derivedMedia.confirm')}
+            </UiChipButton>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </>
   );
 }

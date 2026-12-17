@@ -86,10 +86,11 @@ def normalize_reference_image(
     quality: int = REFERENCE_IMAGE_JPEG_QUALITY,
     lossless: bool = False,
     min_short_side: int = 0,
+    max_edge: int = REFERENCE_IMAGE_MAX_EDGE,
 ) -> NormalizedImage:
     """Return the bytes to send for one reference image.
 
-    - The long edge is capped at ``REFERENCE_IMAGE_MAX_EDGE``.
+    - Callers can lower the long-edge limit for a smaller model input.
     - ``min_short_side`` upscales small references first (the cap still wins).
     - Default output is JPEG at ``quality`` with transparency flattened onto
       white. ``lossless=True`` keeps the source untouched unless it must be
@@ -111,6 +112,7 @@ def normalize_reference_image(
             source_format=prepared_ext.upper(),
         )
 
+    max_edge = min(max_edge, REFERENCE_IMAGE_MAX_EDGE)
     source_ext = _clean_ext(ext)
     unchanged = NormalizedImage(data, source_ext, mime_type_for_ext(source_ext))
     if len(data) > REFERENCE_IMAGE_MAX_SOURCE_BYTES:
@@ -132,9 +134,7 @@ def normalize_reference_image(
 
     with source:
         width, height = source.size
-        reduced = reduce_decode_scale(
-            source, fit_within((width, height), REFERENCE_IMAGE_MAX_EDGE)
-        )
+        reduced = reduce_decode_scale(source, fit_within((width, height), max_edge))
         decoded_width, decoded_height = source.size
         pixels = decoded_width * decoded_height
         if pixels > REFERENCE_IMAGE_MAX_SOURCE_PIXELS:
@@ -151,7 +151,7 @@ def normalize_reference_image(
             source.load()
             needs_transpose = source.getexif().get(_EXIF_ORIENTATION, 1) not in (0, 1)
             image = ImageOps.exif_transpose(source) if needs_transpose else source
-            target = _target_size(image.size, min_short_side=min_short_side)
+            target = _target_size(image.size, min_short_side=min_short_side, max_edge=max_edge)
 
             if lossless:
                 actual_ext = _EXT_BY_FORMAT.get(source.format or "")
@@ -210,13 +210,19 @@ def prepare_reference_image(
     quality: int = REFERENCE_IMAGE_JPEG_QUALITY,
     lossless: bool = False,
     min_short_side: int = 0,
+    max_edge: int = REFERENCE_IMAGE_MAX_EDGE,
 ) -> PreparedReference | None:
     """Normalize a reference once and mark it so transports send it as is.
 
     Returns ``None`` when the bytes are not a decodable image.
     """
     result = normalize_reference_image(
-        data, ext=ext, quality=quality, lossless=lossless, min_short_side=min_short_side
+        data,
+        ext=ext,
+        quality=quality,
+        lossless=lossless,
+        min_short_side=min_short_side,
+        max_edge=max_edge,
     )
     if result.size is None:
         return None
@@ -391,14 +397,16 @@ def normalize_reference_inputs(
     return normalized
 
 
-def _target_size(size: tuple[int, int], *, min_short_side: int) -> tuple[int, int]:
+def _target_size(
+    size: tuple[int, int], *, min_short_side: int, max_edge: int = REFERENCE_IMAGE_MAX_EDGE
+) -> tuple[int, int]:
     width, height = size
     scale = 1.0
     short_side = min(width, height)
     if min_short_side > 0 and 0 < short_side < min_short_side:
         scale = min_short_side / short_side
-    if max(width, height) * scale > REFERENCE_IMAGE_MAX_EDGE:
-        scale = REFERENCE_IMAGE_MAX_EDGE / max(width, height)
+    if max(width, height) * scale > max_edge:
+        scale = max_edge / max(width, height)
     if scale == 1.0:
         return size
     return max(1, int(round(width * scale))), max(1, int(round(height * scale)))

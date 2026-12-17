@@ -48,20 +48,31 @@ async def test_gif_missing_source(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["svg", "gif"])
-async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
+@pytest.mark.parametrize("phone", [False, True], ids=["small", "large-phone"])
+@pytest.mark.parametrize("model", ["LingShan-G26-Fast", "LingShan-G26-Pro"])
+async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind, phone, model):
     import base64
     import io
 
     import httpx
-    from PIL import Image
+    from PIL import ExifTags, Image
     from novelvideo import config
     from novelvideo.api.schemas import FreezoneImageAnimateRequest, FreezoneImageVectorizeRequest
-    from novelvideo.generators import nanobanana_grid
     from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+    from novelvideo.storage import media_relay
     from novelvideo.task_backend.runners import freezone
 
-    source = tmp_path / "image.png"
-    Image.new("RGB", (288, 512), "orange").save(source)
+    source = tmp_path / ("phone.jpg" if phone else "image.png")
+    if phone:
+        exif = Image.Exif()
+        exif[ExifTags.Base.Orientation] = 6
+        Image.new("RGB", (2048, 1152), "orange").save(
+            source, format="MPO", save_all=True, exif=exif,
+            append_images=[Image.new("RGB", (256, 144), "blue")],
+        )
+    else:
+        Image.new("RGB", (288, 512), "orange").save(source)
+    original = source.read_bytes()
     ctx = SimpleNamespace(project_id="mine", requester_user_id="admin", output_dir=tmp_path)
 
     async def project(*args, **kwargs):
@@ -69,7 +80,11 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
 
     async def catalog(media_type, *, requester_user_id):
         assert (media_type, requester_user_id) == ("image", "admin")
-        return get_bundled_media_model_catalog("image")
+        entries = get_bundled_media_model_catalog("image")
+        for entry in entries:
+            if entry["apiModel"] == "LingShan-G26-Pro":
+                entry.update(id="pro-id", catalogId="pro-id", catalog_id="pro-id")
+        return entries
 
     async def enqueue(**kwargs):
         return kwargs
@@ -79,9 +94,13 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
     monkeypatch.setattr(routes, "_enqueue_claimed_workflow_media", enqueue)
     request = FreezoneImageVectorizeRequest if kind == "svg" else FreezoneImageAnimateRequest
     route = routes.freezone_image_vectorize if kind == "svg" else routes.freezone_image_animate
+    selection = {"model": model, "catalog_id": "pro-id"} if model.endswith("Pro") else {}
     job = await route(
         "mine",
-        request(image_url="/static/projects/mine/image.png", canvas_id="canvas", node_id="result"),
+        request(
+            image_url=f"/static/projects/mine/{source.name}", canvas_id="canvas",
+            node_id="result", **selection,
+        ),
         {},
     )
     assert job["task_type"] == "freezone_gen"
@@ -91,7 +110,8 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
     assert payload["canvas_id"] == "canvas"
     assert payload["model_params"] == {"output_format": kind}
     assert payload["billing"]["pricing_kind"] == "image"
-    assert payload["billing"]["pricing_model"] == "LingShan-G26-Fast"
+    assert payload["billing"]["pricing_model"] == model
+    assert payload["model_id"] == selection.get("catalog_id", model)
     assert payload["billing"]["pricing_quantity"] == 1
     assert payload["billing"]["pricing_params"] == {"size": "1K", "quality": "low"}
 
@@ -116,16 +136,18 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
         posted.append(json.loads(request.content))
         return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(result).decode()}]})
 
-    async def relay(refs):
-        assert refs[0][0] == source.read_bytes()
-        return ["https://media.example/ref.png"]
+    uploads = []
+
+    def upload(data, **kwargs):
+        uploads.append(data)
+        return "https://media.example/ref.jpg"
 
     client = httpx.AsyncClient
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handle), **kw)
     )
     monkeypatch.setenv("NEWAPI_IMAGE_EDIT_REFERENCE_FORMAT", "images")
-    monkeypatch.setattr(nanobanana_grid, "_relay_reference_images_for_newapi", relay)
+    monkeypatch.setattr(media_relay, "get_media_relay", lambda: SimpleNamespace(upload_bytes=upload))
     monkeypatch.setattr(
         config,
         "get_effective_newapi_gateway_config",
@@ -141,10 +163,16 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind):
         lambda ctx, rel, **kw: "/static/projects/mine/" + rel,
     )
     completed = await freezone._run_freezone_gen_async(job, ctx)
+    assert source.read_bytes() == original
+    assert len(uploads) == 1
+    with Image.open(io.BytesIO(uploads[0])) as reference:
+        assert reference.format == "JPEG"
+        expected = (621, 1104) if kind == "gif" else (1152, 2048)
+        assert reference.size == (expected if phone else (288, 512))
     assert len(posted) == 1
     wire = posted[0]
-    assert wire["image"] == ["https://media.example/ref.png"]
-    assert wire["model"] == "LingShan-G26-Fast"
+    assert wire["image"] == ["https://media.example/ref.jpg"]
+    assert wire["model"] == model
     assert wire["quality"] == "low"
     assert wire["output_format"] == kind
     assert wire["metadata"] == {"ratio": "9:16", "resolution": "1k"}
@@ -428,6 +456,34 @@ async def test_derived_image_requires_visible_g26_and_format(kind, visible, tmp_
     assert exc.value.status_code == 409
 
 
+@pytest.mark.parametrize("catalog_id", ["LingShan-G26-Fast", "unavailable"])
+async def test_pro_does_not_fall_back_to_fast(catalog_id, tmp_path, monkeypatch):
+    from PIL import Image
+    from novelvideo.api.schemas import FreezoneImageAnimateRequest
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+    Image.new("RGB", (64, 64), "orange").save(tmp_path / "image.png")
+
+    async def project(*args, **kwargs):
+        ctx = SimpleNamespace(project_id="mine", requester_user_id="user")
+        return ctx, "admin", "mine", tmp_path, str(tmp_path)
+
+    async def catalog(*args, **kwargs):
+        return get_bundled_media_model_catalog("image")
+
+    monkeypatch.setattr(routes, "_resolve_freezone_project", project)
+    monkeypatch.setattr(routes, "_scoped_media_model_catalog", catalog)
+    monkeypatch.setattr(
+        routes, "_enqueue_claimed_workflow_media", lambda **kw: pytest.fail("queued")
+    )
+    body = FreezoneImageAnimateRequest(
+        image_url="/static/projects/mine/image.png", model="LingShan-G26-Pro", catalog_id=catalog_id,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await routes.freezone_image_animate("mine", body, {})
+    assert exc.value.status_code in (400, 409)
+
+
 def test_single_frame_gif_cannot_replace_a_result(tmp_path):
     from PIL import Image
     from novelvideo.freezone.image_outputs import write_derived_output
@@ -478,3 +534,33 @@ async def test_ordinary_image_requests_cannot_select_native_outputs(monkeypatch)
     assert public["request"]["parameters"] == []
     assert public["derivedOutputFormats"] == ["svg", "gif"]
     assert entry["request"]["parameters"][0]["requestPath"] == "output_format"
+
+
+@pytest.mark.parametrize("orientation", [1, 6, 8])
+def test_g26_accepts_phone_jpeg_and_uses_relay_orientation(tmp_path, orientation):
+    from io import BytesIO
+    from PIL import ExifTags, Image
+    from novelvideo.freezone.reference_validation import validate_reference_media
+    from novelvideo.freezone.video_node import supported_image_aspect_ratio
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+    from novelvideo.storage.media_relay import IMAGE_TRANSFORM_AI_REFERENCE_JPEG, transform_image_bytes
+
+    source = tmp_path / "phone.jpg"
+    exif = Image.Exif()
+    exif[ExifTags.Base.Orientation] = orientation
+    Image.new("RGB", (400, 300), "orange").save(
+        source, format="MPO", save_all=True, exif=exif,
+        append_images=[Image.new("RGB", (200, 150), "blue")],
+    )
+    model = next(
+        m for m in get_bundled_media_model_catalog("image") if m["apiModel"] == "LingShan-G26-Fast"
+    )
+    reference, _ = transform_image_bytes(
+        source.read_bytes(), ext="jpg", image_transform=IMAGE_TRANSFORM_AI_REFERENCE_JPEG
+    )
+    with Image.open(BytesIO(reference)) as relayed:
+        assert relayed.format == "JPEG"
+        assert relayed.size == ((400, 300) if orientation == 1 else (300, 400))
+    ratio = supported_image_aspect_ratio(str(source), model["ratioOptions"])
+    assert ratio == ("4:3" if orientation == 1 else "3:4")
+    assert validate_reference_media([{"type": "image", "path": str(source)}], model, tmp_path) == []

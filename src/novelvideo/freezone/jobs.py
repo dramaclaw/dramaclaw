@@ -77,12 +77,12 @@ async def run_freezone_gen(
     """
     out = output_path_for_job(project_dir, output_task_type or "freezone_gen", job_id)
     if derived_format:
-        from novelvideo.freezone.image_outputs import DERIVED_IMAGE_MODEL, validate_source_image
+        from novelvideo.freezone.image_outputs import DERIVED_IMAGE_MODELS, validate_source_image
 
         if (
             derived_format not in {"svg", "gif"}
             or provider != "newapi"
-            or model != DERIVED_IMAGE_MODEL
+            or model not in DERIVED_IMAGE_MODELS
             or not reference_paths
             or len(reference_paths) != 1
             or Path(job_id).name != job_id

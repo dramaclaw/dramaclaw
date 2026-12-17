@@ -8,11 +8,16 @@ const { generate, viewer } = vi.hoisted(() => ({
 vi.mock("@/features/canvas/application/derivedMedia", () => ({
   generateDerivedMedia: generate,
 }));
-vi.mock("@/features/canvas/ui/ImageDerivedActions", () => ({
-  useDerivedImageCost: () => ({
-    available: true,
-    cost: { data: { data: { display: "80" } } },
+vi.mock("@/features/canvas/hooks/useFreezoneImageModels", () => ({
+  useFreezoneImageModels: () => ({
+    models: ["Fast", "Pro"].map((tier) => ({
+      id: tier, catalogId: tier, apiModel: "LingShan-G26-" + tier, providerId: "newapi",
+      derivedOutputFormats: ["gif", "svg"], label: "G26 " + tier,
+    })),
   }),
+}));
+vi.mock("@/lib/queries/generation-credit-cost", () => ({
+  useGenerationCreditCost: () => ({ data: { data: { display: "80" } } }),
 }));
 vi.mock("@/components/credit-cost-inline", () => ({
   CreditCostInline: () => null,
@@ -42,7 +47,28 @@ describe("derived media toolbar states", () => {
     expect(generate).not.toHaveBeenCalled();
     expect(screen.getByText(/按一次图片生成的报价计费/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "确认生成" }));
-    expect(generate).toHaveBeenCalledWith("p", "gif", format.toLowerCase(), "/a.png", undefined, "c", expect.any(Function));
+    expect(generate).toHaveBeenCalledWith(
+      "p", "gif", format.toLowerCase(), "/a.png", undefined, "c", expect.any(Function),
+      expect.objectContaining({ apiModel: "LingShan-G26-Fast", catalogId: "Fast" }),
+    );
+  });
+  it("preselects Pro on retry and allows an explicit change before charging", () => {
+    generate.mockClear();
+    const input = node({
+      sourceImageUrl: "/a.png", generationError: "failed", derivedImageModelId: "Pro",
+    });
+    render(<DerivedMediaActions node={input} />);
+    fireEvent.click(screen.getByRole("button", { name: "G26 Pro", expanded: false }));
+    expect(screen.getByRole("button", { name: "G26 Pro", pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "G26 Fast", pressed: false }));
+    expect(screen.getByRole("button", { name: "G26 Fast", expanded: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重新生成 GIF" }));
+    expect(generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认生成" }));
+    expect(generate).toHaveBeenCalledWith(
+      "p", "gif", "gif", "/a.png", undefined, "c", expect.any(Function),
+      expect.objectContaining({ apiModel: "LingShan-G26-Fast", catalogId: "Fast" }),
+    );
   });
   it("offers preview/download after success without duplicate delete or retry", () => {
     render(<DerivedMediaActions node={node({ imageUrl: "/a.gif" })} />);
@@ -70,6 +96,7 @@ describe("derived media toolbar states", () => {
       "/v.mp4",
       "c",
       expect.any(Function),
+      undefined,
     );
   });
   it("shows stage without allowing duplicate generation while busy", () => {

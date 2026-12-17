@@ -5940,8 +5940,8 @@
       "generateImage": "正在生成 {{format}}",
       "regenerateImage": "重新生成 {{format}}",
       "imageBilling": "按一次图片生成的报价计费。",
-      "imageUnavailable": "G26 Fast 暂未开放 {{format}} 输出",
-      "imageSettings": "用 G26 Fast 从原图生成 {{format}}"
+      "imageUnavailable": "G26 暂未开放 {{format}} 输出",
+      "imageSettings": "用 {{model}} 从原图生成 {{format}}"
     },
     "videoExtend": {
       "boundMin": "所选视频最短不小于 {{seconds}} 秒",
