@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { type FreezoneTemplateEditMode } from '@/api/ops';
+import type { FreezoneTemplateEditMode } from '@/api/ops';
 
 /**
  * 宫格模板动作 key。两个视图共用：工作流工具条「九宫格」下拉、故事板详情工具条
@@ -32,13 +32,17 @@ export const GRID_ACTION_MODE_MAP: Record<GridActionKey, FreezoneTemplateEditMod
   frameProjection5sEarlier: 'image_projection_before_5s',
 };
 
-/** 是否该图片模型支持 quality 参数（宫格活价查询需要按模型带上正确的 params）。 */
-export function imageModelSupportsQuality(apiModel: string | null | undefined): boolean {
-  const normalized = String(apiModel ?? '').trim().toLowerCase();
-  return (
-    normalized === 'gpt-image-2'
-    || normalized === 'image-2'
-    || normalized === 'image-2-official'
-    || normalized.includes('gpt-image')
-  );
+export function isGridActionKey(key: unknown): key is GridActionKey {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(GRID_ACTION_MODE_MAP, key);
+}
+
+/** Both the browser and the canvas server build requests from saved node data. */
+export function imageTemplateMode(data: { imageOpKey?: unknown }) {
+  return isGridActionKey(data.imageOpKey) ? GRID_ACTION_MODE_MAP[data.imageOpKey] : null;
+}
+
+export function recommendedGridRatio(key: GridActionKey, sourceRatio: string): string {
+  if (key === 'faceThreeView' || key === 'productThreeView') return '3:2';
+  if (key === 'characterThreeView' || key === 'sceneSettingSheet') return '16:9';
+  return sourceRatio;
 }

@@ -756,6 +756,8 @@ def _append_node_history(
     for key in ("generation_attempt_id", "product_operation_id"):
         if payload.get(key):
             extra[key] = str(payload[key])
+    if payload.get("template_mode"):
+        extra["template_mode"] = payload["template_mode"]
     record = build_node_history_record(
         task_type=task_type,
         job_id=job_id,
@@ -770,7 +772,7 @@ def _append_node_history(
         media_type=media_type,
         result=result,
         error=error,
-        prompt=payload.get("prompt") or payload.get("input"),
+        prompt=payload.get("history_prompt", payload.get("prompt") or payload.get("input")),
         extra=extra,
     )
 

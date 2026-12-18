@@ -502,7 +502,7 @@ export const ImageGenNode = memo(({ id, data, selected, width, height }: ImageGe
   // 组织成员没有发起模型任务的资格时不放行提交（节点动作、失败重试与面板按钮
   // 都从这里拿 submitDisabled）。其余提交可用性判断已下沉到 useImageGenerationForm。
   const modelTaskAccess = useModelTaskAccess();
-  const submitDisabled = formSubmitDisabled || modelTaskAccess.blocked;
+  const submitDisabled = (opFormProps?.submitDisabled ?? formSubmitDisabled) || modelTaskAccess.blocked;
 
   useEffect(() => {
     return subscribeNodeAction(({ nodeId, action, executionMode, requestId }) => {
@@ -951,12 +951,11 @@ export const ImageGenNode = memo(({ id, data, selected, width, height }: ImageGe
               </div>
             )}
             <div className="mt-2 flex justify-center">
-              {/* 功能节点重试要走它自己的模板，别退回常规文生图（那样重试出来的
-                  东西跟失败的那次不是一回事）。 */}
+              {/* 重试与表单共用提交逻辑，只有全景有自己的提交入口。 */}
               <RegenerateButton
-                onClick={() => (opFormProps ? opFormProps.onSubmit() : void handleSubmit())}
+                onClick={opFormProps?.onSubmit ?? imageGenerationFormProps.onSubmit}
                 busy={isGenerating}
-                disabled={opFormProps ? opFormProps.submitDisabled : submitDisabled}
+                disabled={submitDisabled}
               />
             </div>
           </div>
@@ -1157,6 +1156,7 @@ export const ImageGenNode = memo(({ id, data, selected, width, height }: ImageGe
             onStylePickerOpenChange={setStylePickerOpen}
             onOpenAssetLibrary={() => setIsAssetLibraryOpen(true)}
             {...(opFormProps ?? {})}
+            submitDisabled={submitDisabled}
           />
         </OperationPanelShell>
       )}

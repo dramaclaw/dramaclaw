@@ -5,8 +5,10 @@ import { snapToAllowedAspectRatio } from '../../domain/aspectRatio';
 import { IMAGE_ASPECT_OPTIONS, IMAGE_SIZE_OPTIONS } from '../../domain/imageGenerationOptions';
 import { isSystemManagedNodeData } from '../../domain/mainlineNodeFlags';
 import { SHARED_MODELS, type ModelOption } from '../../domain/modelOptions';
+import { resolveNearestAspectOption } from '../../nodes/shared/imageGenerationOptions';
 import { orderedReferenceUrlsWithOwnFirst, upstreamNodesInEdgeOrder } from '../../nodes/referenceOrdering';
 import { extractUpstreamContent, joinUpstreamText } from '../graphContentResolver';
+import { imageTemplateMode } from '../gridTemplateAction';
 import type { CompileWorkflowNodePromptInput } from '../workflowRecipeRuntime';
 import type { WorkflowProductOperationContext } from '../workflowExecutionActivity';
 
@@ -43,7 +45,7 @@ export type ImageGenerationRequestResult =
   | { ok: true; requests: ImageGenerationHttpRequest[] }
   | {
       ok: false;
-      code: 'not_image_generation_node' | 'no_model' | 'no_effective_prompt' | 'reference_limit_exceeded' | 'inline_media_reference';
+      code: 'not_image_generation_node' | 'no_model' | 'no_effective_prompt' | 'missing_references' | 'reference_limit_exceeded' | 'inline_media_reference';
       message: string;
     };
 
@@ -71,25 +73,39 @@ export function imageGenerationMode(references: readonly string[]) {
 
 export function imageGenerationModel(data: ImageGenNodeData, models: ModelOption[]) {
   const persisted = typeof data.model === 'string' && data.model.length > 0 ? data.model : null;
-  return (persisted ? models.find((model) => model.id === persisted) : undefined) ?? models[0];
+  if (!persisted) return models[0];
+  const exact = models.find((model) => model.id === persisted);
+  if (exact || !imageTemplateMode(data)) return exact ?? models[0];
+  // Only grid templates resolve legacy IDs. Keep the saved node unchanged.
+  return models.find((model) => model.aliases?.includes(persisted)) ?? models[0];
 }
 
 export function imageGenerationOptions(data: ImageGenNodeData, model: ModelOption | undefined) {
   const configuredSizes = model?.resolutionOptions?.map((item) => item.trim()).filter(Boolean);
   const sizes = configuredSizes?.length ? configuredSizes : IMAGE_SIZE_OPTIONS;
   const size = typeof data.size === 'string' && data.size.trim() ? data.size : '2K';
+  const templateMode = imageTemplateMode(data);
+  // 旧宫格可能保存为 2K/4K，目录返回 2k/4k。优先精确匹配，报价和请求都用目录原值。
+  const effectiveImageSize = sizes.find((option) => option === size)
+    ?? (templateMode && sizes.find((option) => option.toLowerCase() === size.trim().toLowerCase()))
+    ?? sizes[0];
   const configuredRatios = (model?.ratioOptions ?? []).map((item) => item.trim()).filter(Boolean)
     .map((value) => ({ value, label: IMAGE_ASPECT_OPTIONS.find((item) => item.value === value)?.label ?? value }));
   const aspectOptions = configuredRatios.length ? configuredRatios : IMAGE_ASPECT_OPTIONS;
   const ratios = aspectOptions.map((item) => item.value);
-  const aspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio ? data.aspectRatio : '16:9';
+  const savedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio ? data.aspectRatio : '16:9';
+  // 最近比例匹配会跳过 auto。宫格模型只支持 auto 时，显示和请求都用它，保留节点原值。
+  const aspectRatio = templateMode && ratios.every((ratio) => ratio === 'auto') ? 'auto' : savedAspectRatio;
   const quality = data.quality ?? 'medium';
   const qualities = (model?.qualityOptions ?? []).map((item) => item.trim()).filter(Boolean);
   const effectiveQuality = qualities.find((option) => option.toLowerCase() === quality.toLowerCase())
     ?? qualities.find((option) => option.toLowerCase() === 'medium') ?? qualities[0] ?? 'medium';
-  return { sizes, aspectOptions, aspectRatio, qualities, effectiveQuality,
-    effectiveImageSize: sizes.includes(size) ? size : sizes[0],
-    effectiveAspectRatio: snapToAllowedAspectRatio(aspectRatio, ratios, ratios[0] ?? '1:1') };
+  return { sizes, aspectOptions, aspectRatio, qualities, effectiveQuality, effectiveImageSize,
+    // For templates the layout instruction must match the chip. In the fallback
+    // list, 'auto' otherwise wins a numeric tie with an explicit '1:1'.
+    effectiveAspectRatio: templateMode
+      ? resolveNearestAspectOption(aspectRatio, aspectOptions).value
+      : snapToAllowedAspectRatio(aspectRatio, ratios, ratios[0] ?? '1:1') };
 }
 
 export function imageGenerationCount(data: ImageGenNodeData) {
@@ -155,12 +171,15 @@ export function buildImageGenerationRequest(
   if (!data) return { ok: false, code: 'not_image_generation_node', message: NOT_IMAGE_GENERATION_NODE };
   const model = imageGenerationModel(data, ctx.imageModels);
   if (!model) return { ok: false, code: 'no_model', message: 'No image model is available.' };
-  // Match submitDisabled before recipe compilation, even when a caller supplies
-  // a compiled prompt. References alone do not enable the browser form.
-  if (!imagePromptCompileInput(ctx).fallbackPrompt) {
+  // A template supplies its own prompt, but cannot run without a live source image.
+  const templateMode = imageTemplateMode(data);
+  if (!templateMode && !imagePromptCompileInput(ctx).fallbackPrompt) {
     return { ok: false, code: 'no_effective_prompt', message: 'An image prompt or upstream text is required.' };
   }
   const references = referenceUrls(ctx, data);
+  if (templateMode && !references.some((url) => url.trim())) {
+    return { ok: false, code: 'missing_references', message: 'An image template requires a reference image.' };
+  }
   if (model.referenceImageMax != null && references.length > model.referenceImageMax) {
     return {
       ok: false, code: 'reference_limit_exceeded',
@@ -183,6 +202,7 @@ export function buildImageGenerationRequest(
   const modelId = model.catalogId ?? model.id;
   const body: ImageGenerationHttpRequest['body'] = {
     prompt: ctx.prompt,
+    ...(templateMode ? { template_mode: templateMode } : {}),
     ...(batchVariants ? { variant_count: total } : {}),
     aspect_ratio: effectiveAspectRatio,
     image_size: effectiveImageSize,

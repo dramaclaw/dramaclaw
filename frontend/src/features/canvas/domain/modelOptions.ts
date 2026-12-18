@@ -28,6 +28,7 @@ export interface ModelOption {
   pickerGuide?: ModelPickerGuide;
   catalogId?: string;
   id: string;
+  aliases?: string[];
   providerId: ProviderId;
   apiModel: string;
   label: string;

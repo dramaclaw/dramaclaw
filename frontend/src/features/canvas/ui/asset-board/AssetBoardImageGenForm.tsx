@@ -54,7 +54,7 @@ export function AssetBoardImageGenForm({ nodeId }: { nodeId: string }): ReactEle
   const [isAssetLibraryOpen, setIsAssetLibraryOpen] = useState(false);
 
   // 功能节点（工具条点了某个一图流功能后建出来的那种）：输入框里多一枚可切可删的
-  // 功能 chip，↑ 走对应能力而不是常规文生图。差异部分与工作流共用同一个 hook；
+  // 功能 chip。宫格复用普通图片生成，只有全景单独提交。与工作流共用同一个 hook。
   // 普通图片生成节点没有 `imageOpKey`，拿到 null，渲染退化成原来的行为。
   const opFormProps = useImageOpFormProps(nodeId, { isGenerating });
 

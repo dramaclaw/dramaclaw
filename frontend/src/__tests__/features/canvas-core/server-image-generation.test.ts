@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GRID_ACTION_MODE_MAP } from '@/features/canvas/application/gridTemplateAction';
 import { InvalidRequest } from '@/features/canvas/server/requestPayload';
 import * as pure from '@/features/canvas/application/generationRequests';
 import { serveImageGenerationRequest, serveImageGenerationPatch } from '@/features/canvas/server/imageGeneration';
@@ -10,6 +11,108 @@ beforeEach(() => { vi.stubGlobal('fetch', () => { throw new Error('Network is fo
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('server image generation requests', () => {
+  it.each(Object.entries(GRID_ACTION_MODE_MAP))('runs saved %s templates through ordinary generation', async (key, mode) => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, {
+      imageOpKey: key, prompt: '', imageOpSourceUrl: '/static/stale.png',
+      count: 2, quality: 'high',
+    });
+    const { request, compile_input } = await serveImageGenerationRequest(JSON.parse(JSON.stringify(input)));
+    expect(compile_input).toMatchObject({ fallbackPrompt: '' });
+    expect(request).toMatchObject({ ok: true, requests: [{
+      path: 'projects/test%2Fproject/freezone/gen',
+      body: {
+        template_mode: mode, prompt: '', reference_urls: ['/static/reference.png'],
+        gen_mode: 'image_to_image', model_id: 'image-catalog', model: 'test-image',
+        quality: 'high', variant_count: 2, node_id: 'image',
+      },
+    }] });
+    const compiled = await serveImageGenerationRequest({ ...input, env: { ...input.env, prompt: 'Compiled' } });
+    expect(compiled.request).toMatchObject({ requests: [{ body: { template_mode: mode, prompt: 'Compiled' } }] });
+  });
+
+  it.each([
+    { imageOpKey: 'plotFourGrid', model: 'new_seedream-4.5', expected: 'seedream' },
+    { imageOpKey: 'plotFourGrid', model: 'current-picker', expected: 'seedream' },
+    { imageOpKey: 'plotFourGrid', model: 'unknown', expected: 'first' },
+    { imageOpKey: undefined, model: 'new_seedream-4.5', expected: 'first' },
+    { imageOpKey: 'scene360', model: 'new_seedream-4.5', expected: 'first' },
+  ])('prefers exact IDs and only resolves catalog aliases for grids: $imageOpKey / $model', async ({
+    imageOpKey, model, expected,
+  }) => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, { imageOpKey, model });
+    const image = { models: [
+      { id: 'default', catalog_id: 'first', model: 'first-api', aliases: ['current-picker'] },
+      { id: 'current-picker', catalog_id: 'seedream', model: 'seedream-4.5', aliases: ['new_seedream-4.5'] },
+    ] };
+    const { request } = await serveImageGenerationRequest({
+      ...input, env: { ...input.env, catalogs: { image } },
+    });
+    expect(request).toMatchObject({ ok: true, requests: [{ body: { model_id: expected } }] });
+    expect(input.canvas.nodes[0].data.model).toBe(model);
+  });
+
+  it.each([
+    { size: '2K', options: ['1k', '2k', '4k'], expected: '2k' },
+    { size: '4K', options: ['1k', '2k', '4k'], expected: '4k' },
+    { size: '4k', options: ['1K', '2K', '4K'], expected: '4K' },
+    { size: '2K', options: ['1k', '2k', '2K'], expected: '2K' },
+    { size: '4K', options: ['2k', '1k'], expected: '2k' },
+  ])('resolves saved grid size $size against $options without changing the node', async ({ size, options, expected }) => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, { imageOpKey: 'plotFourGrid', size });
+    input.env.catalogs.image = { models: [{ ...rawCatalog.models[0], resolution_options: options }] };
+    const { request } = await serveImageGenerationRequest(input);
+    expect(request).toMatchObject({ ok: true, requests: [{
+      body: { image_size: expected, template_mode: 'story_pitch_four_grid' },
+    }] });
+    expect(input.canvas.nodes[0].data).toMatchObject({ size });
+  });
+
+  it.each([
+    { saved: '16:9', options: ['auto'], expected: 'auto' },
+    { saved: '1:1', options: ['auto', '1:1'], expected: '1:1' },
+    { saved: '7:3', options: ['auto', '1:1', '21:9'], expected: '21:9' },
+    { saved: 'auto', options: ['auto', '16:9'], expected: 'auto' },
+  ])('keeps grid ratio $saved within the model options $options', async ({ saved, options, expected }) => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, { imageOpKey: 'plotFourGrid', aspectRatio: saved });
+    input.env.catalogs.image = { models: [{ ...rawCatalog.models[0], ratio_options: options }] };
+    const { request } = await serveImageGenerationRequest(input);
+    expect(request).toMatchObject({ ok: true, requests: [{ body: { aspect_ratio: expected } }] });
+    expect(input.canvas.nodes[0].data).toMatchObject({ aspectRatio: saved });
+  });
+
+  it('keeps the requested square layout instead of snapping to auto', async () => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, {
+      imageOpKey: 'multiCameraGrid', aspectRatio: '1:1', prompt: '',
+    });
+    const { request } = await serveImageGenerationRequest({
+      ...input, env: { ...input.env, catalogs: undefined },
+    });
+    expect(request).toMatchObject({ requests: [{ body: { aspect_ratio: '1:1' } }] });
+  });
+
+  it('refuses a disconnected template even with a saved snapshot and a prompt', async () => {
+    const input = requestPayload(false);
+    Object.assign(input.canvas.nodes[0].data, {
+      imageOpKey: 'multiCameraGrid', imageOpSourceUrl: '/static/stale.png',
+    });
+    expect((await serveImageGenerationRequest(input)).request).toMatchObject({ ok: false, code: 'missing_references' });
+  });
+
+  it.each([
+    { imageOpKey: null },
+    { imageOpKey: 'scene360' }, { imageOpKey: 'constructor' },
+  ])('keeps existing workflow behavior for %j', async (data) => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, data);
+    const original = await serveImageGenerationRequest(requestPayload(true));
+    expect((await serveImageGenerationRequest(input)).request).toStrictEqual(original.request);
+  });
+
   it.each([false, true])('matches pure requests with upstream image = %s', async (withReference) => {
     const input = requestPayload(withReference);
     const before = structuredClone(input);

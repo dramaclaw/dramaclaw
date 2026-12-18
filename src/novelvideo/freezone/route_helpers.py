@@ -18,6 +18,7 @@ from novelvideo.api.schemas import (
     FreezoneCharacterMultiViewRequest,
     FreezoneImageCameraConfig,
     FreezoneImageStyleConfig,
+    FreezoneImageTemplateMode,
     FreezoneRelightRequest,
     FreezoneTemplateEditRequest,
 )
@@ -467,7 +468,26 @@ RELIGHTING CONTRACT:
 
 
 def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
-    user_block = f"\n\nUser prompt:\n{body.prompt.strip()}" if body.prompt.strip() else ""
+    return build_image_template_prompt(body.mode, body.prompt)
+
+
+def build_image_template_prompt(
+    mode: FreezoneImageTemplateMode, user_prompt: str, *, aspect_ratio: str | None = None
+) -> str:
+    """Legacy edits keep source framing. A generation uses the selected output canvas."""
+    if aspect_ratio in ("auto", "original"):
+        aspect_ratio = None
+    user_block = f"\n\nUser prompt:\n{user_prompt.strip()}" if user_prompt.strip() else ""
+    cell_layout = (
+        f"Use the requested {aspect_ratio} aspect ratio for every cell."
+        if aspect_ratio else "Each cell must preserve the source image aspect ratio and orientation."
+    )
+    frame_layout = (
+        f"Adapt the framing to the requested {aspect_ratio} output canvas."
+        if aspect_ratio else "Preserve the source image aspect ratio, canvas dimensions, and orientation exactly."
+    )
+    canvas = "output" if aspect_ratio else "existing"
+    sheet = f"{aspect_ratio} design sheet" if aspect_ratio else "landscape design sheet"
     templates: dict[str, tuple[str, str]] = {
         "multi_camera_nine_grid": (
             "original",
@@ -476,7 +496,7 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "- Final output must be one readable 3x3 grid contact sheet, not nine separate images.\n"
             "- Keep the same primary subject, same costume, same scene, same time moment, and same action.\n"
             "- Do not add new characters, new dialogue, new story events, or unrelated props.\n"
-            "- Each cell must preserve the source image aspect ratio and orientation.\n"
+            f"- {cell_layout}\n"
             "- Do not crop each camera view into a different ratio.\n"
             "- Vary only camera coverage: shot size, camera height, lens distance, and angle.\n"
             "- Each panel must look like a usable director coverage frame from the same shot setup.\n"
@@ -502,7 +522,7 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "- Create four consecutive pitch frames that expand the current story moment.\n"
             "- Keep the same characters, scene, and dramatic context.\n"
             "- Emphasize clear story progression and emotional beats.\n"
-            "- Each cell must preserve the source image aspect ratio and orientation.\n"
+            f"- {cell_layout}\n"
             "- Do not crop each story frame into a different ratio.\n"
             "- Arrange the four same-ratio frames in a clean 2x2 grid with thin dividers.\n"
             "- Fill the whole output canvas; do not add black bars, letterboxing, UI, or watermark.",
@@ -549,7 +569,7 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "Use OTS only when the source contains a valid over-shoulder relationship.\n"
             "- Avoid repeating the same two-shot or portrait composition across many cells.\n"
             "- Number each cell unobtrusively in the upper-left corner from 1 to 25.\n"
-            "- Each cell must preserve the source image aspect ratio and orientation.\n"
+            f"- {cell_layout}\n"
             "- Do not crop each storyboard frame into a different ratio.\n"
             "- Arrange the twenty-five same-ratio frames in a clean 5x5 grid with thin dividers.\n"
             "- Fill the whole output canvas; do not add black bars, letterboxing, UI, or watermark.",
@@ -559,10 +579,10 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "Cinematically refine the source image lighting.\n\n"
             "Output requirements:\n"
             "- Improve light hierarchy, shadow structure, exposure balance, and atmosphere.\n"
-            "- Preserve the source image aspect ratio, canvas dimensions, and orientation exactly.\n"
+            f"- {frame_layout}\n"
             "- Keep the same scene, same characters, and same camera framing.\n"
             "- Do not turn the image into a different composition.\n"
-            "- Fill the whole existing canvas; do not add black bars, borders, or letterboxing.\n"
+            f"- Fill the whole {canvas} canvas; do not add black bars, borders, or letterboxing.\n"
             "- Final output must remain a single frame with no collage, UI, watermark, or text.",
         ),
         "character_three_view_generation": (
@@ -578,7 +598,7 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "16:9",
             "Generate a libtv-style scene setting sheet (environment design sheet) from the source image.\n\n"
             "Output requirements:\n"
-            "- Final output must be one single landscape design sheet, not several separate images.\n"
+            f"- Final output must be one single {sheet}, not several separate images.\n"
             "- Use a dark neutral background with thin light dividers; keep it flat, clean, "
             "and readable like a production art bible page.\n"
             "- Keep the scene identity from the source image: architecture, materials, color tone, "
@@ -611,8 +631,8 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "frame projection 3 seconds later in a video.\n\n"
             "Output requirements:\n"
             "- Preserve character identity, costume, environment, art style, and story continuity.\n"
-            "- Preserve the source image aspect ratio, canvas dimensions, and orientation exactly.\n"
-            "- Fill the whole existing canvas; do not add black bars, borders, or letterboxing.\n"
+            f"- {frame_layout}\n"
+            f"- Fill the whole {canvas} canvas; do not add black bars, borders, or letterboxing.\n"
             "- Do not make a near-duplicate or simple retouch of the source image.\n"
             "- Create a clear time jump: the subject must be in a different action phase, "
             "body pose, walking position, hand position, gaze, and object placement.\n"
@@ -629,8 +649,8 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "frame projection 5 seconds before in a video.\n\n"
             "Output requirements:\n"
             "- Preserve character identity, costume, environment, art style, and story continuity.\n"
-            "- Preserve the source image aspect ratio, canvas dimensions, and orientation exactly.\n"
-            "- Fill the whole existing canvas; do not add black bars, borders, or letterboxing.\n"
+            f"- {frame_layout}\n"
+            f"- Fill the whole {canvas} canvas; do not add black bars, borders, or letterboxing.\n"
             "- Do not make a near-duplicate or simple retouch of the source image.\n"
             "- Create a clear earlier setup: the subject must be in a different action phase, "
             "body pose, walking position, hand position, gaze, and object placement.\n"
@@ -642,9 +662,9 @@ def build_template_edit_prompt(body: FreezoneTemplateEditRequest) -> str:
             "- Final output must be one single frame with no collage, UI, watermark, or text.",
         ),
     }
-    template = templates.get(body.mode)
+    template = templates.get(mode)
     if not template:
-        raise HTTPException(400, f"unsupported template edit mode: {body.mode}")
+        raise HTTPException(400, f"unsupported template edit mode: {mode}")
     _, prompt = template
     return f"{prompt}{user_block}"
 
