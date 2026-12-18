@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "catalogVersion": "2026.12.03.1",
+  "catalogVersion": "2026.12.18.2",
   "name": "DramaClaw CE official media models",
   "mediaModels": {
     "LingShan-G2": {
@@ -411,6 +411,18 @@
       "aliases": [],
       "config": {
         "request": {"endpoint": "chat/completions", "parameters": []}
+      }
+    },
+    "seed-audio-1.5-speech": {
+      "provider": "newapi",
+      "upstreamModel": "seed-audio-1.5",
+      "mediaType": "audio",
+      "label": "Seed Audio 1.5",
+      "enabled": true,
+      "sortOrder": 16,
+      "config": {
+        "request": {"endpoint": "audio/speech", "parameters": []},
+        "voiceDesignMode": "prompted_speech"
       }
     },
     "seed-audio-1.5": {

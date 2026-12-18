@@ -1662,7 +1662,8 @@ def test_selected_model_is_persisted_and_replay_survives_catalog_removal(
 
 
 @pytest.mark.parametrize("production_api", ["real_service"], indirect=True)
-def test_ce_official_voice_design_only_presets_seed(production_api, monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", ["seed-audio-1.0", "seed-audio-1.5"])
+def test_ce_official_voice_design_only_presets_seed(production_api, monkeypatch, tmp_path, model):
     from novelvideo import config
     from novelvideo.audio import voice_design_service as service
     from novelvideo.model_gateway_settings import get_official_media_model_catalog
@@ -1679,12 +1680,12 @@ def test_ce_official_voice_design_only_presets_seed(production_api, monkeypatch,
     s = production_api
     listing = s.client.get(s.url.removesuffix("/candidates") + "/models")
     assert listing.status_code == 200
-    model = "seed-audio-1.0"
     catalog = {entry["id"]: entry for entry in get_official_media_model_catalog("audio")}
-    assert catalog[model]["request"]["endpoint"] == "audio/speech"
     assert catalog["seed-audio-1.5"]["request"]["endpoint"] == "audio/tasks"
-    (selected,) = listing.json()["data"]["models"]
-    assert selected["model"] == model
+    choices = listing.json()["data"]["models"]
+    assert [item["model"] for item in choices] == ["seed-audio-1.0", "seed-audio-1.5"]
+    selected = next(item for item in choices if item["model"] == model)
+    assert catalog[selected["catalog_id"]]["request"]["endpoint"] == "audio/speech"
     assert selected["mode"] == "prompted_speech"
     assert selected["target_model"] is None
 

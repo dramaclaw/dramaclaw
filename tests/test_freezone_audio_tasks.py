@@ -55,16 +55,31 @@ def test_input_video_dimensions(tmp_path, monkeypatch, width, height, reason):
         assert reason in str(exc.value)
 
 
-async def test_bundle_has_opt_in_profile_without_changing_legacy_speech():
+async def test_bundle_separates_seed_speech_and_async_tasks(monkeypatch):
+    from novelvideo.api.routes.freezone import _audio_clone_choices
     from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
 
     models = {m["id"]: m for m in get_bundled_media_model_catalog("audio")}
     assert models["seed-audio-1.0"]["request"]["endpoint"] == "audio/speech"
+    monkeypatch.setattr(
+        "novelvideo.audio.voice_design_service.project_audio_catalog",
+        AsyncMock(return_value=(list(models.values()), False)),
+    )
+    choices = await _audio_clone_choices(SimpleNamespace(requester_user_id="u", project_id="p"))
+    assert choices[0]["id"] == "seed-audio-1.0"
+    assert [c for c in choices if c["model"] == "seed-audio-1.5"] == [
+        {
+            "id": "seed-audio-1.5-speech",
+            "label": "Seed Audio 1.5",
+            "model": "seed-audio-1.5",
+            "requiresVoiceId": False,
+        }
+    ]
     for op in ("video", "dubbing", "separation"):
-        assert any(
-            m["id"] == "seed-audio-1.5"
-            for m in audio.audio_task_models(models.values(), local=False, operation=op)
-        )
+        tasks = audio.audio_task_models(models.values(), local=False, operation=op)
+        assert [m["id"] for m in tasks if m["id"].startswith("seed-audio-1.5")] == [
+            "seed-audio-1.5"
+        ]
 
 
 @pytest.mark.parametrize("media_type,endpoint", [("video", "video/generations"), ("audio", "audio/speech")])
