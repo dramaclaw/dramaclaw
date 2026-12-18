@@ -5824,6 +5824,7 @@
       "regenerateImage": "Tạo lại {{format}}",
       "imageBilling": "Tính phí theo báo giá cho một ảnh.",
       "imageUnavailable": "G26 chưa hỗ trợ xuất {{format}}",
+      "refreshQuote": "Hãy tải lại trang và xác nhận lại mô hình và giá trước khi tạo.",
       "imageSettings": "Tạo {{format}} từ ảnh gốc bằng {{model}}"
     },
     "videoExtend": {

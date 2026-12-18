@@ -35,7 +35,7 @@ def test_dedicated_animation_schema():
         FreezoneVideoGenRequest,
     )
 
-    assert FreezoneImageAnimateRequest(image_url="/image").canvas_id == ""
+    assert FreezoneImageAnimateRequest(image_url="/image", model="LingShan-G26-Fast").canvas_id == ""
     assert "image_animate_gif" not in FreezoneVideoGenRequest.model_fields
 
 
@@ -47,10 +47,73 @@ async def test_gif_missing_source(tmp_path):
         await transcode_gif(tmp_path / "missing.mp4", tmp_path / "result.gif")
 
 
+@pytest.fixture
+def derived_project(monkeypatch, tmp_path):
+    ctx = SimpleNamespace(project_id="mine", requester_user_id="admin", output_dir=tmp_path)
+
+    async def project(*args, **kwargs):
+        return ctx, "admin", "mine", tmp_path, str(tmp_path)
+
+    monkeypatch.setattr(routes, "_resolve_freezone_project", project)
+    return ctx
+
+
+@pytest.mark.parametrize("kind", ["svg", "gif"])
+@pytest.mark.parametrize("selection", [
+    {}, {"model": ""}, {"model": "  "}, {"catalog_id": "LingShan-G26-Fast"},
+])
+async def test_derived_image_requires_explicit_model_before_enqueue(
+    kind, selection, monkeypatch, derived_project,
+):
+    import json
+    from PIL import Image
+    from novelvideo.api.schemas import FreezoneImageAnimateRequest, FreezoneImageVectorizeRequest
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+    Image.new("RGB", (288, 512)).save(derived_project.output_dir / "image.png")
+
+    async def catalog(*args, **kwargs):
+        return get_bundled_media_model_catalog("image")
+
+    monkeypatch.setattr(routes, "_scoped_media_model_catalog", catalog)
+    monkeypatch.setattr(
+        routes, "_enqueue_claimed_workflow_media", lambda **kw: pytest.fail("unquoted job queued")
+    )
+    request = FreezoneImageVectorizeRequest if kind == "svg" else FreezoneImageAnimateRequest
+    route = routes.freezone_image_vectorize if kind == "svg" else routes.freezone_image_animate
+    body = request(
+        image_url="/static/projects/mine/image.png", canvas_id="canvas", node_id="result", **selection,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await route("mine", body, {})
+    assert exc.value.status_code == 409
+    detail = json.loads(exc.value.detail)
+    assert detail["message_code"] == "canvas.derivedMedia.refreshQuote"
+    assert "刷新" in detail["message"] and "报价" in detail["message"]
+
+
+async def test_existing_video_gif_retry_needs_no_model_or_image_billing(monkeypatch, derived_project):
+    from novelvideo.api.schemas import FreezoneImageAnimateGifRequest
+
+    source = derived_project.output_dir / "video.mp4"
+    source.touch()
+
+    async def enqueue(**kwargs):
+        return kwargs
+
+    monkeypatch.setattr(routes, "_enqueue_freezone_background_job", enqueue)
+    body = FreezoneImageAnimateGifRequest(video_url="/static/projects/mine/video.mp4")
+    job = await routes.freezone_image_animate_gif("mine", body, {})
+    assert job["task_type"] == "freezone_image_animate_gif"
+    assert job["queue_kind"] == "ffmpeg"
+    assert job["payload"]["video_path"] == str(source)
+    assert "billing" not in job["payload"]
+
+
 @pytest.mark.parametrize("kind", ["svg", "gif"])
 @pytest.mark.parametrize("phone", [False, True], ids=["small", "large-phone"])
 @pytest.mark.parametrize("model", ["LingShan-G26-Fast", "LingShan-G26-Pro"])
-async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind, phone, model):
+async def test_derived_image_uses_newapi_image_job(monkeypatch, derived_project, kind, phone, model):
     import base64
     import io
 
@@ -62,7 +125,7 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind, 
     from novelvideo.storage import media_relay
     from novelvideo.task_backend.runners import freezone
 
-    source = tmp_path / ("phone.jpg" if phone else "image.png")
+    source = derived_project.output_dir / ("phone.jpg" if phone else "image.png")
     if phone:
         exif = Image.Exif()
         exif[ExifTags.Base.Orientation] = 6
@@ -73,10 +136,6 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind, 
     else:
         Image.new("RGB", (288, 512), "orange").save(source)
     original = source.read_bytes()
-    ctx = SimpleNamespace(project_id="mine", requester_user_id="admin", output_dir=tmp_path)
-
-    async def project(*args, **kwargs):
-        return ctx, "admin", "mine", tmp_path, str(tmp_path)
 
     async def catalog(media_type, *, requester_user_id):
         assert (media_type, requester_user_id) == ("image", "admin")
@@ -89,12 +148,13 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind, 
     async def enqueue(**kwargs):
         return kwargs
 
-    monkeypatch.setattr(routes, "_resolve_freezone_project", project)
     monkeypatch.setattr(routes, "_scoped_media_model_catalog", catalog)
     monkeypatch.setattr(routes, "_enqueue_claimed_workflow_media", enqueue)
     request = FreezoneImageVectorizeRequest if kind == "svg" else FreezoneImageAnimateRequest
     route = routes.freezone_image_vectorize if kind == "svg" else routes.freezone_image_animate
-    selection = {"model": model, "catalog_id": "pro-id"} if model.endswith("Pro") else {}
+    selection = {"model": model}
+    if model.endswith("Pro"):
+        selection["catalog_id"] = "pro-id"
     job = await route(
         "mine",
         request(
@@ -162,7 +222,7 @@ async def test_derived_image_uses_newapi_image_job(monkeypatch, tmp_path, kind, 
         "novelvideo.api.deps.make_static_url_for_context",
         lambda ctx, rel, **kw: "/static/projects/mine/" + rel,
     )
-    completed = await freezone._run_freezone_gen_async(job, ctx)
+    completed = await freezone._run_freezone_gen_async(job, derived_project)
     assert source.read_bytes() == original
     assert len(uploads) == 1
     with Image.open(io.BytesIO(uploads[0])) as reference:
@@ -449,7 +509,9 @@ async def test_derived_image_requires_visible_g26_and_format(kind, visible, tmp_
     with pytest.raises(HTTPException) as exc:
         await routes._generate_derived_image(
             "mine",
-            FreezoneImageAnimateRequest(image_url="/static/projects/mine/image.png"),
+            FreezoneImageAnimateRequest(
+                image_url="/static/projects/mine/image.png", model="LingShan-G26-Fast",
+            ),
             {},
             kind,
         )

@@ -21,21 +21,35 @@ vi.mock('@/features/canvas/application/resumeGeneration', () => ({
     generationTaskKey: r.task_key,
   }),
 }));
-vi.mock('@/lib/api-errors', () => ({ providerErrorMessage: (s: string) => s }));
 import {
   completeDerivedMedia,
   generateDerivedMedia,
 } from '@/features/canvas/application/derivedMedia';
 describe('derived media task lifecycle', () => {
   beforeEach(() => vi.clearAllMocks());
+  it.each(['svg', 'gif'] as const)('blocks %s generation without a quoted model', async (kind) => {
+    const update = vi.fn();
+    for (const model of [undefined, { id: 'empty', apiModel: '  ' }]) {
+      await generateDerivedMedia('p', 'n', kind, '/source.png', undefined, 'canvas', update, model);
+      expect(mocks.apiCall).not.toHaveBeenCalled();
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+        isGenerating: false, generationError: expect.stringMatching(/刷新.*报价/),
+      }));
+    }
+  });
   it.each(['svg', 'gif'] as const)('publishes a native %s without waiting for a video task', async (kind) => {
     mocks.apiCall.mockResolvedValueOnce({ task_type: 'freezone_gen', task_key: 'image', job_id: 'job' });
     mocks.awaitTaskCompletion.mockResolvedValueOnce({ result: { output_url: '/result.' + kind } });
     const update = vi.fn();
-    await generateDerivedMedia('p', 'n', kind, '/source.png', undefined, 'canvas', update);
+    await generateDerivedMedia('p', 'n', kind, '/source.png', undefined, 'canvas', update, {
+      id: 'fast-option', apiModel: 'LingShan-G26-Fast', catalogId: 'fast-id',
+    });
     expect(mocks.apiCall).toHaveBeenCalledWith(
       'projects/p/freezone/image/' + (kind === 'svg' ? 'vectorize' : 'animate'),
-      expect.objectContaining({ json: { image_url: '/source.png', canvas_id: 'canvas', node_id: 'n' } }),
+      expect.objectContaining({ json: {
+        image_url: '/source.png', canvas_id: 'canvas', node_id: 'n',
+        model: 'LingShan-G26-Fast', catalog_id: 'fast-id',
+      } }),
     );
     expect(mocks.awaitTaskCompletion).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenLastCalledWith(

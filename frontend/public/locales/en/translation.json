@@ -5941,6 +5941,7 @@
       "regenerateImage": "Regenerate {{format}}",
       "imageBilling": "Billed at the quoted price for one image.",
       "imageUnavailable": "G26 {{format}} output is unavailable",
+      "refreshQuote": "Refresh the page and confirm the model and price again before generating.",
       "imageSettings": "Generate {{format}} from the source image with {{model}}"
     },
     "videoExtend": {

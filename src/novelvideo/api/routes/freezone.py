@@ -11290,12 +11290,20 @@ async def _generate_derived_image(
     ctx, username, project_name, project_dir, output_dir = await _resolve_freezone_project(
         project, user, required_role="editor"
     )
+    requested_model = body.model.strip()
+    if not requested_model:
+        # Open canvases may still show free SVG or a video quote. Their error
+        # handler only renders a message parsed from the JSON in error.message.
+        notice = lmsg("canvas.derivedMedia.refreshQuote", "请刷新页面，重新确认模型和报价后再生成。")
+        raise HTTPException(
+            409,
+            detail=json.dumps({"message": notice.text, "message_code": notice.code}, ensure_ascii=False),
+        )
     source = _image_output_source(project_dir, ctx, username, project_name, body.image_url)
     try:
         await asyncio.to_thread(validate_source_image, Path(source))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    requested_model = body.model.strip() or DERIVED_IMAGE_MODELS[0]
     schema, params, entry = await _resolve_catalog_request(
         "image", body.catalog_id or requested_model, {},
         mode="image_to_image", requester_user_id=ctx.requester_user_id,

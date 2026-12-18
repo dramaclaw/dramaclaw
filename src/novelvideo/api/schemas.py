@@ -2624,7 +2624,8 @@ class StylePreviewRequest(BaseModel):
 
 class FreezoneImageAnimateRequest(FreezoneWorkflowMediaLink):
     image_url: str = Field(min_length=1)
-    model: str = Field(default="", max_length=256)
+    # Let the route return a refresh/quote prompt to older clients instead of a generic 422.
+    model: str = Field(default="", max_length=256, description="Explicit model required for generation")
     catalog_id: str = Field(default="", max_length=256)
     canvas_id: str = Field(default="", max_length=200)
     node_id: str = Field(default="", max_length=200)

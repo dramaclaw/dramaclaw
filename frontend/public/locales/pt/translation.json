@@ -5941,6 +5941,7 @@
       "regenerateImage": "Gerar {{format}} novamente",
       "imageBilling": "A cobrança segue o preço cotado para uma imagem.",
       "imageUnavailable": "Saída {{format}} indisponível no G26",
+      "refreshQuote": "Atualize a página e confirme novamente o modelo e o preço antes de gerar.",
       "imageSettings": "Gerar {{format}} a partir da imagem original com {{model}}"
     },
     "videoExtend": {

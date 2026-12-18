@@ -5941,6 +5941,7 @@
       "regenerateImage": "重新生成 {{format}}",
       "imageBilling": "按一次图片生成的报价计费。",
       "imageUnavailable": "G26 暂未开放 {{format}} 输出",
+      "refreshQuote": "请刷新页面，重新确认模型和报价后再生成。",
       "imageSettings": "用 {{model}} 从原图生成 {{format}}"
     },
     "videoExtend": {

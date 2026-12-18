@@ -67,11 +67,20 @@ export async function generateDerivedMedia(
   nodeId: string,
   kind: DerivedMediaKind,
   imageUrl: string,
-  videoUrl: string | undefined,
+  sourceVideoUrl: string | undefined,
   canvasId: string | null,
   update: (patch: Record<string, unknown>) => void,
   model?: Pick<ModelOption, 'id' | 'apiModel' | 'catalogId'>,
 ) {
+  const videoUrl = kind === 'gif' ? sourceVideoUrl : undefined;
+  if (!videoUrl && !model?.apiModel?.trim()) {
+    update({
+      ...CLEARED_GENERATION_TASK_FIELDS,
+      generationError: i18n.t('canvas.derivedMedia.refreshQuote'),
+      generationStage: null,
+    });
+    return;
+  }
   update({
     ...(!videoUrl && model ? { derivedImageModelId: model.id } : {}),
     isGenerating: true,

@@ -32,7 +32,7 @@ describe('derived media HTTP serialization', () => {
           JSON.stringify({
             ok: true,
             data: {
-              task_type: 'freezone_image_vectorize',
+              task_type: 'freezone_gen',
               task_key: 't',
               job_id: 'j',
             },
@@ -49,6 +49,7 @@ describe('derived media HTTP serialization', () => {
       undefined,
       'canvas',
       vi.fn(),
+      { id: 'fast', apiModel: 'LingShan-G26-Fast', catalogId: 'fast-id' },
     );
     expect(requests).toHaveLength(1);
     expect(requests[0].headers.get('content-type')).toContain(
@@ -56,8 +57,22 @@ describe('derived media HTTP serialization', () => {
     );
     expect(await requests[0].json()).toEqual({
       image_url: '/source.png',
+      model: 'LingShan-G26-Fast',
+      catalog_id: 'fast-id',
       canvas_id: 'canvas',
       node_id: 'n',
     });
+  });
+  it('shows the refresh hint from a rejected legacy request', async () => {
+    const message = 'Refresh and confirm the model and price again.';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ detail: JSON.stringify({ message, message_code: 'canvas.derivedMedia.refreshQuote' }) }),
+      { status: 409, headers: { 'content-type': 'application/json' } },
+    )));
+    const update = vi.fn();
+    await generateDerivedMedia('p', 'n', 'svg', '/source.png', undefined, 'canvas', update, {
+      id: 'fast', apiModel: 'LingShan-G26-Fast',
+    });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ generationError: message }));
   });
 });

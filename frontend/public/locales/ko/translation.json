@@ -5941,6 +5941,7 @@
       "regenerateImage": "{{format}} 다시 생성",
       "imageBilling": "이미지 한 장의 예상 비용이 청구됩니다.",
       "imageUnavailable": "G26에서 {{format}} 출력을 사용할 수 없습니다",
+      "refreshQuote": "페이지를 새로 고친 후 모델과 가격을 다시 확인하고 생성하세요.",
       "imageSettings": "{{model}}로 원본 이미지에서 {{format}} 생성"
     },
     "videoExtend": {
