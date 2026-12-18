@@ -1,19 +1,17 @@
 ---
-version: 2.2.0
-attention: high
+version: 2.3.0
+attention: medium
 ---
-# v2.2.0
+# v2.3.0
 
 ## User-facing Highlights (zh)
 
-- **画布和虾导**：画布操作支持服务端执行，刷新后更容易恢复对话和任务状态；互动广告的图片提示词会跟随界面语言。
-- **模型与声音**：模型选择器可展示简介和标签；音色设计支持中文输入，音频克隆通过媒体中转发送参考录音。使用克隆功能前请配置可提供公网 HTTPS 地址的媒体中转。
-- **视频创作**：新增视频增强、处理记录和画布入口；主线视频模型不再提供 Seedance 1.x。
-- **本地部署与集成**：支持兼容 S3 的媒体中转，以及带凭据的远程 MCP 入口。发行镜像沿用 main 的 Codex 0.162.0，不安装 Hermes。
+- **视频与声音**: 在虾画中用 Seed Audio 1.5 为视频配音、翻配或分离音轨，也可以用参考录音克隆声音，或按文字描述生成音色。
+- **画布与出图**: 打开画布时减少重复加载。九宫格按所选模型和分辨率生成及计费，部分比例下的 4K 出图尺寸已修正。
+- **升级提示**: 使用官方镜像时，请将前后端更新至 2.3.0，网关更新至 v1.0.0-rc.24-dramaclaw.6。如果旧项目提示需要重新导入，请按页面指引操作。
 
 ## User-facing Highlights (en)
 
-- **Canvas and Agent**: Canvas commands can run on the server. Conversation and task recovery after refresh have improved, and interactive ad image prompts follow the interface language.
-- **Models and voices**: Model pickers support descriptions and tags. Voice design handles Chinese IME input, and voice cloning sends reference recordings through a media relay. Configure a publicly reachable HTTPS relay before cloning.
-- **Video creation**: Video enhancement is available from the canvas with processing history. Seedance 1.x is no longer offered in the mainline video workflow.
-- **Self-hosting and integrations**: Use S3-compatible media relays and a credentialed remote MCP endpoint. Release images use the Codex 0.162.0 runtime pinned on main and do not install Hermes.
+- **Video and voice**: Use Seed Audio 1.5 on the canvas for video voice-overs, translated dubbing and stem separation. Clone a voice from a recording or design one from a description.
+- **Canvas and images**: Opening a canvas now loads less redundant data. Nine-panel generation and billing follow the selected model and resolution. This release also fixes invalid 4K dimensions for some aspect ratios.
+- **Upgrading**: For official Docker images, use 2.3.0 for both the frontend and API, and v1.0.0-rc.24-dramaclaw.6 for the gateway. If a legacy project prompts you to reimport, follow the on-screen instructions.
