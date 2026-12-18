@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { submitFreezoneTemplateEdit } from '@/api/ops';
+import { fetchFreezoneImageModels, sendGenerationWireRequest, submitFreezoneTemplateEdit } from '@/api/ops';
+import { BillingRuleNotConfiguredError } from '@/lib/api-errors';
 import { CANVAS_NODE_TYPES, type CanvasNode } from '@/features/canvas/domain/canvasNodes';
+import { coerceModelList } from '@/features/canvas/domain/modelCatalogPayload';
+import { useImageGenerationForm } from '@/features/canvas/nodes/shared/useImageGenerationForm';
 import { AssetBoardView } from '@/features/canvas/ui/asset-board/AssetBoardView';
 import { useCanvasStore } from '@/stores/canvasStore';
 
@@ -14,13 +17,16 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: zhT }) };
 });
 
-vi.mock('@/lib/queries/generation-credit-cost', () => ({
-  useGenerationCreditCost: () => ({ data: undefined }),
-}));
+const quote = vi.hoisted(() => vi.fn((_kind: string, feature?: string | null, _options?: unknown) => ({
+  error: null as Error | null,
+  data: { data: { display: feature === 'freezone.image_grid' ? '17' : '42' } },
+})));
+vi.mock('@/lib/queries/generation-credit-cost', () => ({ useGenerationCreditCost: quote }));
 
+const testLocation = vi.hoisted(() => ({ project: 'demo-project', canvas: 'default' }));
 vi.mock('@/lib/url-params', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/url-params')>()),
-  readUrl: () => ({ project: 'demo-project', canvas: 'default' }),
+  readUrl: () => testLocation,
 }));
 
 vi.mock('@/api/ops', async (importOriginal) => ({
@@ -31,11 +37,21 @@ vi.mock('@/api/ops', async (importOriginal) => ({
       providerId: 'huimeng',
       apiModel: 'test_image_api',
       label: '测试模型',
+      catalogId: 'cat-nb',
+      resolutionOptions: ['2K', '4K'],
+    },
+    {
+      id: 'other', providerId: 'newapi', apiModel: 'LingShan-G2',
+      label: 'G2', catalogId: 'cat-g2',
+      qualityOptions: ['low', 'medium', 'high'],
     },
   ]),
   listFreezoneStyleTemplates: vi.fn(async () => []),
   fetchFreezoneCameraOptions: vi.fn(async () => null),
   listFreezoneGenerationHistory: vi.fn(async () => []),
+  sendGenerationWireRequest: vi.fn(async () => ({
+    task_key: 'task-gen', task_type: 'freezone_gen', job_id: 'job-gen',
+  })),
   submitFreezoneTemplateEdit: vi.fn(async () => ({
     task_key: 'task-1',
     task_type: 'freezone_template_edit',
@@ -115,7 +131,10 @@ async function pickGridOp(label: string) {
 
 describe('故事板 · 功能 chip（点功能建节点 → 确认后生成）', () => {
   beforeEach(() => {
+    testLocation.project = 'demo-project';
     vi.mocked(submitFreezoneTemplateEdit).mockClear();
+    vi.mocked(sendGenerationWireRequest).mockClear();
+    quote.mockClear();
   });
 
   it('点功能只建节点、不提交：新节点是 imageGen、节点名=功能名、记住源图并连边', async () => {
@@ -126,6 +145,7 @@ describe('故事板 · 功能 chip（点功能建节点 → 确认后生成）',
     const data = spawned.data as Record<string, unknown>;
     expect(data.displayName).toBe('多机位九宫格');
     expect(data.imageOpKey).toBe('multiCameraGrid');
+    expect(sendGenerationWireRequest).not.toHaveBeenCalled();
     expect(data.imageOpSourceUrl).toBe('/static/source.png');
     expect(data.isGenerating).toBe(false);
     // 连在源节点下游。
@@ -156,19 +176,27 @@ describe('故事板 · 功能 chip（点功能建节点 → 确认后生成）',
     expect(nodeData(spawnedId).prompt).toBe('侧脸再清楚点');
   });
 
-  it('提示词留空也能提交（↑ 走对应模板，prompt 兜底用功能名）', async () => {
+  it('提示词留空时使用普通生图和产品三视图模板，按当前模型询价', async () => {
     await pickGridOp('产品三视图');
 
     const submit = within(detailPanel()).getByRole('button', { name: '生成' });
     expect(submit).not.toBeDisabled();
     fireEvent.click(submit);
 
-    await waitFor(() => expect(submitFreezoneTemplateEdit).toHaveBeenCalled());
-    const [project, payload] = vi.mocked(submitFreezoneTemplateEdit).mock.calls[0];
-    expect(project).toBe('demo-project');
-    expect(payload.sourceUrl).toBe('/static/source.png');
-    expect(payload.mode).toBe('product_three_view');
-    expect(payload.prompt).toBe('产品三视图');
+    await waitFor(() => expect(sendGenerationWireRequest).toHaveBeenCalledTimes(1));
+    expect(submitFreezoneTemplateEdit).not.toHaveBeenCalled();
+    expect(sendGenerationWireRequest).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'projects/demo-project/freezone/gen',
+      body: expect.objectContaining({
+        template_mode: 'product_three_view', prompt: '', reference_urls: ['/static/source.png'],
+        model_id: 'cat-nb', model: 'test_image_api', image_size: '2K', quality: null, aspect_ratio: '3:2',
+      }),
+    }));
+    expect(quote).toHaveBeenCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      params: { catalog_id: 'cat-nb', pricing_model: 'test_image_api', image_selection: 'test_image_api',
+        size: '2K', pricing_quantity: 1 },
+    }));
+    expect(quote.mock.calls.some(([, key]) => key === 'freezone.image_grid')).toBe(false);
     // 产物回填到功能节点自己身上，而不是再建一个结果节点。
     await waitFor(() => expect(nodeData(spawnedOpNode().id).imageUrl).toBe('/static/out.png'));
     expect(useCanvasStore.getState().nodes).toHaveLength(2);
@@ -185,10 +213,190 @@ describe('故事板 · 功能 chip（点功能建节点 → 确认后生成）',
 
     fireEvent.click(within(detailPanel()).getByRole('button', { name: '生成' }));
 
-    await waitFor(() => expect(submitFreezoneTemplateEdit).toHaveBeenCalled());
-    const [, payload] = vi.mocked(submitFreezoneTemplateEdit).mock.calls[0];
-    expect(payload.mode).toBe('scene_setting_sheet');
-    expect(payload.prompt).toBe('场景设定图');
+    await waitFor(() => expect(sendGenerationWireRequest).toHaveBeenCalledTimes(1));
+    const [{ body }] = vi.mocked(sendGenerationWireRequest).mock.calls[0];
+    expect(body).toMatchObject({ template_mode: 'scene_setting_sheet', prompt: '' });
+  });
+
+  it('uses the same selection for the quote and both outputs, with live references', async () => {
+    await pickGridOp('多机位九宫格');
+    const id = spawnedOpNode().id;
+    act(() => {
+      const store = useCanvasStore.getState();
+      store.updateNodeData(id, { model: 'other', size: '4K', count: 2, quality: 'high', prompt: '保持微笑' });
+      store.updateNodeData('src-1', { imageUrl: '/static/changed.png' });
+    });
+    expect(quote).toHaveBeenCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      quantity: 2, params: expect.objectContaining({ catalog_id: 'cat-g2', size: '4K', quality: 'high', pricing_quantity: 2 }),
+    }));
+    fireEvent.click(within(detailPanel()).getByRole('button', { name: '生成' }));
+    await waitFor(() => expect(sendGenerationWireRequest).toHaveBeenCalledTimes(2));
+    for (const [{ body }] of vi.mocked(sendGenerationWireRequest).mock.calls) {
+      expect(body).toMatchObject({
+        prompt: '保持微笑', template_mode: 'multi_camera_nine_grid', image_size: '4K', quality: 'high',
+        reference_urls: ['/static/changed.png'], model_id: 'cat-g2', model: 'LingShan-G2',
+      });
+    }
+    expect(submitFreezoneTemplateEdit).not.toHaveBeenCalled();
+  });
+
+  it('blocks submission if the ordinary image tier is unpriced', async () => {
+    const original = quote.getMockImplementation()!;
+    try {
+      quote.mockImplementation((...args) => ({
+        ...original(...args),
+        error: args[1] === 'freezone.image_generate' ? new BillingRuleNotConfiguredError('missing', 409) : null,
+      }));
+      await pickGridOp('多机位九宫格');
+      expect(within(detailPanel()).getByTitle(/计费规则未配置/)).toBeDisabled();
+      expect(sendGenerationWireRequest).not.toHaveBeenCalled();
+    } finally {
+      quote.mockImplementation(original);
+    }
+  });
+
+  it('disables generation after the source edge is removed', async () => {
+    await pickGridOp('多机位九宫格');
+    act(() => {
+      const store = useCanvasStore.getState();
+      store.updateNodeData(spawnedOpNode().id, { prompt: 'hello' });
+      store.deleteEdge(store.edges[0].id);
+    });
+    expect(within(detailPanel()).getByTitle(/此模板需要参考图/)).toBeDisabled();
+    expect(sendGenerationWireRequest).not.toHaveBeenCalled();
+  });
+
+  it('仅宫格等待真实模型目录，加载失败时阻止误提交，重试后按已保存模型提交', async () => {
+    // Use a fresh project so that no previously loaded catalog can satisfy this request.
+    testLocation.project = 'slow-catalog';
+    let rejectCatalog!: (error: Error) => void;
+    vi.mocked(fetchFreezoneImageModels).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectCatalog = reject; }),
+    );
+    useCanvasStore.getState().setCanvasData([SOURCE_NODE, {
+      id: 'saved', type: CANVAS_NODE_TYPES.imageGen, position: { x: 200, y: 0 },
+      data: { imageOpKey: 'multiCameraGrid', prompt: '保持构图', model: 'huimeng/test-image', size: '4K' },
+    }], [{ id: 'link', source: 'src-1', target: 'saved' }]);
+    const { result } = renderHook(() => useImageGenerationForm('saved'));
+    expect(result.current.submitDisabled).toBe(true);
+    expect(result.current.formProps.selectedModelReferenceError).toMatch(/正在加载图片模型/);
+    result.current.formProps.onSubmit();
+
+    act(() => useCanvasStore.getState().updateNodeData('saved', { imageOpKey: null }));
+    expect(result.current.submitDisabled).toBe(false);
+    act(() => useCanvasStore.getState().updateNodeData('saved', { imageOpKey: 'multiCameraGrid' }));
+
+    rejectCatalog(new Error('catalog offline'));
+    await waitFor(() => expect(result.current.formProps.selectedModelReferenceError).toMatch(/图片模型加载失败/));
+    expect(result.current.submitDisabled).toBe(true);
+    await expect(result.current.submit({ executionSource: 'workflow' })).rejects.toThrow(/图片模型加载失败/);
+    expect(sendGenerationWireRequest).not.toHaveBeenCalled();
+    expect(quote.mock.calls.some(([, key]) => key === 'freezone.image_generate')).toBe(false);
+    expect(nodeData('saved')).toMatchObject({ model: 'huimeng/test-image', size: '4K' });
+
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(result.current.submitDisabled).toBe(false));
+    expect(quote).toHaveBeenCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      params: expect.objectContaining({ catalog_id: 'cat-nb', size: '4K' }),
+    }));
+    await act(async () => { await result.current.submit(); });
+    expect(sendGenerationWireRequest).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendGenerationWireRequest).mock.calls[0][0].body).toMatchObject({
+      template_mode: 'multi_camera_nine_grid', model_id: 'cat-nb', model: 'test_image_api', image_size: '4K',
+    });
+  });
+
+  it('旧宫格按目录别名还原模型、询价和提交，去掉模板后仍采用普通节点规则', async () => {
+    testLocation.project = 'legacy-grid-model';
+    vi.mocked(fetchFreezoneImageModels).mockResolvedValueOnce(coerceModelList([
+      { id: 'g2', apiModel: 'LingShan-G2', providerId: 'newapi', catalogId: 'cat-g2' },
+      {
+        id: 'nb2', apiModel: 'LingShan-NB-2', providerId: 'newapi', catalogId: 'cat-nb2',
+        aliases: ['nano-banana-2', 'newapi_nanobanana2'], resolutionOptions: ['1k', '2k', '4k'],
+      },
+    ]));
+    useCanvasStore.getState().setCanvasData([SOURCE_NODE, {
+      id: 'saved', type: CANVAS_NODE_TYPES.imageGen, position: { x: 200, y: 0 },
+      data: { imageOpKey: 'multiCameraGrid', model: 'newapi_nanobanana2', size: '4K', prompt: 'smile' },
+    }], [{ id: 'link', source: 'src-1', target: 'saved' }]);
+    const { result } = renderHook(() => useImageGenerationForm('saved'));
+    await waitFor(() => expect(result.current.submitDisabled).toBe(false));
+    expect(result.current.formProps).toMatchObject({ modelId: 'nb2', size: '4k' });
+    expect(quote).toHaveBeenLastCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      params: expect.objectContaining({ catalog_id: 'cat-nb2', pricing_model: 'LingShan-NB-2', size: '4k' }),
+    }));
+    await act(async () => { await result.current.submit(); });
+    expect(vi.mocked(sendGenerationWireRequest).mock.calls[0][0].body).toMatchObject({
+      template_mode: 'multi_camera_nine_grid', model_id: 'cat-nb2', model: 'LingShan-NB-2', image_size: '4k',
+    });
+    expect(nodeData('saved')).toMatchObject({ model: 'newapi_nanobanana2', size: '4K' });
+
+    act(() => useCanvasStore.getState().updateNodeData('saved', { imageOpKey: null }));
+    expect(result.current.formProps.modelId).toBe('g2');
+    expect(quote).toHaveBeenLastCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      params: expect.objectContaining({ catalog_id: 'cat-g2' }),
+    }));
+  });
+
+  it.each(['2K', '4K'] as const)('旧宫格保存的 %s 按目录小写档位显示、询价和提交', async (size) => {
+    testLocation.project = 'lowercase-' + size;
+    vi.mocked(fetchFreezoneImageModels).mockResolvedValueOnce([{
+      id: 'g2', providerId: 'newapi', apiModel: 'LingShan-G2', label: 'G2', catalogId: 'cat-g2',
+      resolutionOptions: ['1k', '2k', '4k'],
+    }]);
+    useCanvasStore.getState().setCanvasData([SOURCE_NODE, {
+      id: 'saved', type: CANVAS_NODE_TYPES.imageGen, position: { x: 200, y: 0 },
+      data: { imageOpKey: 'multiCameraGrid', model: 'g2', size, prompt: '' },
+    }], [{ id: 'link', source: 'src-1', target: 'saved' }]);
+    const { result } = renderHook(() => useImageGenerationForm('saved'));
+    await waitFor(() => expect(result.current.submitDisabled).toBe(false));
+    const catalogSize = size.toLowerCase();
+    expect(result.current.formProps.size).toBe(catalogSize);
+    expect(quote).toHaveBeenLastCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      params: expect.objectContaining({ catalog_id: 'cat-g2', size: catalogSize }),
+    }));
+    await act(async () => { await result.current.submit(); });
+    expect(sendGenerationWireRequest).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendGenerationWireRequest).mock.calls[0][0].body).toMatchObject({
+      template_mode: 'multi_camera_nine_grid', model_id: 'cat-g2', image_size: catalogSize,
+    });
+    expect(nodeData('saved').size).toBe(size);
+  });
+
+  it('旧节点直接按保存的模型、分辨率和张数询价，点击生成时使用当前参考图', async () => {
+    useCanvasStore.getState().setCanvasData([SOURCE_NODE, {
+      id: 'legacy', type: CANVAS_NODE_TYPES.imageGen, position: { x: 200, y: 0 },
+      data: { displayName: '旧节点', imageUrl: '/static/previous.png', imageOpKey: 'multiCameraGrid',
+        imageOpSourceUrl: '/static/original.png', prompt: '', model: 'huimeng/test-image', size: '4K', count: 2 },
+    }], [{ id: 'ref', source: 'src-1', target: 'legacy' }]);
+    render(<AssetBoardView visible onLocateNode={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '旧节点' }));
+    const panel = within(detailPanel());
+    expect(await panel.findByText('测试模型')).toBeInTheDocument();
+    expect(panel.queryByText('切换到新版生成')).not.toBeInTheDocument();
+    expect(nodeData('legacy')).toMatchObject({
+      imageUrl: '/static/previous.png', imageOpKey: 'multiCameraGrid', size: '4K', count: 2,
+    });
+    expect(useCanvasStore.getState().edges[0].id).toBe('ref');
+    expect(sendGenerationWireRequest).not.toHaveBeenCalled();
+    expect(quote).toHaveBeenCalledWith('feature', 'freezone.image_generate', expect.objectContaining({
+      quantity: 2, params: expect.objectContaining({ catalog_id: 'cat-nb', size: '4K', pricing_quantity: 2 }),
+    }));
+    expect(quote.mock.calls.some(([, key]) => key === 'freezone.image_grid')).toBe(false);
+
+    fireEvent.click(panel.getByRole('button', { name: '生成' }));
+    await waitFor(() => expect(sendGenerationWireRequest).toHaveBeenCalledTimes(2));
+    for (const [request] of vi.mocked(sendGenerationWireRequest).mock.calls) {
+      expect(request).toMatchObject({
+        path: 'projects/demo-project/freezone/gen',
+        body: {
+          template_mode: 'multi_camera_nine_grid', prompt: '', reference_urls: ['/static/source.png'],
+          model_id: 'cat-nb', model: 'test_image_api', image_size: '4K', quality: null,
+        },
+      });
+    }
+    expect(submitFreezoneTemplateEdit).not.toHaveBeenCalled();
+    await waitFor(() => expect(nodeData('legacy').imageUrl).toBe('/static/out.png'));
   });
 
   it('点 chip 展开功能框（四栏），选另一个功能 → key 与节点名一起换', async () => {

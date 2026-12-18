@@ -444,8 +444,23 @@ class FreezoneWorkflowMediaLink(BaseModel):
     generation_attempt_id: str = Field(default="", max_length=256)
 
 
+FreezoneImageTemplateMode = Literal[
+    "multi_camera_nine_grid",
+    "story_pitch_four_grid",
+    "character_face_three_view",
+    "product_three_view",
+    "storyboard_25_grid",
+    "cinematic_light_correction",
+    "character_three_view_generation",
+    "scene_setting_sheet",
+    "image_projection_after_3s",
+    "image_projection_before_5s",
+]
+
+
 class FreezoneGenRequest(FreezoneWorkflowMediaLink):
     prompt: str
+    template_mode: FreezoneImageTemplateMode | None = None
     variant_count: Literal[1, 2, 4] = 1
     aspect_ratio: str = "1:1"
     image_size: str = "2K"
@@ -785,18 +800,7 @@ class FreezoneTemplateEditRequest(BaseModel):
     """
 
     source_url: str = Field(description="源图静态地址，作为图生图的 base 图")
-    mode: Literal[
-        "multi_camera_nine_grid",
-        "story_pitch_four_grid",
-        "character_face_three_view",
-        "product_three_view",
-        "storyboard_25_grid",
-        "cinematic_light_correction",
-        "character_three_view_generation",
-        "scene_setting_sheet",
-        "image_projection_after_3s",
-        "image_projection_before_5s",
-    ] = Field(
+    mode: FreezoneImageTemplateMode = Field(
         description=(
             "模板模式。分别对应：多机位九宫格 / 剧情推演四宫格 / 角色脸部三视图 / "
             "产品三视图 / 25宫格连贯分镜 / 电影级光影校正 / 角色三视图生成 / "

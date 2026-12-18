@@ -6799,6 +6799,9 @@
       "dropReference": "Stop referencing this asset",
       "promptPlaceholderUpstream": "Upstream content is wired in — add more prompt detail…",
       "promptPlaceholder": "Describe the image you want, use @ to reference assets",
+      "templateModelsLoading": "Loading image models. Please wait.",
+      "templateModelsUnavailable": "Image models failed to load. Refresh the page and try again.",
+      "templateNeedsReference": "Add a reference image or connect an image node to use this template.",
       "translatePrompt": "Translate prompt (Chinese ↔ English)",
       "generate": "Generate",
       "param": {

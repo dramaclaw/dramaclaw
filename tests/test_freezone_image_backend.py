@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import get_args
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -24,7 +25,7 @@ from novelvideo.api.routes.freezone import (
     _split_provider_and_model,
     _template_edit_aspect_ratio,
 )
-from novelvideo.api.schemas import CanvasPayload, PresetCanvasRequest, PushRequest
+from novelvideo.api.schemas import CanvasPayload, FreezoneImageTemplateMode, PresetCanvasRequest, PushRequest
 from novelvideo.config import NEWAPI_IMAGE_MODEL, OPENAI_IMAGE_MODEL
 from novelvideo.freezone import image_node
 from novelvideo.freezone.presets import (
@@ -3889,6 +3890,104 @@ async def test_freezone_gen_route_passes_output_dir_and_quality(
     ]["model"]
     assert billing["pricing_params"] == {"size": "1K", "quality": "low"}
     assert billing["pricing_quantity"] == 1
+
+
+@pytest.mark.parametrize("mode", get_args(FreezoneImageTemplateMode))
+def test_generation_templates_accept_an_empty_prompt_and_respect_output_layout(mode: str) -> None:
+    from novelvideo.freezone.route_helpers import build_image_template_prompt
+
+    prompt = build_image_template_prompt(mode, "", aspect_ratio="9:16")
+    assert prompt
+    assert "User prompt:" not in prompt
+    assert "preserve the source image aspect ratio" not in prompt.lower()
+    assert "landscape design sheet" not in prompt
+    assert build_image_template_prompt(mode, "  smile  ", aspect_ratio="9:16") == (
+        prompt + "\n\nUser prompt:\nsmile"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quality,user_prompt", [(None, ""), ("high", "保持微笑")])
+async def test_template_generation_uses_ordinary_catalog_quote_job_and_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quality: str | None, user_prompt: str,
+) -> None:
+    from novelvideo.task_backend.runners.freezone import _append_node_history
+
+    project_dir, _ = _patch_freezone_project(monkeypatch, tmp_path)
+    source = project_dir / "freezone" / "_uploads" / "source.png"
+    _write_image(source)
+    model = "chosen-image"
+    catalog = [{"catalogId": "cat-id", "providerId": "newapi", "apiModel": model}]
+    monkeypatch.setattr(freezone_routes, "_ee_media_model_catalog", _fake_media_model_catalog(catalog))
+    captured = {}
+    _patch_celery_edit_enqueue(monkeypatch, captured, task_id="task_gen")
+    body = freezone_routes.FreezoneGenRequest(
+        prompt=user_prompt, template_mode="multi_camera_nine_grid",
+        reference_urls=["/static/admin/58/freezone/_uploads/source.png"],
+        aspect_ratio="9:16", image_size="4K", quality=quality, variant_count=2,
+        model_id="cat-id", model=model, canvas_id="default", node_id="grid",
+    )
+
+    async def submit(request):
+        return await freezone_routes.freezone_gen(
+            project="proj_freezone", body=request, user={"username": "admin"}
+        )
+
+    token = freezone_routes._generation_billing_probe.set(True)
+    try:
+        with pytest.raises(freezone_routes._GenerationBillingProbe) as quote:
+            await submit(body)
+    finally:
+        freezone_routes._generation_billing_probe.reset(token)
+    assert not captured
+    assert quote.value.feature_key == "freezone.image_generate"
+    assert quote.value.quantity == 2
+    assert quote.value.params["catalog_id"] == "cat-id"
+    assert quote.value.params["size"] == "4K"
+    assert quote.value.params.get("quality") == quality
+
+    await submit(body.model_copy(update={"template_mode": None, "prompt": "plain"}))
+    plain_billing = captured["billing"]
+    assert "template_mode" not in captured
+    assert captured["prompt"] == "plain"
+    captured.clear()
+    await submit(body)
+    assert captured["task_type"] == "freezone_gen"
+    assert captured["billing"] == plain_billing
+    assert captured["billing"]["pricing_quantity"] == captured["variant_count"] == 2
+    assert captured["billing"]["pricing_model"] == captured["model"] == model
+    assert captured["billing"]["pricing_params"] == {"size": "4K", **({"quality": quality} if quality else {})}
+    assert captured["reference_paths"] == [str(source)]
+    assert captured["gen_mode"] == "image_to_image"
+    assert captured["aspect_ratio"] == "9:16"
+    assert captured["prompt"].count("3x3 director multi-camera contact sheet") == 1
+    assert "9:16" in captured["prompt"]
+    assert captured["prompt"].count("User prompt:") == int(bool(user_prompt))
+    record = _append_node_history(
+        ctx=_project_ctx(tmp_path), project_dir=project_dir, payload=captured, task_type="freezone_gen",
+        job_id=captured["job_id"], media_type="image", result={"output_url": "/static/out.png"},
+    )
+    assert record["template_mode"] == body.template_mode
+    assert record.get("prompt", "") == user_prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("references,mode", [([], None), ([" "], None), (["/static/source.png"], "text_to_image")])
+async def test_template_generation_cannot_fall_back_to_text_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, references: list[str], mode: str | None,
+) -> None:
+    _patch_freezone_project(monkeypatch, tmp_path)
+    captured = {}
+    _patch_celery_edit_enqueue(monkeypatch, captured)
+    with pytest.raises(HTTPException) as exc:
+        await freezone_routes.freezone_gen(
+            project="proj_freezone", user={"username": "admin"},
+            body=freezone_routes.FreezoneGenRequest(
+                prompt="test", template_mode="product_three_view", reference_urls=references, gen_mode=mode,
+            ),
+        )
+    assert exc.value.status_code == 400
+    assert not captured
 
 
 @pytest.mark.asyncio

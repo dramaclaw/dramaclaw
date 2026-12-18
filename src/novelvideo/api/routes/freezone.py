@@ -108,6 +108,7 @@ from novelvideo.api.schemas import (
     FreezoneImageReversePromptRequest,
     FreezoneImageToBlockoutRequest,
     FreezoneImageStyleConfig,
+    FreezoneImageTemplateMode,
     FreezoneImageTo3GSRequest,
     FreezoneImageToVideoRequest,
     FreezoneJobAcceptedResponse,
@@ -385,6 +386,7 @@ from novelvideo.freezone.route_helpers import (
     build_scene_360_prompt as _build_scene_360_prompt,
 )
 from novelvideo.freezone.route_helpers import (
+    build_image_template_prompt,
     build_template_edit_prompt as _build_template_edit_prompt,
 )
 from novelvideo.freezone.route_helpers import (
@@ -1202,6 +1204,7 @@ async def _start_or_enqueue_freezone_gen_job(
     product_operation_id: str = "",
     generation_attempt_id: str = "",
     variant_count: int = 1,
+    template_mode: FreezoneImageTemplateMode | None = None,
     model_id: str | None = None,
     catalog_id: str | None = None,
     gen_mode: str | None = None,
@@ -1250,6 +1253,12 @@ async def _start_or_enqueue_freezone_gen_job(
     if _generation_billing_probe.get():
         raise _GenerationBillingProbe("freezone.image_generate", raw_params, variant_count)
     billing = freezone_image_generate_billing_params(raw_params)
+    # Expand once, after recipe compilation. Retries reuse the queued prompt;
+    # node history keeps the editable text, even when the user left it blank.
+    template_metadata = {}
+    if template_mode:
+        template_metadata = {"template_mode": template_mode, "history_prompt": prompt}
+        prompt = build_image_template_prompt(template_mode, prompt, aspect_ratio=aspect_ratio)
     prompt_text = _merge_prompt_with_style_and_camera(prompt, style, camera)
     display_payload = {
         "task_family": "freezone_canvas",
@@ -1268,6 +1277,7 @@ async def _start_or_enqueue_freezone_gen_job(
                 "job_id": job_id,
                 "project_dir": str(project_dir),
                 "prompt": prompt_text,
+                **template_metadata,
                 **({"variant_count": variant_count} if variant_count > 1 else {}),
                 "aspect_ratio": aspect_ratio,
                 "image_size": image_size,
@@ -6588,11 +6598,18 @@ async def freezone_gen(
     ctx, username, project_name, project_dir, output_dir = (
         await _resolve_freezone_project(project, user)
     )
+    gen_mode = body.gen_mode
+    if body.template_mode:
+        if not any(url.strip() for url in body.reference_urls):
+            raise HTTPException(400, "image template requires a reference image")
+        if gen_mode and gen_mode != "image_to_image":
+            raise HTTPException(400, "image template requires image_to_image mode")
+        gen_mode = "image_to_image"
     request_schema, model_params, catalog_entry = await _resolve_catalog_request(
         "image",
         body.model_id or body.model,
         body.model_params,
-        mode=body.gen_mode,
+        mode=gen_mode,
         requester_user_id=ctx.requester_user_id,
     )
     execution_provider, execution_model = _catalog_image_execution_selection(
@@ -6647,9 +6664,10 @@ async def freezone_gen(
         product_operation_id=body.product_operation_id,
         generation_attempt_id=body.generation_attempt_id,
         variant_count=body.variant_count,
+        template_mode=body.template_mode,
         model_id=_catalog_entry_id(catalog_entry) or body.model_id or None,
         catalog_id=_catalog_entry_id(catalog_entry) or None,
-        gen_mode=body.gen_mode or None,
+        gen_mode=gen_mode or None,
         model_params=model_params,
         request_schema=request_schema,
     )

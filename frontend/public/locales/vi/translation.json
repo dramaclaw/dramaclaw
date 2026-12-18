@@ -6673,6 +6673,9 @@
       "dropReference": "Thôi tham chiếu asset này",
       "promptPlaceholderUpstream": "Nội dung từ node phía trên đã được nối vào — viết thêm chi tiết cho prompt…",
       "promptPlaceholder": "Mô tả tấm ảnh bạn muốn, dùng @ để tham chiếu asset",
+      "templateModelsLoading": "Đang tải các mô hình tạo ảnh. Vui lòng đợi.",
+      "templateModelsUnavailable": "Không thể tải các mô hình tạo ảnh. Hãy tải lại trang và thử lại.",
+      "templateNeedsReference": "Thêm ảnh tham chiếu hoặc kết nối nút ảnh để dùng mẫu này.",
       "translatePrompt": "Dịch prompt (Trung ↔ Anh)",
       "generate": "Tạo",
       "param": {
