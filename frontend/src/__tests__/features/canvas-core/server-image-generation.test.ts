@@ -70,6 +70,20 @@ describe('server image generation requests', () => {
     expect(input.canvas.nodes[0].data).toMatchObject({ size });
   });
 
+  it.each([
+    { saved: '16:9', options: ['auto'], expected: 'auto' },
+    { saved: '1:1', options: ['auto', '1:1'], expected: '1:1' },
+    { saved: '7:3', options: ['auto', '1:1', '21:9'], expected: '21:9' },
+    { saved: 'auto', options: ['auto', '16:9'], expected: 'auto' },
+  ])('keeps grid ratio $saved within the model options $options', async ({ saved, options, expected }) => {
+    const input = requestPayload(true);
+    Object.assign(input.canvas.nodes[0].data, { imageOpKey: 'plotFourGrid', aspectRatio: saved });
+    input.env.catalogs.image = { models: [{ ...rawCatalog.models[0], ratio_options: options }] };
+    const { request } = await serveImageGenerationRequest(input);
+    expect(request).toMatchObject({ ok: true, requests: [{ body: { aspect_ratio: expected } }] });
+    expect(input.canvas.nodes[0].data).toMatchObject({ aspectRatio: saved });
+  });
+
   it('keeps the requested square layout instead of snapping to auto', async () => {
     const input = requestPayload(true);
     Object.assign(input.canvas.nodes[0].data, {

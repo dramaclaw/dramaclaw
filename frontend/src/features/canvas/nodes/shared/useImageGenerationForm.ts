@@ -365,11 +365,13 @@ export function useImageGenerationForm(
   // (文本/脚本/图片生成 prompt 等) 就能 submit；submit 时拼接上游 text。
   const templateMode = imageTemplateMode(data);
   // 目录没就绪时，临时列表可能缺少已保存的模型。宫格不能用列表首项代替它提交。
-  const templateCatalogError = (() => {
+  const templateSubmitError = (() => {
     if (!templateMode) return null;
     if (imageModelsLoading) return t('node.imageGen.templateModelsLoading');
     if (imageModelsFallback) return t('node.imageGen.templateModelsUnavailable');
-    return selectedModel ? null : t('modelPicker.empty');
+    if (!selectedModel) return t('modelPicker.empty');
+    if (!orderedReferenceUrls.some((url) => url.trim())) return t('node.imageGen.templateNeedsReference');
+    return null;
   })();
   const hasEffectivePrompt =
     !!templateMode || prompt.trim().length > 0 ||
@@ -378,10 +380,8 @@ export function useImageGenerationForm(
       (!shouldInlineUpstreamTextAsPrompt || !hasUserEditedPromptRef.current)
     );
   // 媒体目录可以给模型声明参考图上限；超了就别让用户点下去白等一次后端 400。
-  const missingTemplateSource = templateMode && !orderedReferenceUrls.some((url) => url.trim());
-  const selectedModelReferenceError = missingTemplateSource
-    ? t('node.imageGen.templateNeedsReference')
-    : selectedModel?.referenceImageMax != null && orderedReferenceUrls.length > selectedModel.referenceImageMax
+  const selectedModelReferenceError =
+    selectedModel?.referenceImageMax != null && orderedReferenceUrls.length > selectedModel.referenceImageMax
       ? `该模型最多支持 ${selectedModel.referenceImageMax} 张图片素材`
       : null;
   // 下拉里逐项标灰：换到上限更小的模型前就能看见「该模型最多支持 N 张」。
@@ -396,7 +396,7 @@ export function useImageGenerationForm(
     isGenerating ||
     !selectedModel ||
     !hasEffectivePrompt ||
-    templateCatalogError !== null ||
+    templateSubmitError !== null ||
     imageBillingRuleMissing ||
     selectedModelReferenceError !== null;
 
@@ -423,7 +423,7 @@ export function useImageGenerationForm(
       });
     }
     // 工作流也能直接调用 submit，必须明确报告未提交，避免将空结果当作成功。
-    if (templateCatalogError) throw new Error(templateCatalogError);
+    if (templateSubmitError) throw new Error(templateSubmitError);
     if (billingRuleMissingSubmitMessage) {
       updateNodeData(id, {
         isGenerating: false,
@@ -676,7 +676,7 @@ export function useImageGenerationForm(
     }
   }, [
     availableModels, canAutoCommitOnGenerate, data, id, promptDraft, upstreamNodes,
-    billingRuleMissingSubmitMessage, templateCatalogError, submitDisabled, updateNodeData, t,
+    billingRuleMissingSubmitMessage, templateSubmitError, submitDisabled, updateNodeData, t,
   ]);
 
   useEffect(() => {
@@ -732,7 +732,7 @@ export function useImageGenerationForm(
       modelParams: data.modelParams,
       modelParamsMode: generationMode,
       selectedModelReferenceError:
-        templateCatalogError ?? selectedModelReferenceError ?? billingRuleMissingSubmitMessage,
+        templateSubmitError ?? selectedModelReferenceError ?? billingRuleMissingSubmitMessage,
       getModelOptionDisabledReason,
       cameraSelection,
       cameraSummary,

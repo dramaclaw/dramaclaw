@@ -93,7 +93,9 @@ export function imageGenerationOptions(data: ImageGenNodeData, model: ModelOptio
     .map((value) => ({ value, label: IMAGE_ASPECT_OPTIONS.find((item) => item.value === value)?.label ?? value }));
   const aspectOptions = configuredRatios.length ? configuredRatios : IMAGE_ASPECT_OPTIONS;
   const ratios = aspectOptions.map((item) => item.value);
-  const aspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio ? data.aspectRatio : '16:9';
+  const savedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio ? data.aspectRatio : '16:9';
+  // 最近比例匹配会跳过 auto。宫格模型只支持 auto 时，显示和请求都用它，保留节点原值。
+  const aspectRatio = templateMode && ratios.every((ratio) => ratio === 'auto') ? 'auto' : savedAspectRatio;
   const quality = data.quality ?? 'medium';
   const qualities = (model?.qualityOptions ?? []).map((item) => item.trim()).filter(Boolean);
   const effectiveQuality = qualities.find((option) => option.toLowerCase() === quality.toLowerCase())
