@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 from novelvideo.freezone.paths import (
     CANVAS_ID_RE,
     freezone_root,
-    resolve_static_url_to_path,
+    project_path_for_url,
 )
 
 # Imported as a module, not by name: the prewarm call below must resolve through
@@ -337,7 +337,8 @@ def prewarm_history_thumbnail(project_dir: Path, record: dict[str, Any]) -> int:
             if not url or not thumbnails.is_thumbnailable(Path(urlsplit(url).path)):
                 continue
             try:
-                source = resolve_static_url_to_path(url, project_dir)
+                # This cache only accepts paths inside the project directory.
+                source = project_path_for_url(url, project_dir)
             except (OSError, ValueError):
                 continue
             return thumbnails.prewarm(project_dir, source, ["thumb"])

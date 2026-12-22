@@ -3994,8 +3994,8 @@ async def _stream_project_turn(
                 backend=runtime_backend,
                 execution_context=execution_context,
                 project_context=project_ctx,
-                image_paths=referenced_image_paths(
-                    _attachment_payloads(attachments), project_dir
+                image_paths=await asyncio.to_thread(
+                    referenced_image_paths, _attachment_payloads(attachments), project_dir
                 ),
             )
     finally:

@@ -319,6 +319,7 @@ from novelvideo.freezone.image_node import (
     reverse_prompt_from_image,
 )
 from novelvideo.freezone.mark_node import detect_freezone_mark
+from novelvideo.freezone.library_files import library_file_scope
 from novelvideo.freezone.paths import (
     CANVAS_ID_RE,
     canvases_dir,
@@ -582,6 +583,15 @@ async def _resolve_freezone_project(
         Path(ctx.output_dir),
         str(ctx.output_dir),
     )
+
+
+async def _resolve_media_path(url: str, project_dir: Path) -> Path:
+    # A library reference may need to be downloaded before its path can be used.
+    return await asyncio.to_thread(resolve_static_url_to_path, url, project_dir)
+
+
+async def _resolve_media_paths(project_dir: Path, urls: list[str]) -> list[str]:
+    return await asyncio.to_thread(_resolve_url_list, project_dir, urls)
 
 
 def _raise_project_context_required(task_type: str) -> None:
@@ -1226,7 +1236,7 @@ async def _start_or_enqueue_freezone_gen_job(
             operation_id=product_operation_id,
             attempt_id=generation_attempt_id,
         )
-    reference_paths = _resolve_url_list(project_dir, reference_urls)
+    reference_paths = await _resolve_media_paths(project_dir, reference_urls)
     for path_text in reference_paths:
         if not Path(path_text).exists():
             raise HTTPException(404, f"reference file not found: {path_text}")
@@ -2052,7 +2062,7 @@ async def _start_or_enqueue_mainline_sketch_from_context_job(
 ) -> dict:
     task_type = "mainline_sketch_from_context"
     mode_key = _mainline_mode_key_for_aspect(aspect_ratio, is_sketch=True)
-    base_paths = _resolve_url_list(project_dir, [background_url])
+    base_paths = await _resolve_media_paths(project_dir, [background_url])
     if not base_paths:
         raise HTTPException(400, "background_url is required")
     for path_text in base_paths:
@@ -2177,7 +2187,7 @@ async def _start_or_enqueue_mainline_frame_from_context_job(
     task_display: dict[str, str] | None = None,
 ) -> dict:
     task_type = "mainline_frame_from_context"
-    sketch_paths = _resolve_url_list(project_dir, [sketch_url])
+    sketch_paths = await _resolve_media_paths(project_dir, [sketch_url])
     if not sketch_paths:
         raise HTTPException(400, "sketch_url is required")
     for path_text in sketch_paths:
@@ -2185,16 +2195,16 @@ async def _start_or_enqueue_mainline_frame_from_context_job(
             raise HTTPException(404, f"sketch file not found: {path_text}")
     inferred_aspect_ratio = _mainline_skill_aspect_ratio_from_image(sketch_paths[0])
     mode_key = _mainline_mode_key_for_aspect(inferred_aspect_ratio, is_sketch=False)
-    reference_paths = _resolve_url_list(project_dir, reference_urls)
-    extra_reference_paths = _resolve_url_list(project_dir, extra_reference_urls or [])
+    reference_paths = await _resolve_media_paths(project_dir, reference_urls)
+    extra_reference_paths = await _resolve_media_paths(project_dir, extra_reference_urls or [])
     resolved_identity_refs: list[dict] = []
     for item in identity_references or []:
-        image_paths = _resolve_url_list(project_dir, [str(item.get("image_url") or "")])
+        image_paths = await _resolve_media_paths(project_dir, [str(item.get("image_url") or "")])
         if image_paths:
             resolved_identity_refs.append({**item, "image_path": image_paths[0]})
     resolved_prop_refs: list[dict] = []
     for item in prop_references or []:
-        image_paths = _resolve_url_list(project_dir, [str(item.get("image_url") or "")])
+        image_paths = await _resolve_media_paths(project_dir, [str(item.get("image_url") or "")])
         if image_paths:
             resolved_prop_refs.append({**item, "image_path": image_paths[0]})
     for path_text in [
@@ -2435,7 +2445,7 @@ async def _start_or_enqueue_standalone_frame_from_context_job(
     task_display: dict[str, str] | None = None,
 ) -> dict:
     task_type = "mainline_frame_from_context"
-    sketch_paths = _resolve_url_list(project_dir, [sketch_url])
+    sketch_paths = await _resolve_media_paths(project_dir, [sketch_url])
     if not sketch_paths:
         raise HTTPException(400, "sketch_url is required")
     for path_text in sketch_paths:
@@ -2443,16 +2453,16 @@ async def _start_or_enqueue_standalone_frame_from_context_job(
             raise HTTPException(404, f"sketch file not found: {path_text}")
     inferred_aspect_ratio = _mainline_skill_aspect_ratio_from_image(sketch_paths[0])
     mode_key = _mainline_mode_key_for_aspect(inferred_aspect_ratio, is_sketch=False)
-    reference_paths = _resolve_url_list(project_dir, reference_urls)
-    extra_reference_paths = _resolve_url_list(project_dir, extra_reference_urls or [])
+    reference_paths = await _resolve_media_paths(project_dir, reference_urls)
+    extra_reference_paths = await _resolve_media_paths(project_dir, extra_reference_urls or [])
     resolved_identity_refs: list[dict] = []
     for item in identity_references or []:
-        image_paths = _resolve_url_list(project_dir, [str(item.get("image_url") or "")])
+        image_paths = await _resolve_media_paths(project_dir, [str(item.get("image_url") or "")])
         if image_paths:
             resolved_identity_refs.append({**item, "image_path": image_paths[0]})
     resolved_prop_refs: list[dict] = []
     for item in prop_references or []:
-        image_paths = _resolve_url_list(project_dir, [str(item.get("image_url") or "")])
+        image_paths = await _resolve_media_paths(project_dir, [str(item.get("image_url") or "")])
         if image_paths:
             resolved_prop_refs.append({**item, "image_path": image_paths[0]})
     for path_text in [
@@ -2673,7 +2683,7 @@ async def _start_or_enqueue_mainline_director_control_sketch_job(
     task_display: dict[str, str] | None = None,
 ) -> dict:
     task_type = "mainline_director_control_sketch"
-    source_paths = _resolve_url_list(project_dir, [director_combined_url])
+    source_paths = await _resolve_media_paths(project_dir, [director_combined_url])
     if not source_paths:
         raise HTTPException(400, "director_combined_url is required")
     source_path = Path(source_paths[0])
@@ -2853,13 +2863,13 @@ async def _start_or_enqueue_mainline_scene_360_task(
         catalog_id or model or FREEZONE_DEFAULT_IMAGE_MODEL,
         requester_user_id=ctx.requester_user_id,
     )
-    master_paths = _resolve_url_list(project_dir, [master_url])
+    master_paths = await _resolve_media_paths(project_dir, [master_url])
     if not master_paths:
         raise HTTPException(400, "master_url is required")
     for path_text in master_paths:
         if not Path(path_text).exists():
             raise HTTPException(404, f"master file not found: {path_text}")
-    reverse_paths = _resolve_url_list(project_dir, [reverse_url] if reverse_url else [])
+    reverse_paths = await _resolve_media_paths(project_dir, [reverse_url] if reverse_url else [])
     for path_text in reverse_paths:
         if not Path(path_text).exists():
             raise HTTPException(404, f"reverse master file not found: {path_text}")
@@ -2997,13 +3007,13 @@ async def _start_or_enqueue_freezone_edit_job(
             catalog_id or model_id or model or FREEZONE_DEFAULT_IMAGE_MODEL,
             requester_user_id=ctx.requester_user_id,
         )
-    base_paths = _resolve_url_list(project_dir, [base_url])
+    base_paths = await _resolve_media_paths(project_dir, [base_url])
     if not base_paths:
         raise HTTPException(400, "base_url is required")
     for path_text in base_paths:
         if not Path(path_text).exists():
             raise HTTPException(404, f"base file not found: {path_text}")
-    extra_paths = _resolve_url_list(project_dir, extra_reference_urls)
+    extra_paths = await _resolve_media_paths(project_dir, extra_reference_urls)
     for path_text in extra_paths:
         if not Path(path_text).exists():
             raise HTTPException(404, f"reference file not found: {path_text}")
@@ -4750,7 +4760,7 @@ async def _run_set_selected_background_skill(
             user_action_hint="Connect an image source before running the skill.",
         )
     try:
-        source_path = resolve_static_url_to_path(source_url, project_dir)
+        source_path = await _resolve_media_path(source_url, project_dir)
     except ValueError as exc:
         _raise_skill_error(
             422,
@@ -4893,7 +4903,7 @@ async def _run_set_director_combined_skill(
             user_action_hint="Connect an image source before running the skill, or use 3GS capture.",
         )
     try:
-        source_path = resolve_static_url_to_path(source_url, project_dir)
+        source_path = await _resolve_media_path(source_url, project_dir)
     except ValueError as exc:
         _raise_skill_error(
             422,
@@ -5097,7 +5107,7 @@ async def _finalize_skill_run_outputs(
         image_url = str(item.get("image_url") or "").strip()
         if target is not None and image_url:
             try:
-                source_path = resolve_static_url_to_path(image_url, project_dir)
+                source_path = await _resolve_media_path(image_url, project_dir)
                 if not source_path.exists() or not source_path.is_file():
                     raise FileNotFoundError(source_path)
                 target_path, target_url, backup, image_adaptation = (
@@ -6643,7 +6653,7 @@ async def freezone_gen(
         validate_reference_media,
         [
             {"type": "image", "path": path}
-            for path in _resolve_url_list(project_dir, list(body.reference_urls or []))
+            for path in await _resolve_media_paths(project_dir, list(body.reference_urls or []))
         ],
         catalog_entry or {},
         project_dir,
@@ -6826,7 +6836,7 @@ async def freezone_scene_360(
     ctx, _username, _project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
-    base_paths = _resolve_url_list(project_dir, [body.reference_url])
+    base_paths = await _resolve_media_paths(project_dir, [body.reference_url])
     if not base_paths:
         raise HTTPException(400, "reference_url is required")
     base_path = Path(base_paths[0])
@@ -7007,7 +7017,7 @@ async def freezone_skill_run(
                 reference_input = _required_input(grouped, reference_role)
                 source_label = "背景"
             reference_url = _required_image_url(reference_input, reference_role)
-            reference_paths = _resolve_url_list(project_dir, [reference_url])
+            reference_paths = await _resolve_media_paths(project_dir, [reference_url])
             model = str(parameters.get("model") or FREEZONE_DEFAULT_IMAGE_MODEL)
             accepted = await _start_or_enqueue_freezone_gen_job(
                 ctx=ctx,
@@ -7553,7 +7563,7 @@ async def freezone_image_to_3gs(
     await require_world_generation_access(ctx.requester_user_id)
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -7634,7 +7644,7 @@ async def freezone_upscale(
     )
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -7693,7 +7703,7 @@ async def freezone_outpaint(
     )
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -7758,7 +7768,7 @@ async def freezone_redraw(
     )
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -7779,7 +7789,7 @@ async def freezone_redraw(
 
     if body.mask_url:
         try:
-            mask_path = resolve_static_url_to_path(body.mask_url, project_dir)
+            mask_path = await _resolve_media_path(body.mask_url, project_dir)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if not mask_path.exists():
@@ -7857,7 +7867,7 @@ async def freezone_extract_frames(
     )
 
     try:
-        video_path = resolve_static_url_to_path(body.video_url, project_dir)
+        video_path = await _resolve_media_path(body.video_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not video_path.exists():
@@ -7897,7 +7907,7 @@ async def freezone_analyze_shots(
     frame_paths: list[str] = []
     for url in body.frame_urls:
         try:
-            p = resolve_static_url_to_path(url, project_dir)
+            p = await _resolve_media_path(url, project_dir)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if not p.exists():
@@ -7935,7 +7945,7 @@ async def freezone_analyze_video_story(
     )
 
     try:
-        video_path = resolve_static_url_to_path(body.video_url, project_dir)
+        video_path = await _resolve_media_path(body.video_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not video_path.exists():
@@ -7971,7 +7981,7 @@ async def freezone_video_breakdown(
     )
 
     try:
-        video_path = resolve_static_url_to_path(body.video_url, project_dir)
+        video_path = await _resolve_media_path(body.video_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not video_path.exists():
@@ -9510,7 +9520,7 @@ async def freezone_story_script_generate(
     source_text = body.source_text.strip()
     if not source_text and body.source_url:
         try:
-            source_path = resolve_static_url_to_path(body.source_url, project_dir)
+            source_path = await _resolve_media_path(body.source_url, project_dir)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if not source_path.exists():
@@ -9520,13 +9530,14 @@ async def freezone_story_script_generate(
     video_path: Path | None = None
     if body.video_url:
         try:
-            video_path = resolve_static_url_to_path(body.video_url, project_dir)
+            video_path = await _resolve_media_path(body.video_url, project_dir)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if not video_path.exists():
             raise HTTPException(404, f"video not found: {video_path}")
 
-    character_refs, character_image_paths = _resolve_story_script_character_refs(
+    character_refs, character_image_paths = await asyncio.to_thread(
+        _resolve_story_script_character_refs,
         body.character_refs, project_dir
     )
 
@@ -10547,7 +10558,7 @@ async def freezone_mark_detect(
     ctx, _username, _project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
-    source_paths = _resolve_url_list(project_dir, [body.source_url])
+    source_paths = await _resolve_media_paths(project_dir, [body.source_url])
     if not source_paths:
         raise HTTPException(400, "source_url is required")
 
@@ -10705,7 +10716,7 @@ async def freezone_image_reverse_prompt(
     ctx, username, project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
-    source_paths = _resolve_url_list(project_dir, [body.source_url])
+    source_paths = await _resolve_media_paths(project_dir, [body.source_url])
     if not source_paths:
         raise HTTPException(400, "source_url is required")
     source_path = Path(source_paths[0])
@@ -10787,7 +10798,7 @@ async def freezone_image_to_blockout(
         raise _media_model_unavailable("blockout", catalog)
     model = str(entry.get("gatewayModel") or entry.get("gateway_model") or requested)
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -10852,26 +10863,27 @@ async def freezone_add_video_character_library_item(
         raise HTTPException(400, "name is required")
 
     def _require_local(url: str, label: str) -> None:
-        try:
-            path = resolve_static_url_to_path(url, project_dir)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if not path.exists():
-            raise HTTPException(404, f"{label} not found: {path}")
+        with library_file_scope():
+            try:
+                path = resolve_static_url_to_path(url, project_dir)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            if not path.exists():
+                raise HTTPException(404, f"{label} not found: {path}")
 
     if body.media == "video":
         if not body.video_url:
             raise HTTPException(400, "video_url is required when media=video")
-        _require_local(body.video_url, "video")
+        await asyncio.to_thread(_require_local, body.video_url, "video")
     elif body.media == "audio":
         if not body.audio_url:
             raise HTTPException(400, "audio_url is required when media=audio")
-        _require_local(body.audio_url, "audio")
+        await asyncio.to_thread(_require_local, body.audio_url, "audio")
     else:
         if not body.image_urls:
             raise HTTPException(400, "image_urls is required (non-empty)")
         for url in body.image_urls:
-            _require_local(url, "image")
+            await asyncio.to_thread(_require_local, url, "image")
 
     # 保存位置必须是已存在的文件夹；主线是同步产物，不接受上传。
     if body.folder:
@@ -10946,13 +10958,14 @@ async def freezone_update_asset_library_folder(
         # 封面只能是本项目 static 下的素材。这个字段会被所有打开资产库的协作者当
         # <img src> 渲染，放行外链等于让别人的浏览器替你去访问第三方地址（referrer
         # 和 IP 都带过去）。和录入素材那条路由的 _require_local 同一套要求。
-        try:
-            cover_path = resolve_static_url_to_path(body.cover, project_dir)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if not cover_path.exists():
-            # 只回传进来的 URL：cover_path 是绝对路径，带用户名和落盘目录。
-            raise HTTPException(404, f"cover not found: {body.cover}")
+        with library_file_scope():
+            try:
+                cover_path = await _resolve_media_path(body.cover, project_dir)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            if not cover_path.exists():
+                # 只回传进来的 URL：cover_path 是绝对路径，带用户名和落盘目录。
+                raise HTTPException(404, f"cover not found: {body.cover}")
     try:
         folder = update_video_character_folder(
             project_dir, folder_id, name=body.name, cover=body.cover
@@ -11198,7 +11211,7 @@ async def freezone_video_gen(
             if isinstance(url, str) and url:
                 character_reference_urls.append(url)
 
-    character_reference_paths = _resolve_url_list(project_dir, character_reference_urls)
+    character_reference_paths = await _resolve_media_paths(project_dir, character_reference_urls)
     reference_items = [
         {"type": "image", "path": path, "role": "角色参考"}
         for path in character_reference_paths
@@ -11286,7 +11299,10 @@ async def freezone_image_animate(
     ctx, username, project_name, project_dir, output_dir = await _resolve_freezone_project(
         project, user
     )
-    source_paths = [_image_output_source(project_dir, ctx, username, project_name, body.image_url)]
+    source = await asyncio.to_thread(
+        _image_output_source, project_dir, ctx, username, project_name, body.image_url
+    )
+    source_paths = [source]
 
     model = "newapi_seedance-2.0-fast"
     try:
@@ -11355,7 +11371,10 @@ async def freezone_image_vectorize(
     ctx, username, project_name, project_dir, _output_dir = await _resolve_freezone_project(
         project, user, required_role="editor"
     )
-    source_paths = [_image_output_source(project_dir, ctx, username, project_name, body.image_url)]
+    source = await asyncio.to_thread(
+        _image_output_source, project_dir, ctx, username, project_name, body.image_url
+    )
+    source_paths = [source]
 
     return await _enqueue_freezone_background_job(
         ctx=ctx,
@@ -11374,7 +11393,7 @@ async def freezone_image_vectorize(
 @router.post("/projects/{project}/freezone/image/animate-gif", tags=[TAG_FREEZONE_VIDEO])
 async def freezone_image_animate_gif(project: str, body: FreezoneImageAnimateGifRequest, user: dict = Depends(get_api_user)):
     ctx, username, project_name, project_dir, _ = await _resolve_freezone_project(project, user)
-    source = _image_output_source(project_dir, ctx, username, project_name, body.video_url)
+    source = await asyncio.to_thread(_image_output_source, project_dir, ctx, username, project_name, body.video_url)
     return await _enqueue_freezone_background_job(
         ctx=ctx, project_dir=project_dir, task_type="freezone_image_animate_gif",
         job_id=_new_job_id(), queue_kind="ffmpeg",
@@ -11440,7 +11459,7 @@ async def freezone_video_i2v(
             f"this mode supports at most {image_limit} image references",
         )
 
-    source_paths = _resolve_url_list(project_dir, list(body.image_urls))
+    source_paths = await _resolve_media_paths(project_dir, list(body.image_urls))
     if not source_paths:
         raise HTTPException(400, "at least one valid image_url is required")
     if len(source_paths) != len(body.image_urls):
@@ -11573,10 +11592,10 @@ async def freezone_video_keyframes(
             f"this model supports at most {reference_limits['image']} image references",
         )
 
-    first_paths = _resolve_url_list(
+    first_paths = await _resolve_media_paths(
         project_dir, [body.first_frame_url] if body.first_frame_url else []
     )
-    last_paths = _resolve_url_list(
+    last_paths = await _resolve_media_paths(
         project_dir, [body.last_frame_url] if body.last_frame_url else []
     )
     first_path = first_paths[0] if first_paths else ""
@@ -11751,7 +11770,7 @@ async def freezone_video_omni_gen(
         elif reference_type == "file" and reference_url.startswith(("http://", "https://")):
             resolved_reference = reference_url
         else:
-            path_list = _resolve_url_list(project_dir, [reference_url])
+            path_list = await _resolve_media_paths(project_dir, [reference_url])
             if not path_list:
                 raise HTTPException(400, "reference url is required")
             resolved_reference = path_list[0]
@@ -11898,14 +11917,14 @@ async def freezone_video_edit(
 
     if not body.video_url.strip():
         raise HTTPException(400, "video_url is required")
-    video_paths = _resolve_url_list(project_dir, [body.video_url])
+    video_paths = await _resolve_media_paths(project_dir, [body.video_url])
     if not video_paths:
         raise HTTPException(400, "video_url could not be resolved")
 
-    image_paths = _resolve_url_list(project_dir, list(body.image_urls))
+    image_paths = await _resolve_media_paths(project_dir, list(body.image_urls))
     if len(image_paths) != len(body.image_urls):
         raise HTTPException(400, "some image_urls could not be resolved")
-    audio_paths = _resolve_url_list(project_dir, list(body.audio_urls))
+    audio_paths = await _resolve_media_paths(project_dir, list(body.audio_urls))
     if len(audio_paths) != len(body.audio_urls):
         raise HTTPException(400, "some audio_urls could not be resolved")
     reference_limits = _catalog_reference_limits(
@@ -12030,7 +12049,7 @@ async def freezone_video_extend(
 
     if not body.video_url.strip():
         raise HTTPException(400, "video_url is required")
-    video_paths = _resolve_url_list(project_dir, [body.video_url])
+    video_paths = await _resolve_media_paths(project_dir, [body.video_url])
     if not video_paths:
         raise HTTPException(400, "video_url could not be resolved")
     reference_limits = _catalog_reference_limits(
@@ -12118,7 +12137,7 @@ async def freezone_video_erase(
     )
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -12183,7 +12202,7 @@ async def _prepare_video_upscale(
     requester_user_id: str,
 ) -> tuple[Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -12301,9 +12320,10 @@ async def freezone_video_upscale_quote(
     ctx, _username, _project_name, project_dir, _output_dir = await _resolve_freezone_project(
         project, user, required_role="viewer"
     )
-    _source_path, _source_meta, _processing_models, billing = await _prepare_video_upscale(
-        body=body, project_dir=project_dir, requester_user_id=ctx.requester_user_id,
-    )
+    with library_file_scope():
+        _source_path, _source_meta, _processing_models, billing = await _prepare_video_upscale(
+            body=body, project_dir=project_dir, requester_user_id=ctx.requester_user_id,
+        )
     quote = await _quote_video_enhancement(body, billing, user)
     original_cost = quote.original_total_cost
     display = quote.display
@@ -12417,21 +12437,22 @@ async def freezone_video_upscale_probe(
     ctx, _username, _project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user, required_role="viewer")
     )
-    try:
-        source_path = resolve_static_url_to_path(source_url, project_dir)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    if not source_path.exists():
-        raise HTTPException(404, "video source not found")
-    from novelvideo.freezone.jobs import probe_video_stream
+    with library_file_scope():
+        try:
+            source_path = await _resolve_media_path(source_url, project_dir)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not source_path.exists():
+            raise HTTPException(404, "video source not found")
+        from novelvideo.freezone.jobs import probe_video_stream
 
-    try:
-        metadata = await probe_video_stream(
-            str(source_path),
-            **({"verify_constant_frame_rate": True} if enhancement_model == "claymore" else {}),
-        )
-    except RuntimeError as exc:
-        raise HTTPException(400, f"无法读取源视频信息: {exc}") from exc
+        try:
+            metadata = await probe_video_stream(
+                str(source_path),
+                **({"verify_constant_frame_rate": True} if enhancement_model == "claymore" else {}),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(400, f"无法读取源视频信息: {exc}") from exc
     catalog = await _scoped_media_model_catalog(
         "video",
         requester_user_id=ctx.requester_user_id,
@@ -12491,7 +12512,7 @@ async def freezone_audio_separate(
     )
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -12992,7 +13013,7 @@ async def freezone_video_compose(
                     ),
                 )
             try:
-                source_path = resolve_static_url_to_path(item.source_url, project_dir)
+                source_path = await _resolve_media_path(item.source_url, project_dir)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
             if not source_path.exists():
@@ -20887,7 +20908,7 @@ async def freezone_push(
     )
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():
@@ -21535,7 +21556,7 @@ async def freezone_create_identity_asset(
         raise HTTPException(400, "identity_name is required")
 
     try:
-        source_path = resolve_static_url_to_path(body.source_url, project_dir)
+        source_path = await _resolve_media_path(body.source_url, project_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source_path.exists():

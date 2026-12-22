@@ -18,6 +18,7 @@ from novelvideo.config import get_newapi_runtime_credentials
 from novelvideo.egress_context import TrustedEgressContext
 from novelvideo.ports.egress_operations import HandleKind, OperationSpec, canonical_request_digest
 from novelvideo.freezone.audio_node import resolve_user_audio_voice
+from novelvideo.freezone.library_files import library_file_scope
 from novelvideo.freezone.paths import outputs_dir, resolve_static_url_to_path
 from novelvideo.freezone.reference_validation import _ffprobe
 from novelvideo.seedance2_i2v.voice_clone import relay_audio_task_reference
@@ -136,11 +137,12 @@ def _inspect_media(path: Path, media: str, voice: bool):
 
 def audio_task_billing(root: Path, request: AudioTaskQuoteInput, choice: dict) -> dict:
     # Never trust a browser duration or the model's display name for pricing.
-    _, _, seconds = _inspect_media(
-        resolve_static_url_to_path(request.source_url, root),
-        "audio" if request.operation == "separation" else "video",
-        False,
-    )
+    with library_file_scope():
+        _, _, seconds = _inspect_media(
+            resolve_static_url_to_path(request.source_url, root),
+            "audio" if request.operation == "separation" else "video",
+            False,
+        )
     return {
         "feature_key": FEATURE_KEYS[request.operation],
         "catalog_id": choice["catalog_id"],
@@ -270,36 +272,37 @@ async def run_audio_task(ctx, payload, *, context=None):
         sources = [(media, request.source_url, False)]
         if request.voice_url:
             sources.append(("audio", request.voice_url, True))
-        refs = [
-            (kind, *await asyncio.to_thread(inspect_source, root, url, kind, voice))
-            for kind, url, voice in sources
-        ]
-        if request.account_voice_id:
-            if not ctx.requester_username:
-                raise ValueError("Account voice requires an authenticated user")
-            # Resolve the opaque ID in the caller's own library, never a client path.
-            saved = await asyncio.to_thread(
-                resolve_user_audio_voice,
-                ctx.requester_username,
-                request.account_voice_id,
-            )
-            refs.append(
-                (
-                    "audio",
-                    *await asyncio.to_thread(
-                        inspect_media_path, saved.audio_path, "audio", True
-                    ),
+        with library_file_scope():
+            refs = [
+                (kind, *await asyncio.to_thread(inspect_source, root, url, kind, voice))
+                for kind, url, voice in sources
+            ]
+            if request.account_voice_id:
+                if not ctx.requester_username:
+                    raise ValueError("Account voice requires an authenticated user")
+                # Resolve the opaque ID in the caller's own library, never a client path.
+                saved = await asyncio.to_thread(
+                    resolve_user_audio_voice,
+                    ctx.requester_username,
+                    request.account_voice_id,
                 )
-            )
-        body["references"] = [
-            {
-                "type": kind,
-                "url": await relay_audio_task_reference(
-                    path, object_id=job_id, max_bytes=limit, context=org
-                ),
-            }
-            for kind, path, limit in refs
-        ]
+                refs.append(
+                    (
+                        "audio",
+                        *await asyncio.to_thread(
+                            inspect_media_path, saved.audio_path, "audio", True
+                        ),
+                    )
+                )
+            body["references"] = [
+                {
+                    "type": kind,
+                    "url": await relay_audio_task_reference(
+                        path, object_id=job_id, max_bytes=limit, context=org
+                    ),
+                }
+                for kind, path, limit in refs
+            ]
 
     async def submit_for_org(submit):
         port = get_egress_operation_port()

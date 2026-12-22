@@ -511,6 +511,26 @@ async def test_copy_route_reports_per_source_failures_without_failing_the_batch(
     assert [p.read_bytes() for p in uploads] == [b"ok"]
 
 
+async def test_missing_library_copy_hook_preserves_oss_reference(tmp_path, monkeypatch):
+    source = _ctx(tmp_path, "proj_src", owner="alice", name="src", role="viewer")
+    target = _ctx(tmp_path, "proj_dst", owner="bob", name="dst", role="editor")
+    _patch_projects(monkeypatch, {"proj_src": source, "proj_dst": target})
+    monkeypatch.setattr("novelvideo.freezone.library_files._copy", None)
+    # Even a stale local copy cannot turn a missing grant service into a successful copy.
+    oss = _source_asset(source, "freezone/_oss/version/0.png", b"stale")
+    missing = "/static/projects/proj_src/freezone/_uploads/missing.png"
+    result = await freezone_routes.freezone_copy_assets_from_project(
+        project="proj_dst", body=FreezoneAssetCopyRequest(sources=[oss, missing]), user=USER
+    )
+    assert result["data"] == {
+        "mapping": {},
+        "failed": [
+            {"source": oss, "reason": "unavailable"},
+            {"source": missing, "reason": "not_found"},
+        ],
+    }
+
+
 @pytest.mark.parametrize(
     ("status", "reason"),
     [(403, "forbidden"), (404, "not_found"), (409, "unavailable"), (503, "unavailable")],
