@@ -5149,6 +5149,24 @@
       "paste": "붙여넣기"
     },
     "assetLibrary": {
+      "shared": {
+        "uploadOrg": "조직에 업로드",
+        "uploadProject": "프로젝트에 업로드",
+        "withdrawn": "공유 중지됨",
+        "withdraw": "공유 중지",
+        "restore": "공유 복원",
+        "restore_original": "원본 복원",
+        "all": "전체",
+        "project": "현재 프로젝트",
+        "org": "조직 공유",
+        "mine": "내 업로드",
+        "publish": "조직에 공유",
+        "import": "프로젝트로 가져오기",
+        "notice": "조직의 모든 구성원이 이 자료를 보고 사용할 수 있습니다.",
+        "explicit": "업로드 창에서 공유 범위를 확인하세요.",
+        "name": "자료 이름",
+        "manage": "자료 관리"
+      },
       "title": "에셋 라이브러리",
       "resyncTitle": "메인 워크플로의 최신 캐릭터, 배경, 소품을 에셋 라이브러리에 동기화합니다.",
       "close": "닫기",
@@ -5177,7 +5195,7 @@
       "bulkDeleteDescription": "선택한 에셋 {{count}}개를 삭제할까요? 삭제 후에는 되돌릴 수 없습니다.",
       "bulkDeleteFailed": "항목 {{count}}개 삭제 실패: {{detail}}",
       "deleteFolderTitle": "폴더 삭제",
-      "deleteFolderDescriptionWithItems": "‘{{name}}’ 폴더를 삭제할까요? 폴더 안의 에셋 {{count}}개도 함께 삭제되며 복구할 수 없습니다.",
+      "deleteFolderDescriptionWithItems": "‘{{name}}’ 폴더를 삭제할까요? 에셋 {{count}}개가 미분류로 이동합니다.",
       "deleteFolderDescription": "‘{{name}}’ 폴더를 삭제할까요?",
       "uncategorized": "미분류",
       "allCategories": "모든 카테고리",

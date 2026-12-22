@@ -78,8 +78,8 @@ def new_freezone_job_id() -> str:
 def resolve_url_list(project_dir: Path, urls: list[str]) -> list[str]:
     out: list[str] = []
     for u in urls:
-        if not u:
-            continue
+        if not u or not u.strip():
+            raise HTTPException(400, "reference url is required")
         try:
             out.append(resolve_static_url_to_path(u, project_dir).as_posix())
         except ValueError as exc:

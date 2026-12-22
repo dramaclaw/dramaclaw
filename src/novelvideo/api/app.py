@@ -237,6 +237,9 @@ def create_app() -> FastAPI:
     mount_api_coverage_middleware(application)
     # Later HTTP middleware wraps this limiter, so the routing exception
     # handler converts the refusal before it reaches their task groups.
+    from novelvideo.freezone.library_task_inputs import LibraryRequestMiddleware
+
+    application.add_middleware(LibraryRequestMiddleware)
     application.add_middleware(_FreezoneUploadBodyLimit)
 
     @application.exception_handler(ProjectTaskLimitExceeded)

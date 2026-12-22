@@ -268,11 +268,13 @@ def test_video_character_folder_update_and_delete(tmp_path: Path) -> None:
         project_dir, name="路人", image_urls=["/static/d.png"], folder=other["id"]
     )
 
-    # 整柜清空：文件夹和里面的素材一起没，别的文件夹不受牵连。
+    # 删除文件夹保留素材，别的文件夹不受牵连。
     assert delete_video_character_folder(project_dir, folder["id"]) == 1
     assert folder["id"] not in library_folder_keys(project_dir)
     remaining = {str(it["id"]) for it in load_video_character_library(project_dir)}
-    assert inside["id"] not in remaining
+    assert inside["id"] in remaining
+    moved = next(it for it in load_video_character_library(project_dir) if it["id"] == inside["id"])
+    assert moved["folder"] == "other"
     assert outside["id"] in remaining
     assert delete_video_character_folder(project_dir, folder["id"]) is None
 

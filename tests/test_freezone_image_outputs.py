@@ -327,3 +327,42 @@ async def test_gif_rejects_playlist_input(tmp_path):
     with pytest.raises(RuntimeError):
         await transcode_gif(playlist, output)
     assert not output.exists()
+
+
+@pytest.mark.asyncio
+async def test_vectorize_uses_the_project_library_mapping_in_each_process_scope(tmp_path, monkeypatch):
+    from novelvideo.freezone import image_outputs, library_files, library_task_inputs as inputs
+    from novelvideo.task_backend.runners.freezone import _run_image_output
+
+    project = tmp_path / "project"
+    project.mkdir()
+    ctx = SimpleNamespace(project_id="mine", output_dir=project)
+    rel = "freezone/_oss/version/0.png"
+    api_file = tmp_path / "api.png"
+    worker_file = tmp_path / "worker.png"
+    api_file.write_bytes(b"image")
+    worker_file.write_bytes(b"image")
+    local = api_file
+
+    def resolve(root, relative, *, redirect):
+        assert root == project and relative == rel and not redirect
+        return local
+
+    monkeypatch.setattr(library_files, "_resolver", resolve)
+    url = f"/api/v1/projects/mine/media/{rel}"
+    with inputs.library_request_scope():
+        source = routes._image_output_source(project, ctx, "user", "mine", url)
+        assert source == str(api_file)
+        delivery = inputs.prepare_library_inputs({"job_id": "job", "source_path": source}, ctx)
+    api_file.unlink()
+    local = worker_file
+    used = []
+
+    async def vectorize(src, out):
+        used.append((src, src.read_bytes()))
+
+    monkeypatch.setattr(image_outputs, "vectorize_image", vectorize)
+    monkeypatch.setattr("novelvideo.api.deps.make_static_url_for_context", lambda *a, **kw: "/result.svg")
+    with inputs.materialize_library_inputs({"payload": delivery}, ctx) as envelope:
+        await _run_image_output(envelope, ctx, vectorize=True)
+    assert used == [(worker_file, b"image")]

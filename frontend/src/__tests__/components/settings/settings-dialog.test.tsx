@@ -36,6 +36,7 @@ const freezoneAgentConfigMocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/runtime-config", () => ({
   isCeRuntime: () => runtimeState.isCeRuntime,
+  libraryOssEnabled: () => false,
 }));
 
 vi.mock("@/lib/queries/freezone-agent-config", () => ({

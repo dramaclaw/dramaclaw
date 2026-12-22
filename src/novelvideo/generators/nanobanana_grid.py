@@ -3017,9 +3017,11 @@ async def generate_reference_edit_image(
     to `NanoBananaGridGenerator`); when None, falls back to env-var defaults via
     `get_grid_generation_config()`.
     """
-    ref_paths = [path for path in reference_images if path and os.path.exists(path)]
+    ref_paths = list(reference_images)
     if not ref_paths:
         raise FileNotFoundError("No valid reference images provided for edit generation")
+    if any(not path or not os.path.isfile(path) for path in ref_paths):
+        raise FileNotFoundError("A requested reference image is missing")
     return await _generate_image(
         prompt=prompt,
         reference_image_paths=ref_paths,

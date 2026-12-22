@@ -540,6 +540,7 @@ async def test_repeated_missing_portrait_failure_pauses_instead_of_looping(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    notified = asyncio.Event()
     failed = task(
         "identity-failed-again",
         "failed",
@@ -556,6 +557,7 @@ async def test_repeated_missing_portrait_failure_pauses_instead_of_looping(
             self.continuations = 0
 
         async def _notify(self, run, text):
+            notified.set()
             return {"content": text}
 
         async def _broadcast_status(self, run, **_kwargs):
@@ -573,13 +575,15 @@ async def test_repeated_missing_portrait_failure_pauses_instead_of_looping(
     )
     coordinator = RecordingCoordinator(store)
 
-    coordinator._ensure_worker(store.get("alice", "project-1"))  # type: ignore[arg-type]
-    await asyncio.sleep(0.08)
+    try:
+        coordinator._ensure_worker(store.get("alice", "project-1"))  # type: ignore[arg-type]
+        await asyncio.wait_for(notified.wait(), timeout=5)
 
-    saved = store.get("alice", "project-1")
-    assert saved is not None and saved.status == "paused"
-    assert coordinator.continuations == 0
-    await coordinator.shutdown()
+        saved = store.get("alice", "project-1")
+        assert saved is not None and saved.status == "paused"
+        assert coordinator.continuations == 0
+    finally:
+        await coordinator.shutdown()
 
 
 @pytest.mark.asyncio

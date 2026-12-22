@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
@@ -218,7 +219,12 @@ def _maybe_thumbnail_response(
     return response
 
 
-def _resolve_project_file(resolved: ProjectResolution, file_path: str) -> Path:
+def _resolve_project_file(
+    resolved: ProjectResolution, file_path: str, *, st_thumb: str | None = None, download: bool = False
+) -> Path | RedirectResponse:
+    """Resolve local or library media synchronously. Call from a worker thread."""
+    from novelvideo.freezone.library_files import resolve_library_file
+
     project_dir = resolved.project_dir
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project not found")
@@ -227,6 +233,17 @@ def _resolve_project_file(resolved: ProjectResolution, file_path: str) -> Path:
     if not requested.is_relative_to(project_dir.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
 
+    signed_params = None
+    variant = normalize_variant(st_thumb)
+    if download:
+        encoded = quote(requested.name, safe="")
+        disposition = f"attachment; filename*=UTF-8''{encoded}"
+        signed_params = {"response-content-disposition": disposition}
+    elif variant and is_thumbnailable(requested):
+        signed_params = {"x-oss-process": oss_client.image_variant_process(VARIANTS[variant])}
+    url = resolve_library_file(project_dir, requested, redirect=True, signed_params=signed_params)
+    if isinstance(url, str):
+        return RedirectResponse(url, status_code=302, headers={"Cache-Control": "private, no-store"})
     if not requested.exists() or not requested.is_file():
         raise HTTPException(status_code=404, detail="File not found")
 
@@ -285,7 +302,9 @@ async def download_file(
     自动防止目录遍历攻击。
     """
     resolved = await resolve_project_scope(project, user, required_role="viewer")
-    requested = _resolve_project_file(resolved, file_path)
+    requested = await run_in_threadpool(_resolve_project_file, resolved, file_path, download=True)
+    if isinstance(requested, RedirectResponse):
+        return requested
 
     return _serve_or_redirect_to_oss(requested, as_download=True)
 
@@ -306,14 +325,7 @@ async def preview_file(
     ``st_thumb`` 请求一个降采样变体（见 ``novelvideo.utils.thumbnails``）；
     未知值等同于没传，回落原图。
     """
-    resolved = await resolve_project_scope(project, user, required_role="viewer", media_read=True)
-    requested = _resolve_project_file(resolved, file_path)
-    thumbnail = await run_in_threadpool(
-        _maybe_thumbnail_response, resolved.project_dir, requested, st_thumb, request
-    )
-    if thumbnail is not None:
-        return thumbnail
-    return _serve_or_redirect_to_oss(requested, as_download=False)
+    return await preview_project_media_file(project, file_path, user, st_thumb, request)
 
 
 async def preview_project_media_file(
@@ -325,7 +337,9 @@ async def preview_project_media_file(
 ):
     """Serve a project media file for non-/api routes such as /static/projects."""
     resolved = await resolve_project_scope(project, user, required_role="viewer", media_read=True)
-    requested = _resolve_project_file(resolved, file_path)
+    requested = await run_in_threadpool(_resolve_project_file, resolved, file_path, st_thumb=st_thumb)
+    if isinstance(requested, RedirectResponse):
+        return requested
     thumbnail = await run_in_threadpool(
         _maybe_thumbnail_response, resolved.project_dir, requested, st_thumb, request
     )

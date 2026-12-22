@@ -2834,12 +2834,12 @@ export async function updateFreezoneAssetLibraryFolder(
   );
 }
 
-/** 整柜清空:删掉文件夹连同里面的素材。返回被删掉的素材条数。 */
+/** 删除文件夹并把素材移至待分类。兼容旧接口保留 deleted_items。 */
 export async function deleteFreezoneAssetLibraryFolder(
   project: string,
   folderId: string,
-): Promise<{ deleted_items: number }> {
-  return await apiCall<{ deleted_items: number }>(
+): Promise<{ deleted_items: number; moved_items?: number }> {
+  return await apiCall<{ deleted_items: number; moved_items?: number }>(
     `projects/${encodeURIComponent(project)}/freezone/video/asset-library/folders/${encodeURIComponent(folderId)}`,
     { method: "DELETE" },
   );

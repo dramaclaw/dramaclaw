@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,3 +74,25 @@ def test_resolve_static_url_rejects_cross_origin_urls(tmp_path: Path, url: str) 
 
     with pytest.raises(ValueError, match="same-origin"):
         resolve_static_url_to_path(url, project_dir)
+
+
+def test_mapped_library_reference_remains_portable_when_local_shadow_exists(tmp_path, monkeypatch):
+    from novelvideo.freezone import library_files
+    from novelvideo.freezone.library_task_inputs import library_request_scope, prepare_library_inputs
+
+    root = tmp_path / "project"
+    relative = "freezone/_oss/v1/0.png"
+    shadow = root / relative
+    shadow.parent.mkdir(parents=True)
+    shadow.write_bytes(b"stale")
+    current = tmp_path / "cache.png"
+    current.write_bytes(b"current")
+    monkeypatch.setattr(library_files, "_resolver", lambda *_args, **_kwargs: current)
+    with library_request_scope():
+        resolved = resolve_static_url_to_path(relative, root)
+        assert resolved.read_bytes() == b"current"
+        payload = prepare_library_inputs({"source_path": str(resolved)}, SimpleNamespace(output_dir=root))
+        assert payload["source_path"] == relative
+
+    monkeypatch.setattr(library_files, "_resolver", None)
+    assert resolve_static_url_to_path(relative, root) == shadow

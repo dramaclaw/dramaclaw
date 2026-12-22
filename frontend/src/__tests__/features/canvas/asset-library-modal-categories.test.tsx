@@ -11,6 +11,11 @@ import { useState } from "react";
 vi.setConfig({ testTimeout: 15_000 });
 afterAll(() => vi.resetConfig());
 
+const fetchCatalog = vi.hoisted(() => vi.fn().mockResolvedValue(null));
+vi.mock("@/api/library", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/api/library")>()), fetchCatalog,
+}));
+
 const fetchFreezoneVideoCharacterLibrary = vi.fn();
 const syncFreezoneAssetLibraryFromMainline = vi.fn();
 const fetchFreezoneAssetLibraryFolders = vi.fn();
@@ -37,6 +42,8 @@ vi.mock("@/api/ops", async (importOriginal) => ({
     deleteFreezoneAssetLibraryFolder(...args),
 }));
 
+import * as libraryApi from "@/api/library";
+import { ApiError } from "@/features/canvas/domain/backendErrors";
 import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
 import { ConfirmDialogHost } from "@/components/confirm-dialog-host";
 import { normalizeLibraryList } from "@/features/canvas/ui/assetLibraryItems";
@@ -155,6 +162,26 @@ describe("AssetLibraryModal 类目与文件夹", () => {
     syncFreezoneAssetLibraryFromMainline.mockResolvedValue({ items: LIBRARY });
     fetchFreezoneAssetLibraryFolders.mockResolvedValue([]);
     deleteFreezoneVideoCharacterLibraryItem.mockResolvedValue({ ok: true });
+  });
+
+  it.each([true, false])("组织资产管理权限 %s，筛选不混入项目素材", async canManage => {
+    fetchCatalog.mockResolvedValueOnce({
+      organization: true, editable: true, mine: [],
+      items: [{ id: "org:abc", name: "组织参考图", scope: "org", media: "image",
+        image_urls: ["/api/v1/projects/demo/library/org/abc/files/0"],
+        can_manage: canManage, uploader: "张三", mine: false }],
+    });
+    renderModal();
+    fireEvent.click(await screen.findByRole("button", { name: "组织共享" }));
+    expect(screen.queryByText("参考图A")).toBeNull();
+    const original = "/api/v1/projects/demo/library/org/abc/files/0";
+    expect(screen.getByAltText("组织参考图")).toHaveAttribute("src", original + "?st_thumb=thumb");
+    fireEvent.click(await screen.findByRole("button", { name: "查看 组织参考图 详情" }));
+    const details = within(screen.getByRole("dialog", { name: "资产详情" }));
+    expect(details.getByAltText("组织参考图")).toHaveAttribute("src", original);
+    expect(details.getByRole("button", { name: "导入项目" })).toBeEnabled();
+    expect(Boolean(details.queryByRole("button", { name: "删除" }))).toBe(canManage);
+    expect(Boolean(details.queryByRole("button", { name: "重命名" }))).toBe(canManage);
   });
 
   it("默认展示真正的全部资产，文件夹独立放在左侧导航", async () => {
@@ -459,6 +486,30 @@ describe("AssetLibraryModal 底部分页", () => {
     fetchFreezoneAssetLibraryFolders.mockResolvedValue([]);
   });
 
+  it("组织库默认打开，分页与搜索由服务端处理", async () => {
+    const data = (index: number) => ({
+      organization: true, editable: true, mine: [], total: 21, counts: {other: 21},
+      items: [{id: "org:" + index, scope: "org", name: "共享图片" + index, image_urls: ["/org/" + index]}],
+    });
+    fetchCatalog.mockResolvedValueOnce(data(1)).mockResolvedValueOnce(data(1))
+      .mockResolvedValueOnce(data(21)).mockResolvedValueOnce(data(1));
+    renderModal();
+    expect(await screen.findByText("共享图片1")).toBeInTheDocument();
+    expect(screen.queryByText("素材1")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "第 2 页" }));
+    expect(await screen.findByText("共享图片21")).toBeInTheDocument();
+    expect(fetchCatalog).toHaveBeenLastCalledWith("demo", expect.objectContaining({start: 20, size: 20}));
+    fireEvent.change(screen.getByRole("searchbox"), {target: {value: "图片1"}});
+    expect(await screen.findByText("共享图片1")).toBeInTheDocument();
+    expect(fetchCatalog).toHaveBeenLastCalledWith("demo", expect.objectContaining({start: 0,q:"图片1"}));
+  });
+
+  it("主线入口不加载组织共享", async () => {
+    render(<AssetLibraryModal projectOnly mode="manage" open project="demo" onClose={vi.fn()} />);
+    expect(await screen.findByText("素材1")).toBeInTheDocument();
+    expect(fetchCatalog).not.toHaveBeenCalled();
+  });
+
   it("管理态底部只剩分页，没有「确定」", async () => {
     renderModal();
 
@@ -652,6 +703,14 @@ describe("AssetLibraryModal 文件夹操作", () => {
     );
   });
 
+  it("文件夹封面按缩略图加载", async () => {
+    const cover = "/api/v1/projects/demo/media/freezone/_oss/v1/0.png";
+    fetchFreezoneAssetLibraryFolders.mockResolvedValue([{ ...CUSTOM, cover }]);
+    renderModal();
+    const folder = await screen.findByRole("button", { name: "文件夹 第一集素材" });
+    await waitFor(() => expect(folder.querySelector("img")).toHaveAttribute("src", cover + "?st_thumb=thumb"));
+  });
+
   it("改封面从文件夹内的图片里挑", async () => {
     renderModal();
 
@@ -690,7 +749,7 @@ describe("AssetLibraryModal 文件夹操作", () => {
 
     // 确认文案要写明里面的素材也会没。
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("1 项素材会一起删掉");
+    expect(dialog.textContent).toContain("1 项素材会移到待分类资产");
     // 走原生 confirm 的话这个对话框根本不会出现。
     expect(nativeConfirm).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
@@ -732,7 +791,7 @@ describe("AssetLibraryModal 文件夹操作", () => {
     );
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("2 项素材会一起删掉");
+    expect(dialog.textContent).toContain("2 项素材会移到待分类资产");
     // 一定要答完：confirmDialog 的 pending 挂在模块级 store 上，卸载组件也清不掉，
     // 漏一个没关的确认框，下一个用例一渲染就被它罩住整页。
     await dismissConfirm(dialog);
@@ -802,6 +861,45 @@ describe("AssetLibraryModal 批量操作", () => {
         "up-1",
       ),
     );
+  });
+
+  it("分页组织素材部分删除失败后只重试暂时失败的素材", async () => {
+    const items = [1, 2].map(index => ({
+      id: "org:" + index, scope: "org", source: "upload", can_manage: true,
+      name: "共享图片" + index, image_urls: ["/org/" + index],
+    }));
+    const catalog = (rows: typeof items) => ({
+      organization: true, editable: true, mine: [], total: rows.length, items: rows,
+    });
+    const remove = vi.spyOn(libraryApi, "removeLibraryAsset")
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new ApiError("Service unavailable", 503))
+      .mockResolvedValueOnce(undefined);
+    try {
+      fetchCatalog.mockResolvedValue(catalog(items));
+      renderModal();
+      await screen.findByText("共享图片2");
+      fireEvent.click(screen.getByRole("button", { name: "批量删除" }));
+      for (const button of screen.getAllByRole("button", { name: "选中待删除" })) {
+        fireEvent.click(button);
+      }
+      fetchCatalog.mockResolvedValue(catalog(items.slice(1)));
+      fireEvent.click(screen.getByRole("button", { name: "删除所选" }));
+      await acceptDeleteConfirm();
+      await waitFor(() => expect(screen.queryByText("共享图片1")).toBeNull());
+      await screen.findByText("共享图片2");
+      const retry = screen.getByRole("button", { name: "删除所选" });
+      expect(retry).toBeEnabled();
+      fetchCatalog.mockResolvedValue(catalog([]));
+      fireEvent.click(retry);
+      await acceptDeleteConfirm();
+      await waitFor(() => expect(remove).toHaveBeenCalledTimes(3));
+      expect(remove.mock.calls.map(([, id]) => id)).toEqual(["org:1", "org:2", "org:2"]);
+      await waitFor(() => expect(screen.queryByText(/Service unavailable/)).toBeNull());
+    } finally {
+      remove.mockRestore();
+      fetchCatalog.mockResolvedValue(null);
+    }
   });
 
   it("批量删除里有一条失败，剩下的照删", async () => {

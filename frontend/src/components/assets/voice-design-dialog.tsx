@@ -1079,7 +1079,7 @@ function VoiceDesignSession(props: Props) {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        <AssetLibraryModal
+        <AssetLibraryModal projectOnly
           mode="manage"
           open={open && historyOpen}
           project={props.project}

@@ -5149,6 +5149,24 @@
       "paste": "粘贴"
     },
     "assetLibrary": {
+      "shared": {
+        "uploadOrg": "上传到组织",
+        "uploadProject": "上传到当前项目",
+        "withdrawn": "已撤下",
+        "withdraw": "撤下",
+        "restore": "恢复共享",
+        "restore_original": "恢复原件",
+        "all": "全部",
+        "project": "当前项目",
+        "org": "组织共享",
+        "mine": "我上传的",
+        "publish": "发布到组织",
+        "import": "导入项目",
+        "notice": "组织内的所有成员都能查看和使用这份素材。",
+        "explicit": "请在上传窗口确认共享范围。",
+        "name": "资产名称",
+        "manage": "管理资产库"
+      },
       "title": "资产库",
       "resyncTitle": "从主线同步最新的人物、场景和道具到资产库",
       "close": "关闭",
@@ -5177,7 +5195,7 @@
       "bulkDeleteDescription": "确定要删除选中的 {{count}} 项素材？删了找不回来。",
       "bulkDeleteFailed": "{{count}} 项删除失败：{{detail}}",
       "deleteFolderTitle": "删除文件夹",
-      "deleteFolderDescriptionWithItems": "确定要删除文件夹「{{name}}」？里面的 {{count}} 项素材会一起删掉，删了找不回来。",
+      "deleteFolderDescriptionWithItems": "确定要删除文件夹「{{name}}」？里面的 {{count}} 项素材会移到待分类资产。",
       "deleteFolderDescription": "确定要删除文件夹「{{name}}」？",
       "uncategorized": "待分类资产",
       "allCategories": "全部类别",

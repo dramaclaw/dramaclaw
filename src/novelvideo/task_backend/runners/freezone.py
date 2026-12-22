@@ -38,12 +38,13 @@ logger = logging.getLogger(__name__)
 async def _run_image_output(envelope: dict[str, Any], ctx: ProjectContext, *, vectorize: bool) -> dict[str, Any]:
     from novelvideo.api.deps import make_static_url_for_context
     from novelvideo.freezone.image_outputs import transcode_gif, vectorize_image
+    from novelvideo.freezone.library_task_inputs import library_input_for
     from novelvideo.freezone.paths import output_path_for_job
 
     payload = envelope.get("payload") or {}
     project_dir = Path(ctx.output_dir).resolve()
     source = Path(str(payload["source_path" if vectorize else "video_path"])).resolve()
-    if not source.is_relative_to(project_dir):
+    if not source.is_relative_to(project_dir) and library_input_for(project_dir, source) is None:
         raise ValueError("素材不属于当前项目。")
     job_id = str(payload["job_id"])
     if not job_id or Path(job_id).name != job_id or job_id in {".", ".."}:

@@ -5032,6 +5032,24 @@
       "paste": "Dán"
     },
     "assetLibrary": {
+      "shared": {
+        "uploadOrg": "Tải lên tổ chức",
+        "uploadProject": "Tải lên dự án",
+        "withdrawn": "Đã gỡ",
+        "withdraw": "Gỡ",
+        "restore": "Chia sẻ lại",
+        "restore_original": "Khôi phục bản gốc",
+        "all": "Tất cả",
+        "project": "Dự án hiện tại",
+        "org": "Tổ chức",
+        "mine": "Tôi đã tải lên",
+        "publish": "Chia sẻ với tổ chức",
+        "import": "Nhập vào dự án",
+        "notice": "Mọi thành viên trong tổ chức có thể xem và sử dụng tài nguyên này.",
+        "explicit": "Xác nhận phạm vi chia sẻ khi tải lên.",
+        "name": "Tên tài nguyên",
+        "manage": "Quản lý tài nguyên"
+      },
       "title": "Thư viện asset",
       "resyncTitle": "Đồng bộ nhân vật, bối cảnh và đạo cụ mới nhất từ luồng chính vào thư viện tài sản.",
       "close": "Đóng",
@@ -5060,7 +5078,7 @@
       "bulkDeleteDescription": "Xoá {{count}} asset đã chọn? Không hoàn tác được.",
       "bulkDeleteFailed": "{{count}} mục xoá không thành công: {{detail}}",
       "deleteFolderTitle": "Xoá thư mục",
-      "deleteFolderDescriptionWithItems": "Xoá thư mục “{{name}}”? {{count}} asset bên trong cũng bị xoá theo. Không hoàn tác được.",
+      "deleteFolderDescriptionWithItems": "Xóa “{{name}}”? {{count}} tài sản sẽ được chuyển vào mục chưa phân loại.",
       "deleteFolderDescription": "Xoá thư mục “{{name}}”?",
       "uncategorized": "Chưa phân nhóm",
       "allCategories": "Tất cả nhóm",

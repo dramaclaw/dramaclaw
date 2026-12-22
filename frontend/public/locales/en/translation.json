@@ -5149,6 +5149,24 @@
       "paste": "Paste"
     },
     "assetLibrary": {
+      "shared": {
+        "uploadOrg": "Upload to organization",
+        "uploadProject": "Upload to project",
+        "withdrawn": "Withdrawn",
+        "withdraw": "Withdraw",
+        "restore": "Restore sharing",
+        "restore_original": "Restore original",
+        "all": "All",
+        "project": "Current project",
+        "org": "Organization",
+        "mine": "My uploads",
+        "publish": "Share with organization",
+        "import": "Import to project",
+        "notice": "Everyone in the organization can view and use this asset.",
+        "explicit": "Confirm sharing in the upload window.",
+        "name": "Asset name",
+        "manage": "Manage assets"
+      },
       "title": "Asset Library",
       "resyncTitle": "Sync the latest characters, scenes, and props from the mainline to the asset library.",
       "close": "Close",
@@ -5177,7 +5195,7 @@
       "bulkDeleteDescription": "Delete the {{count}} selected assets? This cannot be undone.",
       "bulkDeleteFailed": "{{count}} item(s) failed to delete: {{detail}}",
       "deleteFolderTitle": "Delete folder",
-      "deleteFolderDescriptionWithItems": "Delete the folder “{{name}}”? The {{count}} assets inside will be deleted too. This cannot be undone.",
+      "deleteFolderDescriptionWithItems": "Delete “{{name}}”? Its {{count}} assets will move to Uncategorized.",
       "deleteFolderDescription": "Delete the folder “{{name}}”?",
       "uncategorized": "Uncategorized",
       "allCategories": "All categories",

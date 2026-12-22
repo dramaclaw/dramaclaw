@@ -3977,27 +3977,30 @@ async def _stream_project_turn(
             project_id=project_ctx.project_id,
             task_type=HERMES_TEXT_EGRESS_TASK_TYPE,
         ) as egress_context:
-            await chat_service.stream_assistant_reply(
-                username,
-                project,
-                agent_text,
-                on_event,
-                project_dir=project_dir,
-                project_state_dir=project_state_dir,
-                egress_context=egress_context,
-                requester_user_id=project_ctx.requester_user_id,
-                surface=surface,
-                surface_context=surface_context,
-                store_scope=storage_scope,
-                turn_id=turn_id,
-                route_prompt=display_text,
-                backend=runtime_backend,
-                execution_context=execution_context,
-                project_context=project_ctx,
-                image_paths=referenced_image_paths(
-                    _attachment_payloads(attachments), project_dir
-                ),
-            )
+            from novelvideo.freezone.library_task_inputs import library_request_scope
+
+            with library_request_scope():
+                await chat_service.stream_assistant_reply(
+                    username,
+                    project,
+                    agent_text,
+                    on_event,
+                    project_dir=project_dir,
+                    project_state_dir=project_state_dir,
+                    egress_context=egress_context,
+                    requester_user_id=project_ctx.requester_user_id,
+                    surface=surface,
+                    surface_context=surface_context,
+                    store_scope=storage_scope,
+                    turn_id=turn_id,
+                    route_prompt=display_text,
+                    backend=runtime_backend,
+                    execution_context=execution_context,
+                    project_context=project_ctx,
+                    image_paths=await asyncio.to_thread(
+                        referenced_image_paths, _attachment_payloads(attachments), project_dir
+                    ),
+                )
     finally:
         await _stop_turn_tasks(tasks)
         current_task = asyncio.current_task()

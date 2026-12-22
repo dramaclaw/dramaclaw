@@ -7,6 +7,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
+  History,
+  Images,
+  LayoutGrid,
+  ListChecks,
   Folder,
   FolderPlus,
   Loader2,
@@ -21,11 +25,16 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { libraryOssEnabled } from '@/lib/runtime-config';
+import { ApiError } from '@/features/canvas/domain/backendErrors';
+import {
+  fetchCatalog, orgFolder, forProject, publishAsset, removeLibraryAsset, renameOrgAsset, uploadLibraryAsset,
+  type Catalog, type LibraryScope,
+} from '@/api/library';
 
 import {
   createFreezoneAssetLibraryFolder,
   deleteFreezoneAssetLibraryFolder,
-  deleteFreezoneVideoCharacterLibraryItem,
   fetchFreezoneAssetLibraryFolders,
   fetchFreezoneVideoCharacterLibrary,
   submitFreezoneAddVideoCharacterLibraryItem,
@@ -35,6 +44,7 @@ import {
   uploadFreezoneVideo,
   type FreezoneAssetLibraryFolder,
 } from '@/api/ops';
+import { withMediaVariant } from '@/lib/media-url';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
 import { downloadUrlAsFile } from '@/lib/browserDownload';
 import { VoiceDesignHistoryPanel } from '@/components/assets/voice-design-history';
@@ -46,7 +56,8 @@ import {
 import { AssetLibraryItemMedia } from './AssetLibraryItemMedia';
 import { AssetLibraryPreviewDialog } from './AssetLibraryPreviewDialog';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { confirmDialog } from '@/components/confirm-dialog-host';
 import { AssetLibraryFolderCoverDialog } from './AssetLibraryFolderCoverDialog';
 import { AssetLibraryNewFolderDialog } from './AssetLibraryNewFolderDialog';
@@ -79,13 +90,16 @@ import {
 const ASSET_LIBRARY_PAGE_SIZES = [20, 40, 80, 100] as const;
 
 const ASSET_LIBRARY_MODAL_CLASS =
-  'z-[300] flex gap-0 p-0 ring-0 max-w-none sm:max-w-none h-[min(780px,88vh)] w-[min(1180px,94vw)] flex-col overflow-hidden rounded-xl border border-[var(--ui-border-soft)] bg-[rgba(var(--surface-rgb)/0.96)] shadow-[0_18px_48px_rgba(0,0,0,0.45)]';
+  'z-[300] flex h-[min(82vh,760px)] max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-lg border border-border bg-black p-0 ring-0 sm:max-w-[1120px]';
+
+const navigationClass = 'flex min-h-10 shrink-0 items-center gap-2 rounded-md px-3 text-left text-sm font-medium text-muted-foreground transition-colors hover:bg-white/[0.05] hover:text-foreground aria-pressed:bg-white/[0.09] aria-pressed:text-foreground';
 
 export type { AssetLibraryMedia };
 
 interface PendingUpload {
   id: string;
   fileName: string;
+  scope: 'project' | 'org';
   previewUrl: string;
   media: AssetLibraryMedia;
   /** 标签可以不选，后端会按媒介兜底推一个。 */
@@ -104,6 +118,7 @@ export interface AssetLibrarySelection {
 export interface AssetLibraryModalProps {
   /** 管理态负责查看/维护资产；选材态只负责把素材交给节点。 */
   mode: 'manage' | 'pick';
+  projectOnly?: boolean;
   initialView?: 'assets' | 'recent';
   onSelectCandidate?: (candidate: VoiceDesignReady) => void;
   onSelectVoiceAsset?: (asset: VoiceDesignLibraryAsset) => void;
@@ -145,6 +160,7 @@ export function AssetLibraryModal({
   maxSelectable = 9,
   allowedMedia,
   onSendFolderToCanvas,
+  projectOnly = false,
   initialView = 'assets',
   onSelectCandidate,
   onSelectVoiceAsset,
@@ -168,6 +184,9 @@ export function AssetLibraryModal({
   // 回调不参与初始化依赖，避免父组件渲染导致重复加载。
   const onSuccessRef = useRef(onSuccess);
   onSuccessRef.current = onSuccess;
+  const [scope, setScope] = useState<LibraryScope>('project');
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [renameOrg, setRenameOrg] = useState<LibraryItem | null>(null);
   const [library, setLibrary] = useState<LibraryItem[]>([]);
   const [customFolders, setCustomFolders] = useState<FreezoneAssetLibraryFolder[]>([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
@@ -233,17 +252,31 @@ export function AssetLibraryModal({
   const refreshLibrary = useCallback(async (): Promise<LibraryItem[]> => {
     if (!project) return [];
     try {
-      const payload = await fetchFreezoneVideoCharacterLibrary(project);
-      const items = normalizeLibraryList(payload);
+      const [payload, shared] = await Promise.all([
+        fetchFreezoneVideoCharacterLibrary(project),
+        projectOnly ? null : fetchCatalog(project).catch(error => {
+          toast.error(String(error));
+          setScope('project');
+          return null;
+        }),
+      ]);
+      setCatalog(shared);
+      const mine = new Set(shared?.mine);
+      const items: LibraryItem[] = normalizeLibraryList(payload).map(entry => ({
+        ...entry, raw: { ...entry.raw, scope: 'project', mine: mine.has(entry.url), ...shared?.permissions?.[entry.id ?? ''] },
+      }));
+      if (shared?.total == null) items.push(...normalizeLibraryList(shared?.items));
       setLibrary(items);
       return items;
     } catch (err) {
       console.warn('[asset-library] load failed', err);
       setLibraryError(err instanceof Error ? err.message : String(err));
       setLibrary([]);
+      setCatalog(null);
+      setScope('project');
       return [];
     }
-  }, [project]);
+  }, [project, projectOnly]);
 
   // 自建文件夹是后加的路由，老后端会 404；当成「还没有自建文件夹」处理，系统
   // 文件夹照常可用，不要因此整个弹窗报错。
@@ -257,6 +290,15 @@ export function AssetLibraryModal({
       setCustomFolders([]);
     }
   }, [project]);
+
+  const initialScope = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) initialScope.current = null;
+    else if (catalog?.organization && initialScope.current !== project && !projectOnly) {
+      initialScope.current = project ?? null;
+      setScope('org');
+    }
+  }, [catalog, open, project, projectOnly]);
 
   const initializeLibrary = useCallback(
     async (isCancelled?: () => boolean) => {
@@ -285,6 +327,8 @@ export function AssetLibraryModal({
       pendingRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
       setPendingUploads([]);
       setLibrary([]);
+      setCatalog(null);
+      setScope('project');
       setCustomFolders([]);
       setLibraryError(null);
       setIsDragging(false);
@@ -323,7 +367,8 @@ export function AssetLibraryModal({
     setLibraryError(null);
     try {
       const items = await syncFreezoneAssetLibraryFromMainline(project);
-      setLibrary(normalizeLibraryList(items));
+      if (libraryOssEnabled()) await refreshLibrary();
+      else setLibrary(normalizeLibraryList(items));
       onSuccess?.();
     } catch (err) {
       console.error('[asset-library] sync failed', err);
@@ -331,16 +376,21 @@ export function AssetLibraryModal({
     } finally {
       setIsSyncing(false);
     }
-  }, [project, isSyncing, onSuccess]);
+  }, [project, isSyncing, onSuccess, refreshLibrary]);
 
   const handleCreateFolder = useCallback(
     async (name: string): Promise<AssetFolderKey> => {
       if (!project) throw new Error(t('canvas.assetLibrary.projectNotReady'));
+      if (scope === 'org') {
+        const folder = await orgFolder('POST', undefined, name);
+        await refreshLibrary();
+        return folder.id;
+      }
       const folder = await createFreezoneAssetLibraryFolder(project, name);
       await refreshFolders();
       return folder.id;
     },
-    [project, refreshFolders],
+    [project, refreshFolders, scope, refreshLibrary, t],
   );
 
   const removePending = useCallback((id: string) => {
@@ -355,20 +405,25 @@ export function AssetLibraryModal({
     async (entry: PendingUpload, file: File) => {
       if (!project) return;
       try {
-        const uploaded =
-          entry.media === 'image'
-            ? await uploadFreezoneImage(project, file, file.name)
-            : await uploadFreezoneVideo(project, file, file.name);
-        const cleanUrl = uploaded.url.split('?')[0];
-        await submitFreezoneAddVideoCharacterLibraryItem(project, {
-          name: stripExtension(file.name),
-          media: entry.media,
-          category: entry.category ?? undefined,
-          folder: entry.folder,
-          imageUrls: entry.media === 'image' ? [cleanUrl] : undefined,
-          videoUrl: entry.media === 'video' ? cleanUrl : undefined,
-          audioUrl: entry.media === 'audio' ? cleanUrl : undefined,
-        });
+        if (!projectOnly && libraryOssEnabled()) {
+          await uploadLibraryAsset(project, file, stripExtension(file.name).slice(0, 60),
+            entry.category ?? (entry.media === 'audio' ? 'audio' : 'other'), entry.folder, entry.scope);
+        } else {
+          const uploaded =
+            entry.media === 'image'
+              ? await uploadFreezoneImage(project, file, file.name)
+              : await uploadFreezoneVideo(project, file, file.name);
+          const cleanUrl = uploaded.url.split('?')[0];
+          await submitFreezoneAddVideoCharacterLibraryItem(project, {
+            name: stripExtension(file.name),
+            media: entry.media,
+            category: entry.category ?? undefined,
+            folder: entry.folder,
+            imageUrls: entry.media === 'image' ? [cleanUrl] : undefined,
+            videoUrl: entry.media === 'video' ? cleanUrl : undefined,
+            audioUrl: entry.media === 'audio' ? cleanUrl : undefined,
+          });
+        }
         URL.revokeObjectURL(entry.previewUrl);
         setPendingUploads((prev) => prev.filter((p) => p.id !== entry.id));
         await refreshLibrary();
@@ -383,7 +438,7 @@ export function AssetLibraryModal({
         );
       }
     },
-    [project, refreshLibrary, onSuccess],
+    [project, refreshLibrary, onSuccess, projectOnly],
   );
 
   const startUploads = useCallback(
@@ -391,6 +446,7 @@ export function AssetLibraryModal({
       picks: AssetLibraryUploadPick[],
       folder: AssetFolderKey,
       category: AssetCategory | null,
+      target: 'project' | 'org' = 'project',
     ) => {
       if (!project || picks.length === 0) return;
       const accepted = picks.map(({ file, media }) => ({
@@ -398,6 +454,7 @@ export function AssetLibraryModal({
         entry: {
           id: makeId(),
           fileName: file.name,
+          scope: target,
           previewUrl: URL.createObjectURL(file),
           media,
           category,
@@ -408,7 +465,8 @@ export function AssetLibraryModal({
       setPendingUploads((prev) => [...prev, ...accepted.map((a) => a.entry)]);
       // 把范围切到目标文件夹，并保留本次指定的类目，确保上传进度立刻可见。
       setActiveCategoryKey(category ?? ALL_CATEGORY_KEY);
-      setActiveFolderKey(folder);
+      setScope(target);
+      setActiveFolderKey(target === 'org' && folder === 'other' ? null : folder);
       accepted.forEach(({ entry, file }) => {
         void uploadOne(entry, file);
       });
@@ -429,7 +487,7 @@ export function AssetLibraryModal({
       });
       if (!confirmed) return;
       try {
-        await deleteFreezoneVideoCharacterLibraryItem(project, entry.id);
+        await removeLibraryAsset(project, entry.id);
         await refreshLibrary();
       } catch (err) {
         console.error('[asset-library] delete failed', err);
@@ -466,32 +524,41 @@ export function AssetLibraryModal({
     });
     if (!confirmed) return;
     setIsBulkDeleting(true);
+    setLibraryError(null);
     // 一条失败不能把剩下的也拦住——最常见的是这个 id 已经被别处删掉了，为它把
     // 另外几十项的删除全放弃说不过去。逐条来，记下失败的，成功的照删。
-    const failed: string[] = [];
+    const failed = new Map<string, unknown>();
     let lastError: unknown = null;
     try {
       for (const id of bulkIds) {
         try {
-          await deleteFreezoneVideoCharacterLibraryItem(project, id);
+          await removeLibraryAsset(project, id);
         } catch (err) {
           console.error('[asset-library] bulk delete failed', id, err);
-          failed.push(id);
+          failed.set(id, err);
           lastError = err;
         }
       }
       // 已删掉的那些要从视图里消失，所以失败了照样刷一次。
       const remaining = await refreshLibrary();
-      // 失败的留在选中态里方便重试，但只留后端确认还在的——已经不存在的 id 留着
-      // 只会让下一次「删除所选」重复撞同一个 404，永远删不完。
+      // 组织素材单独分页，不能用当前项目列表或某一页判断它是否仍存在。
       const alive = new Set(remaining.map((entry) => entry.id));
-      setBulkIds(failed.filter((id) => alive.has(id)));
+      const retryIds: string[] = [];
+      for (const [id, error] of failed) {
+        if (id.startsWith('org:')) {
+          if (error instanceof ApiError && [403, 404, 410].includes(error.status)) continue;
+          retryIds.push(id);
+        } else if (alive.has(id)) {
+          retryIds.push(id);
+        }
+      }
+      setBulkIds(retryIds);
       if (lastError) {
         const message =
           lastError instanceof Error ? lastError.message : String(lastError);
         setLibraryError(
           t('canvas.assetLibrary.bulkDeleteFailed', {
-            count: failed.length,
+            count: failed.size,
             detail: message,
           }),
         );
@@ -502,18 +569,26 @@ export function AssetLibraryModal({
   }, [project, bulkIds, isBulkDeleting, refreshLibrary]);
 
   // 调用方（生图/图片编辑节点只要图片）不要的媒介，在任何视图里都不出现。
+  const scopedLibrary = useMemo(() => library.filter(entry =>
+    scope === 'all' || (scope === 'mine' ? entry.raw.mine : (entry.raw.scope ?? 'project') === scope)
+  ), [scope, library]);
+  const canManage = (entry: LibraryItem) => entry.raw.scope === 'org' || entry.id?.startsWith('oss:')
+    ? entry.raw.can_manage === true : catalog?.editable !== false && (!catalog?.organization || catalog.admin);
   const allowedItems = useMemo(
     () =>
       allowedMedia
-        ? library.filter((entry) => allowedMedia.includes(entry.media))
-        : library,
-    [library, allowedMedia],
+        ? scopedLibrary.filter((entry) => allowedMedia.includes(entry.media))
+        : scopedLibrary,
+    [scopedLibrary, allowedMedia],
   );
 
   // 左侧文件夹导航与常驻面板「资产库」tab 共用同一套分法（见 buildAssetFolders）。
   const folders = useMemo(
-    () => buildAssetFolders(allowedItems, t, customFolders),
-    [allowedItems, t, customFolders],
+    () => scope === 'org'
+      ? buildAssetFolders(allowedItems, t, catalog?.folders, catalog?.counts).filter(folder => folder.key !== 'mainline')
+        .map(folder => ({...folder, system: folder.system || !catalog?.admin}))
+      : buildAssetFolders(allowedItems, t, scope === 'project' ? customFolders : [], scope === 'project' ? undefined : catalog?.counts),
+    [allowedItems, t, customFolders, scope, catalog],
   );
   const uploadableFolders = useMemo(
     () => folders.filter((folder) => folder.uploadable),
@@ -553,19 +628,15 @@ export function AssetLibraryModal({
   const handleDeleteFolder = useCallback(
     async (folder: AssetFolder) => {
       if (!project || folder.system) return;
-      // 后端删的是这个 folder 下的所有素材，不看当前弹窗只准显示哪种媒介，所以
-      // 数数要用没过滤的 library。用 folder.items 会少报——只收图片的节点里，一个
-      // 装满视频的文件夹会显示成 0 项，等于一句数据丢失的警告都不给。
-      const doomed = library.filter(
-        (entry) => entry.folder === folder.key,
-      ).length;
+      const moved = scope === 'org' ? catalog?.counts?.[folder.key] ?? 0
+        : library.filter(entry => entry.folder === folder.key).length;
       const confirmed = await confirmDialog({
         title: t('canvas.assetLibrary.deleteFolderTitle'),
         description:
-          doomed > 0
+          moved > 0
             ? t('canvas.assetLibrary.deleteFolderDescriptionWithItems', {
                 name: folder.label,
-                count: doomed,
+                count: moved,
               })
             : t('canvas.assetLibrary.deleteFolderDescription', { name: folder.label }),
         confirmText: t('canvas.assetLibrary.delete'),
@@ -573,17 +644,16 @@ export function AssetLibraryModal({
       });
       if (!confirmed) return;
       try {
-        await deleteFreezoneAssetLibraryFolder(project, folder.key);
+        if (scope === 'org') await orgFolder('DELETE', folder.key);
+        else await deleteFreezoneAssetLibraryFolder(project, folder.key);
       } catch (err) {
         console.error('[asset-library] delete folder failed', err);
         setLibraryError(err instanceof Error ? err.message : String(err));
       }
-      // 删的是「文件夹 + 里面的素材」，两份数据都得重拉；失败也刷，避免视图停在
-      // 一个可能已经被删掉的文件夹上。
       if (activeFolderKey === folder.key) setActiveFolderKey(null);
       await Promise.all([refreshLibrary(), refreshFolders()]);
     },
-    [project, library, activeFolderKey, refreshLibrary, refreshFolders],
+    [catalog, scope, project, library, activeFolderKey, refreshLibrary, refreshFolders],
   );
   // 直接拖文件时，文件夹决定保存位置，类目筛选决定标签。全部资产 + 全部类别时
   // 默认落到「待分类资产」，避免一个没有存放位置的上传入口。
@@ -631,9 +701,14 @@ export function AssetLibraryModal({
         if (allowedMedia && !allowedMedia.includes(media)) return;
         picks.push({ file, media });
       });
+      if (scope === 'org' || catalog?.editable === false) {
+        toast.info(t('canvas.assetLibrary.shared.explicit'));
+        setUploadOpen(true);
+        return;
+      }
       startUploads(picks, dropTarget.folder, dropTarget.category);
     },
-    [dropTarget, allowedMedia, startUploads],
+    [dropTarget, allowedMedia, startUploads, scope, catalog, t],
   );
 
   const visibleItems = useMemo(() => {
@@ -645,14 +720,50 @@ export function AssetLibraryModal({
     const normalizedQuery = assetQuery.trim().toLowerCase();
     if (!normalizedQuery) return categorizedItems;
     return categorizedItems.filter((entry) =>
-      (entry.name || '').toLowerCase().includes(normalizedQuery),
+      [entry.name, entry.raw.uploader].some(value =>
+        typeof value === 'string' && value.toLowerCase().includes(normalizedQuery)),
     );
   }, [activeCategoryKey, activeFolder, allowedItems, assetQuery]);
 
+  // 暂存已选项目，跨页选择仍按确认时的服务端权限导入。
+  const selectedRefs = useRef(new Map<string, LibraryItem>());
+  useEffect(() => { selectedRefs.current.clear(); }, [project, open]);
+  const [remote, setRemote] = useState<Catalog | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [remoteError, setRemoteError] = useState('');
+  const paginated = open && !projectOnly && catalog?.organization && catalog.total != null && scope !== 'project';
+  const mediaFilter = allowedMedia?.join(',') ?? '';
+  const localTotal = visibleItems.length;
+  useEffect(() => {
+    setRemote(null);
+    setRemoteError('');
+    setFetching(false);
+    if (!project || !paginated) return;
+    let current = true;
+    setFetching(true);
+    const timer = window.setTimeout(() => {
+      void fetchCatalog(project, {
+        start: Math.max(0, (page - 1) * pageSize - localTotal), size: pageSize,
+        q: assetQuery.trim(), media: mediaFilter, mine: scope === 'mine',
+        ...(activeFolderKey ? { folder: activeFolderKey } : {}),
+        ...(activeCategoryKey !== ALL_CATEGORY_KEY ? { category: activeCategoryKey } : {}),
+      }).then(data => {
+        if (!current) return;
+        const last = Math.max(1, Math.ceil(((data?.total ?? 0) + localTotal) / pageSize));
+        if (page > last) setPage(last);
+        else setRemote(data);
+      }).catch(err => { if (current) setRemoteError(String(err)); })
+        .finally(() => { if (current) setFetching(false); });
+    }, assetQuery ? 180 : 0);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [project, paginated, catalog, page, pageSize, assetQuery, mediaFilter, scope,
+    activeFolderKey, activeCategoryKey, localTotal]);
+
   const visiblePending = useMemo(() => {
-    const scopedPending = activeFolder
-      ? pendingUploads.filter((entry) => entry.folder === activeFolder.key)
-      : pendingUploads;
+    const scopedPending = pendingUploads.filter(entry =>
+      (scope === 'all' || scope === 'mine' || scope === entry.scope)
+      && (!activeFolder || entry.folder === activeFolder.key)
+    );
     const categorizedPending =
       activeCategoryKey === ALL_CATEGORY_KEY
         ? scopedPending
@@ -662,7 +773,7 @@ export function AssetLibraryModal({
     return categorizedPending.filter((entry) =>
       entry.fileName.toLowerCase().includes(normalizedQuery),
     );
-  }, [activeCategoryKey, activeFolder, assetQuery, pendingUploads]);
+  }, [activeCategoryKey, activeFolder, assetQuery, pendingUploads, scope]);
 
   const isSelected = useCallback(
     (key: string) => selectedKeys.includes(key),
@@ -676,7 +787,8 @@ export function AssetLibraryModal({
   );
 
   const toggleSelect = useCallback(
-    (key: string) => {
+    (key: string, entry: LibraryItem) => {
+      selectedRefs.current.set(key, entry);
       setSelectedKeys((prev) => {
         if (prev.includes(key)) return prev.filter((k) => k !== key);
         // 每种媒介各自独立的选择配额：切筛选时不会被别的媒介占满 maxSelectable
@@ -698,35 +810,45 @@ export function AssetLibraryModal({
     );
   }, []);
 
-  const handleConfirm = useCallback(() => {
+  const handleConfirm = useCallback(async () => {
+    if (!project) return;
     if (selectedKeys.length === 0) {
       onClose();
       return;
     }
     if (onConfirm) {
-      const byKey = new Map(library.map((entry) => [selectionKey(entry), entry]));
+      const byKey = new Map(selectedRefs.current);
+      for (const entry of library) byKey.set(selectionKey(entry), entry);
       const selections: AssetLibrarySelection[] = [];
       for (const key of selectedKeys) {
         const entry = byKey.get(key);
         if (entry && entry.url) {
-          selections.push({ media: entry.media, url: entry.url, name: entry.name });
+          try {
+            const ref = entry.raw.scope === 'org' ? await forProject(project, entry) : entry;
+            selections.push({ media: ref.media, url: ref.url, name: ref.name });
+          } catch (err) {
+            toast.error(String(err));
+            return;
+          }
         }
       }
       onConfirm(selections);
     }
     onClose();
-  }, [library, onClose, onConfirm, selectedKeys, selectionKey]);
+  }, [project, library, onClose, onConfirm, selectedKeys, selectionKey]);
 
   if (typeof document === 'undefined' || !open) return null;
 
   // 分页只作用在当前范围和类目过滤后的资产。上传中的占位卡不参与分页——它们
   // 几秒后就变成正式条目，被翻到后面反而看不到进度。
-  const pagedTotal = visibleItems.length;
+  const pagedTotal = localTotal + (paginated ? remote?.total ?? 0 : 0);
+  const counts = paginated ? remote?.counts ?? catalog?.counts : undefined;
   const pageCount = Math.max(1, Math.ceil(pagedTotal / pageSize));
   // 删素材会让总页数缩水，停在已经不存在的页上就成空白了，这里兜一下。
-  const safePage = Math.min(page, pageCount);
+  const safePage = paginated ? page : Math.min(page, pageCount);
   const pageStart = (safePage - 1) * pageSize;
   const pagedItems = visibleItems.slice(pageStart, pageStart + pageSize);
+  if (paginated) pagedItems.push(...normalizeLibraryList(remote?.items).slice(0, pageSize - pagedItems.length));
   const selectedCount = selectedKeys.length;
   // 配额按媒介算（selectionKey 前缀即 media），所以「选满禁选」也得按条目自己的
   // 媒介判断——文件夹里图片和视频是混着的。
@@ -743,19 +865,16 @@ export function AssetLibraryModal({
       label: t(category.labelKey),
     })),
   ];
-  const activeScopeLabel = activeFolder?.label ?? t('canvas.assetLibrary.allAssets');
-
-  const headerButtonLayout =
-    'inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40';
-  const headerButtonClass = `${headerButtonLayout} border border-[var(--ui-border-soft)] bg-[rgba(var(--bg-rgb)/0.34)] font-medium text-foreground hover:border-[var(--ui-border-strong)] hover:bg-[rgba(var(--surface-rgb)/0.88)]`;
+  const activeScopeLabel = activeFolder?.label ?? (catalog?.organization
+    ? t(`canvas.assetLibrary.shared.${scope}`)
+    : t('voiceDesign.projectAssets'));
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent
         ref={libraryPopupRef}
         className={ASSET_LIBRARY_MODAL_CLASS}
-        overlayClassName="z-[300] bg-black/55 backdrop-blur-sm"
-        showCloseButton={false}
+        overlayClassName="z-[300] bg-black/55"
         aria-label={t('canvas.assetLibrary.title')}
         onClick={(event) => event.stopPropagation()}
         onDragOver={(event) => {
@@ -768,155 +887,50 @@ export function AssetLibraryModal({
         }}
         onDrop={view === 'assets' ? handleDrop : undefined}
       >
-        {/* 标题与高频操作同层：上传和建夹直接暴露，避免为了两个选项再开一层菜单。 */}
-        <div className="flex shrink-0 flex-col items-stretch justify-between gap-3 px-5 pb-3 pt-5 sm:flex-row sm:items-center sm:gap-4">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-foreground">{t('canvas.assetLibrary.title')}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t('canvas.assetLibrary.subtitle')}
-            </p>
-          </div>
-          <div className="ui-scrollbar-hidden flex shrink-0 items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0">
-            {view === 'assets' && <>
+        <DialogHeader className="border-b border-border px-5 py-4">
+          <DialogTitle>{t('canvas.assetLibrary.title')}</DialogTitle>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-1">
+          <aside className="ui-scrollbar flex w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border px-2 py-4 max-sm:w-14 sm:px-3 md:w-52">
             <button
               type="button"
-              onClick={() => void handleSyncFromMainline()}
-              disabled={!project || isSyncing}
-              className={headerButtonClass}
-              title={t('canvas.assetLibrary.resyncTitle')}
-            >
-              {isSyncing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              {t('canvas.assetLibrary.syncMainline')}
-            </button>
-            {mode === 'manage' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkMode((prev) => !prev);
-                  setBulkIds([]);
-                }}
-                className={`${headerButtonClass} ${
-                  bulkMode ? 'bg-white/[0.18] text-text-dark' : ''
-                }`}
-                title={t(
-                  bulkMode
-                    ? 'canvas.assetLibrary.exitBulkDelete'
-                    : 'canvas.assetLibrary.bulkDeleteHint',
-                )}
-              >
-                {t(
-                  bulkMode
-                    ? 'canvas.assetLibrary.exitBulkDelete'
-                    : 'canvas.assetLibrary.bulkDeleteTitle',
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setNewFolderOpen(true)}
-              disabled={!project}
-              className={headerButtonClass}
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-              {t('canvas.assetLibrary.newFolder')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setUploadOpen(true)}
-              disabled={!project}
-              className={`${headerButtonLayout} bg-primary font-semibold text-primary-foreground hover:bg-primary/90`}
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {t('canvas.assetLibrary.uploadAssets')}
-            </button>
-            </>}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t('canvas.assetLibrary.close')}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-[rgba(var(--surface-rgb)/0.88)] hover:text-foreground"
-              title={t('canvas.assetLibrary.close')}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {showRecent && (
-          <div role="tablist" aria-label={t('voiceDesign.libraryViews')} className="flex shrink-0 gap-2 border-b border-border px-5 pb-3">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'assets'}
-              onClick={() => setView('assets')}
-              className={`rounded-md px-3 py-1.5 text-xs ${view === 'assets' ? 'bg-secondary text-primary' : 'text-muted-foreground'}`}
-            >
-              {t('voiceDesign.projectAssets')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'recent'}
-              onClick={() => setView('recent')}
-              className={`rounded-md px-3 py-1.5 text-xs ${view === 'recent' ? 'bg-secondary text-primary' : 'text-muted-foreground'}`}
-            >
-              {t('voiceDesign.recentGenerations')}
-            </button>
-          </div>
-        )}
-        {view === 'recent' && showRecent && project ? (
-          <VoiceDesignHistoryPanel
-            key={project}
-            project={project}
-            selectionDisabled={selectionDisabled}
-            onSelect={onSelectCandidate ? candidate => {
-              onSelectCandidate(candidate);
-              onClose();
-            } : undefined}
-            onSaved={() => {
-              void refreshLibrary();
-              onSuccessRef.current?.();
-            }}
-          />
-        ) : (
-        <div className="flex min-h-0 flex-1 bg-[rgba(var(--bg-rgb)/0.16)]">
-          {/* 位置导航：只表达资产存放范围，不再与人物 / 场景等类目混为同级 Tab。 */}
-          <aside className="ui-scrollbar flex w-52 shrink-0 flex-col overflow-y-auto bg-black/10 p-3">
-            <button
-              type="button"
+              title={t('canvas.assetLibrary.allAssets')}
               onClick={() => {
+                setView('assets');
                 setActiveFolderKey(null);
                 setActiveCategoryKey(ALL_CATEGORY_KEY);
               }}
               aria-label={t('canvas.assetLibrary.allAssets')}
-              aria-pressed={!activeFolder}
-              className={`flex h-9 w-full items-center gap-2 rounded-sm px-2.5 text-left text-xs font-medium transition-colors ${
-                !activeFolder
-                  ? 'bg-secondary text-primary'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              }`}
+              aria-pressed={view === 'assets' && !activeFolder}
+              className={navigationClass}
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-sm bg-current/10">
-                <Folder className="h-3.5 w-3.5" />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{t('canvas.assetLibrary.allAssets')}</span>
-              <span className="text-xs font-normal opacity-70">
-                {allowedItems.length}
-              </span>
+              <LayoutGrid className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate max-sm:hidden">{t('canvas.assetLibrary.allAssets')}</span>
+              <span className="text-xs font-normal tabular-nums opacity-60 max-sm:hidden">{allowedItems.length + Object.values(counts ?? {}).reduce((total, n) => total + n, 0)}</span>
             </button>
-            <div className="mb-1 mt-4 px-2.5 text-xs font-medium text-muted-foreground">
-              {t('canvas.assetLibrary.folders')}
+            {showRecent && (
+              <button
+                type="button"
+                className={navigationClass}
+                title={t('voiceDesign.recentGenerations')}
+                aria-label={t('voiceDesign.recentGenerations')}
+                aria-pressed={view === 'recent'}
+                onClick={() => setView('recent')}
+              >
+                <History className="size-4 shrink-0" />
+                <span className="truncate max-sm:hidden">{t('voiceDesign.recentGenerations')}</span>
+              </button>
+            )}
+            <div className="mt-3 border-t border-border px-3 pt-4 text-xs text-muted-foreground">
+              <span className="max-sm:hidden">{t('canvas.assetLibrary.folders')}</span>
             </div>
             <div className="space-y-1">
               {folders.map((folder) => (
                 <FolderCard
                   key={folder.key}
                   folder={folder}
-                  active={activeFolder?.key === folder.key}
+                  extraCount={counts?.[folder.key] ?? 0}
+                  active={view === 'assets' && activeFolder?.key === folder.key}
                   menuOpen={folderMenuKey === folder.key}
                   onToggleMenu={(trigger) => {
                     if (trigger) folderMenuTriggerRef.current = trigger;
@@ -925,18 +939,28 @@ export function AssetLibraryModal({
                     );
                   }}
                   onOpen={() => {
+                    setView('assets');
                     setActiveFolderKey(folder.key);
                     setActiveCategoryKey(ALL_CATEGORY_KEY);
                   }}
                   onSend={
-                    onSendFolderToCanvas
-                      ? () => {
-                          onSendFolderToCanvas(folder);
+                    onSendFolderToCanvas && !paginated
+                      ? async () => {
+                          if (!project) return;
+                          try {
+                            const items = folder.items.some(entry => entry.raw.scope === 'org')
+                              ? await Promise.all(folder.items.map(entry => forProject(project, entry)))
+                              : folder.items;
+                            onSendFolderToCanvas({ ...folder, items });
+                          } catch (err) {
+                            toast.error(String(err));
+                            return;
+                          }
                           onClose();
                         }
                       : undefined
                   }
-                  onEditCover={() => {
+                  onEditCover={scope === 'org' ? undefined : () => {
                     setFolderMenuKey(null);
                     setCoverFolderKey(folder.key);
                   }}
@@ -953,319 +977,402 @@ export function AssetLibraryModal({
             </div>
           </aside>
 
-          <section className="flex min-w-0 flex-1 flex-col">
-            <div className="shrink-0 px-5 pb-3 pt-4">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-semibold text-foreground">
-                    {activeScopeLabel}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {t('canvas.assetLibrary.itemCount', { count: visibleItems.length })}
-                  </p>
-                </div>
-                {isLoadingLibrary && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-text-muted" />
-                )}
-                <div className="relative ml-auto w-48 shrink-0">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-                    aria-hidden
-                  />
-                  <input
-                    type="search"
-                    value={assetQuery}
-                    onChange={(event) => setAssetQuery(event.target.value)}
-                    aria-label={t('canvas.assetLibrary.searchAssets')}
-                    placeholder={t('canvas.assetLibrary.searchPlaceholder')}
-                    className="h-8 w-full rounded-sm border border-[var(--ui-border-soft)] bg-[rgba(var(--bg-rgb)/0.34)] pl-8 pr-7 text-xs text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus:border-accent focus:shadow-[0_0_0_2px_rgba(var(--accent-rgb),0.12)] [&::-webkit-search-cancel-button]:appearance-none"
-                  />
-                  {assetQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setAssetQuery('')}
-                      aria-label={t('canvas.assetLibrary.clearSearch')}
-                      className="absolute right-2 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div
-                className="ui-scrollbar-hidden flex min-w-0 items-center gap-1 overflow-x-auto"
-                aria-label={t('canvas.assetLibrary.categories')}
-              >
-                {categoryFilters.map((filter) => (
-                  <button
-                    key={filter.key}
-                    type="button"
-                    onClick={() => setActiveCategoryKey(filter.key)}
-                    aria-label={t('canvas.assetLibrary.categoryAria', { label: filter.label })}
-                    aria-pressed={filter.key === activeCategoryKey}
-                    className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
-                      filter.key === activeCategoryKey
-                        ? 'bg-secondary text-primary'
-                        : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                    }`}
-                  >
-                    {filter.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 当前范围内的资产网格 */}
-            <div className="ui-scrollbar relative flex-1 overflow-y-auto px-5 pb-2 [scrollbar-gutter:stable]">
-          {isDragging && dropTarget && (
-            <div className="pointer-events-none absolute inset-x-5 inset-y-0 z-10 flex items-center justify-center rounded-sm border border-dashed border-primary/60 bg-primary/10 text-sm text-foreground">
-              {t('canvas.assetLibrary.dropToUpload', { label: dropTarget.label })}
-            </div>
-          )}
-          {libraryError && (
-            <div className="mb-3 rounded-md bg-red-500/10 px-3 py-2 text-[12px] text-red-400">
-              {t('canvas.assetLibrary.loadFailed', { detail: libraryError })}
-            </div>
-          )}
-          <div
-            className="grid gap-3.5"
-            style={{
-              gridTemplateColumns: 'repeat(auto-fill, minmax(176px, 176px))',
-            }}
-          >
-            {/* In-flight uploads */}
-            {visiblePending.map((p) => (
-              <div
-                key={p.id}
-                className={`group relative aspect-square ${ASSET_LIBRARY_CARD_CLASS}`}
-              >
-                {p.media === 'image' ? (
-                  <img
-                    src={p.previewUrl}
-                    alt=""
-                    className="h-full w-full object-cover opacity-70"
-                    draggable={false}
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-white/[0.03] text-text-muted/50">
-                    {p.media === 'video' ? (
-                      <VideoIcon className="h-8 w-8" />
-                    ) : (
-                      <Music className="h-8 w-8" />
-                    )}
+          {view === 'recent' && showRecent && project ? (
+            <VoiceDesignHistoryPanel
+              key={project}
+              project={project}
+              selectionDisabled={selectionDisabled}
+              onSelect={onSelectCandidate ? candidate => {
+                onSelectCandidate(candidate);
+                onClose();
+              } : undefined}
+              onSaved={() => {
+                void refreshLibrary();
+                onSuccessRef.current?.();
+              }}
+            />
+          ) : (
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+              <div className="shrink-0 p-3 pb-2 sm:p-5 sm:pb-2">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="truncate font-heading text-sm font-medium">{activeScopeLabel}</h3>
+                    <p className="mt-1.5 text-xs text-muted-foreground">{t(scope === 'org' ? 'canvas.assetLibrary.shared.notice' : 'canvas.assetLibrary.subtitle')}</p>
                   </div>
-                )}
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45">
-                  {p.status === 'uploading' ? (
-                    <>
-                      <Loader2 className="h-5 w-5 animate-spin text-white" />
-                      <div className="text-[11px] text-white/90">{t('canvas.assetLibrary.uploading')}</div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-[11px] text-red-300">{t('canvas.assetLibrary.uploadFailed')}</div>
-                      {p.error && (
-                        <div className="px-2 text-[10px] text-red-200/80 line-clamp-2 text-center">
-                          {p.error}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-                {p.status === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() => removePending(p.id)}
-                    className="absolute right-2 bottom-2 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/55 text-white transition-colors hover:bg-black/75"
-                    title={t('canvas.assetLibrary.remove')}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            ))}
-
-            {/* Existing items */}
-            {pagedItems.map((entry, idx) => {
-              const key = selectionKey(entry);
-              const voiceAsset = voiceDesignLibraryAssetSchema.safeParse(entry.raw.voice_design);
-              const pickMode = mode === 'pick';
-              // 批量删除只给本地上传资产显示复选框；主线资产仍保持可查看，不伪装成
-              // 一张“坏掉、点不了”的卡片。
-              const bulkEligible =
-                mode === 'manage' && bulkMode && entry.source === 'upload' && !!entry.id;
-              const selected = pickMode
-                ? isSelected(key)
-                : Boolean(bulkEligible && entry.id && bulkIds.includes(entry.id));
-              const disabledPick =
-                pickMode && !selected && selectedCountOf(entry.media) >= maxSelectable;
-              const openDetails = () => setPreviewEntry(entry);
-              const activateCard = () => {
-                if (pickMode) {
-                  if (!disabledPick) toggleSelect(key);
-                  return;
-                }
-                openDetails();
-              };
-              return (
-                <div
-                  key={entry.id ?? `idx-${idx}`}
-                  className={`group relative aspect-square ${ASSET_LIBRARY_CARD_CLASS} ${
-                    selected
-                      ? bulkMode
-                        ? 'border-red-400/70 ring-1 ring-red-400/45'
-                        : 'border-primary/70 ring-1 ring-primary/45'
-                      : ASSET_LIBRARY_CARD_HOVER_CLASS
-                  } ${disabledPick ? 'cursor-default' : 'cursor-pointer'}`}
-                  onClick={activateCard}
-                  title={pickMode ? undefined : t('canvas.assetLibrary.openDetails')}
-                >
-                  <AssetLibraryItemMedia entry={entry} />
-
-                  {(pickMode || bulkEligible) && (
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (bulkEligible && entry.id) {
-                          toggleBulk(entry.id);
-                        } else if (pickMode && !disabledPick) {
-                          toggleSelect(key);
-                        }
-                      }}
-                      disabled={disabledPick}
-                      title={
-                        bulkEligible
-                          ? t(
-                              selected
-                                ? 'canvas.assetLibrary.deselect'
-                                : 'canvas.assetLibrary.markForDelete',
-                            )
-                          : disabledPick
-                            ? t('canvas.assetLibrary.maxSelectable', {
-                                count: maxSelectable,
-                              })
-                            : t(
-                                selected
-                                  ? 'canvas.assetLibrary.deselect'
-                                  : 'canvas.assetLibrary.select',
-                              )
-                      }
-                      className={`absolute left-2 top-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
-                        selected
-                          ? bulkMode
-                            ? 'border-red-400 bg-red-500 text-white'
-                            : 'border-primary bg-primary text-primary-foreground'
-                          : 'border-white/70 bg-black/35 text-transparent hover:border-white'
-                      } ${disabledPick ? 'cursor-not-allowed opacity-40' : ''}`}
-                    >
-                      <Check className="h-3 w-3" strokeWidth={3} />
-                    </button>
-                  )}
-
-                  {mode === 'manage' && (
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        openDetails();
-                      }}
-                      className={`absolute top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-black/45 text-white/80 transition-colors hover:bg-black/65 hover:text-white ${
-                        bulkEligible ? 'right-2' : 'left-2'
-                      }`}
-                      title={t('canvas.assetLibrary.viewDetails')}
-                      aria-label={t('canvas.assetLibrary.viewDetailsAria', {
-                        name: entry.name || t('canvas.assetLibrary.assetFallbackName'),
-                      })}
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-
-                  {/* Source badge top-right */}
-                  {entry.source !== 'upload' && (
-                    <span className="pointer-events-none absolute right-2 top-2 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white/90">
-                      {t(SOURCE_LABEL_KEYS[entry.source])}
-                    </span>
-                  )}
-
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 py-2 text-xs text-white">
-                    <div className="min-w-0 flex-1 truncate" title={entry.name}>
-                      {entry.name || t('canvas.assetLibrary.unnamed')}
-                    </div>
-                    {onSelectVoiceAsset && voiceAsset.success && (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={selectionDisabled}
-                        className="pointer-events-auto rounded-full"
-                        onClick={event => {
-                          event.stopPropagation();
-                          onSelectVoiceAsset({ ...voiceAsset.data, name: entry.name });
-                        }}
+                  <div className="flex flex-wrap gap-2">
+                    {scope !== 'org' && (
+                      <Button size="sm" variant="outline"
+                        type="button"
+                        onClick={() => void handleSyncFromMainline()}
+                        disabled={!project || isSyncing || catalog?.editable === false}
+                        title={t('canvas.assetLibrary.resyncTitle')}
                       >
-                        {t('voiceDesign.chooseProjectVoice')}
+                        {isSyncing ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="size-3.5" />
+                        )}
+                        {t('canvas.assetLibrary.syncMainline')}
                       </Button>
                     )}
+                    {mode === 'manage' && (
+                      <Button size="sm" variant="outline"
+                        type="button"
+                        onClick={() => {
+                          setBulkMode((prev) => !prev);
+                          setBulkIds([]);
+                        }}
+                        aria-pressed={bulkMode}
+                        className="aria-pressed:bg-muted"
+                        title={t(
+                          bulkMode
+                            ? 'canvas.assetLibrary.exitBulkDelete'
+                            : 'canvas.assetLibrary.bulkDeleteHint',
+                        )}
+                      >
+                        <ListChecks className="size-3.5" />
+                        {t(
+                          bulkMode
+                            ? 'canvas.assetLibrary.exitBulkDelete'
+                            : 'canvas.assetLibrary.bulkDeleteTitle',
+                        )}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline"
+                      type="button"
+                      onClick={() => setNewFolderOpen(true)}
+                      disabled={!project || (scope === 'org' ? !catalog?.admin : scope !== 'project' || catalog?.editable === false)}
+                    >
+                      <FolderPlus className="size-3.5" />
+                      {t('canvas.assetLibrary.newFolder')}
+                    </Button>
+                    <Button size="sm"
+                      type="button"
+                      onClick={() => setUploadOpen(true)}
+                      disabled={!project || isLoadingLibrary || (scope === 'project' && catalog?.editable === false)}
+                    >
+                      <Upload className="size-3.5" />
+                      {catalog?.organization && (scope === 'project' || scope === 'org')
+                        ? t(scope === 'org' ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.shared.uploadProject')
+                        : t('canvas.assetLibrary.uploadAssets')}
+                    </Button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-
-          {!isLoadingLibrary &&
-            visibleItems.length === 0 &&
-            visiblePending.length === 0 &&
-            !libraryError && (
-              <div className="absolute inset-0 flex -translate-y-[56px] flex-col items-center justify-center gap-3 text-center">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                  <Upload className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-foreground">
-                    {t(
-                      assetQuery
-                        ? 'canvas.assetLibrary.emptySearchTitle'
-                        : activeCategoryKey === ALL_CATEGORY_KEY
-                          ? 'canvas.assetLibrary.emptyAllTitle'
-                          : 'canvas.assetLibrary.emptyCategoryTitle',
-                    )}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t(
-                      assetQuery
-                        ? 'canvas.assetLibrary.emptySearchHint'
-                        : activeCategoryKey === ALL_CATEGORY_KEY
-                          ? 'canvas.assetLibrary.emptyAllHint'
-                          : 'canvas.assetLibrary.emptyCategoryHint',
-                    )}
-                  </p>
-                </div>
-                {assetQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => setAssetQuery('')}
-                    className="inline-flex h-8 items-center rounded-full bg-white/[0.08] px-3 text-xs font-medium text-foreground transition-colors hover:bg-white/[0.12]"
-                  >
-                    {t('canvas.assetLibrary.clearSearch')}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setUploadOpen(true)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    {t('canvas.assetLibrary.uploadFirst')}
-                  </button>
+                {catalog?.organization && (
+                  <div className="flex shrink-0 gap-1 overflow-x-auto mt-3">
+                    {(['all', 'project', 'org', 'mine'] as const).map(key => (
+                      <button key={key} type="button" aria-pressed={scope === key}
+                        className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs ${scope === key
+                          ? 'bg-white/[0.09] text-foreground' : 'text-muted-foreground hover:bg-accent'}`}
+                        onClick={() => {
+                          setScope(key);
+                          setActiveFolderKey(null);
+                          setBulkIds([]);
+                          setPage(1);
+                        }}>
+                        {t(`canvas.assetLibrary.shared.${key}`)}
+                      </button>
+                    ))}
+                  </div>
                 )}
+                <div className="mt-4 flex items-center gap-3">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                        type="search"
+                        value={assetQuery}
+                        onChange={(event) => setAssetQuery(event.target.value)}
+                        aria-label={t('canvas.assetLibrary.searchAssets')}
+                        placeholder={t('canvas.assetLibrary.searchPlaceholder')}
+                      className="h-9 rounded-md border-input/80 pl-9 pr-8 focus-visible:border-ring/70 focus-visible:ring-1 focus-visible:ring-ring/30 [&::-webkit-search-cancel-button]:appearance-none"
+                    />
+                    {assetQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setAssetQuery('')}
+                        aria-label={t('canvas.assetLibrary.clearSearch')}
+                        className="absolute right-2 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  {(isLoadingLibrary || fetching) && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-text-muted" />
+                  )}
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {t('canvas.assetLibrary.itemCount', { count: pagedTotal })}
+                  </span>
+                </div>
+                <div
+                  className="ui-scrollbar-hidden mt-3 flex min-w-0 items-center gap-1 overflow-x-auto rounded-md border border-border/70 p-1"
+                  aria-label={t('canvas.assetLibrary.categories')}
+                >
+                  {categoryFilters.map((filter) => (
+                    <button
+                      key={filter.key}
+                      type="button"
+                      onClick={() => setActiveCategoryKey(filter.key)}
+                      aria-label={t('canvas.assetLibrary.categoryAria', { label: filter.label })}
+                      aria-pressed={filter.key === activeCategoryKey}
+                      className={`shrink-0 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors ${
+                        filter.key === activeCategoryKey
+                          ? 'bg-white/[0.09] text-foreground'
+                          : 'text-muted-foreground hover:bg-white/[0.05] hover:text-foreground'
+                      }`}
+                    >
+                      {filter.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
-            </div>
 
-            {/* Footer */}
-            <div className="flex shrink-0 items-center justify-end gap-3 px-5 pb-3 pt-2">
-          {bulkMode ? (
+              {/* 当前范围内的资产网格 */}
+              <div className="ui-scrollbar relative min-h-44 flex-1 overflow-y-auto px-3 pb-4 sm:px-5">
+                {isDragging && dropTarget && (
+                  <div className="pointer-events-none absolute inset-x-5 inset-y-0 z-10 flex items-center justify-center rounded-sm border border-dashed border-primary/60 bg-primary/10 text-sm text-foreground">
+                    {t('canvas.assetLibrary.dropToUpload', { label: dropTarget.label })}
+                  </div>
+                )}
+                {remoteError && <p role="alert" className="text-sm text-destructive">{remoteError}</p>}
+                {libraryError && (
+                  <div className="mb-3 rounded-md bg-red-500/10 px-3 py-2 text-[12px] text-red-400">
+                    {t('canvas.assetLibrary.loadFailed', { detail: libraryError })}
+                  </div>
+                )}
+                <div
+                  className="grid gap-3.5"
+                  style={{
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 154px), 1fr))',
+                  }}
+                >
+                  {/* In-flight uploads */}
+                  {visiblePending.map((p) => (
+                    <div
+                      key={p.id}
+                      className={`group relative aspect-square ${ASSET_LIBRARY_CARD_CLASS}`}
+                    >
+                      {p.media === 'image' ? (
+                        <img
+                          src={p.previewUrl}
+                          alt=""
+                          className="h-full w-full object-cover opacity-70"
+                          draggable={false}
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-white/[0.03] text-text-muted/50">
+                          {p.media === 'video' ? (
+                            <VideoIcon className="h-8 w-8" />
+                          ) : (
+                            <Music className="h-8 w-8" />
+                          )}
+                        </div>
+                      )}
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45">
+                        {p.status === 'uploading' ? (
+                          <>
+                            <Loader2 className="h-5 w-5 animate-spin text-white" />
+                            <div className="text-[11px] text-white/90">{t('canvas.assetLibrary.uploading')}</div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-[11px] text-red-300">{t('canvas.assetLibrary.uploadFailed')}</div>
+                            {p.error && (
+                              <div className="px-2 text-[10px] text-red-200/80 line-clamp-2 text-center">
+                                {p.error}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                      {p.status === 'failed' && (
+                        <button
+                          type="button"
+                          onClick={() => removePending(p.id)}
+                          className="absolute right-2 bottom-2 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/55 text-white transition-colors hover:bg-black/75"
+                          title={t('canvas.assetLibrary.remove')}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+
+                  {/* Existing items */}
+                  {pagedItems.map((entry, idx) => {
+                    const key = selectionKey(entry);
+                    const voiceAsset = voiceDesignLibraryAssetSchema.safeParse(entry.raw.voice_design);
+                    const pickMode = mode === 'pick';
+                    // 批量删除只给本地上传资产显示复选框；主线资产仍保持可查看，不伪装成
+                    // 一张“坏掉、点不了”的卡片。
+                    const bulkEligible =
+                      mode === 'manage' && bulkMode && canManage(entry) && entry.source === 'upload' && !!entry.id;
+                    const selected = pickMode
+                      ? isSelected(key)
+                      : Boolean(bulkEligible && entry.id && bulkIds.includes(entry.id));
+                    const disabledPick =
+                      pickMode && !selected && selectedCountOf(entry.media) >= maxSelectable;
+                    const openDetails = () => setPreviewEntry(entry);
+                    const activateCard = () => {
+                      if (pickMode) {
+                        if (!disabledPick) toggleSelect(key, entry);
+                        return;
+                      }
+                      openDetails();
+                    };
+                    return (
+                      <div
+                        key={entry.id ?? `idx-${idx}`}
+                        className={`group relative aspect-square ${ASSET_LIBRARY_CARD_CLASS} ${
+                          selected
+                            ? bulkMode
+                              ? 'border-red-400/70 ring-1 ring-red-400/45'
+                              : 'border-primary/70 ring-1 ring-primary/45'
+                            : ASSET_LIBRARY_CARD_HOVER_CLASS
+                        } ${disabledPick ? 'cursor-default' : 'cursor-pointer'}`}
+                        onClick={activateCard}
+                        title={pickMode ? undefined : t('canvas.assetLibrary.openDetails')}
+                      >
+                        <AssetLibraryItemMedia entry={entry} />
+
+                        {(pickMode || bulkEligible) && (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (bulkEligible && entry.id) {
+                                toggleBulk(entry.id);
+                              } else if (pickMode && !disabledPick) {
+                                toggleSelect(key, entry);
+                              }
+                            }}
+                            disabled={disabledPick}
+                            title={
+                              bulkEligible
+                                ? t(
+                                    selected
+                                      ? 'canvas.assetLibrary.deselect'
+                                      : 'canvas.assetLibrary.markForDelete',
+                                  )
+                                : disabledPick
+                                  ? t('canvas.assetLibrary.maxSelectable', {
+                                      count: maxSelectable,
+                                    })
+                                  : t(
+                                      selected
+                                        ? 'canvas.assetLibrary.deselect'
+                                        : 'canvas.assetLibrary.select',
+                                    )
+                            }
+                            className={`absolute left-2 top-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
+                              selected
+                                ? bulkMode
+                                  ? 'border-red-400 bg-red-500 text-white'
+                                  : 'border-primary bg-primary text-primary-foreground'
+                                : 'border-white/70 bg-black/35 text-transparent hover:border-white'
+                            } ${disabledPick ? 'cursor-not-allowed opacity-40' : ''}`}
+                          >
+                            <Check className="h-3 w-3" strokeWidth={3} />
+                          </button>
+                        )}
+
+                        {mode === 'manage' && (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openDetails();
+                            }}
+                            className={`absolute top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-black/45 text-white/80 transition-colors hover:bg-black/65 hover:text-white ${
+                              bulkEligible ? 'right-2' : 'left-2'
+                            }`}
+                            title={t('canvas.assetLibrary.viewDetails')}
+                            aria-label={t('canvas.assetLibrary.viewDetailsAria', {
+                              name: entry.name || t('canvas.assetLibrary.assetFallbackName'),
+                            })}
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+
+                        {/* Source badge top-right */}
+                        {entry.source !== 'upload' && (
+                          <span className="pointer-events-none absolute right-2 top-2 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white/90">
+                            {t(SOURCE_LABEL_KEYS[entry.source])}
+                          </span>
+                        )}
+
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 py-2 text-xs text-white">
+                          <div className="min-w-0 flex-1 truncate" title={entry.name}>
+                            {entry.name || t('canvas.assetLibrary.unnamed')}
+                          </div>
+                          {entry.raw.scope === 'org' && (
+                            <span className="max-w-[55%] truncate rounded bg-black/60 px-1.5 py-0.5 text-[10px]">
+                              {t('canvas.assetLibrary.shared.org')} · {String(entry.raw.uploader ?? '')}
+                            </span>
+                          )}
+                          {onSelectVoiceAsset && voiceAsset.success && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={selectionDisabled}
+                              className="pointer-events-auto rounded-full"
+                              onClick={event => {
+                                event.stopPropagation();
+                                onSelectVoiceAsset({ ...voiceAsset.data, name: entry.name });
+                              }}
+                            >
+                              {t('voiceDesign.chooseProjectVoice')}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {!isLoadingLibrary &&
+                  !fetching && !remoteError && pagedTotal === 0 &&
+                  visiblePending.length === 0 &&
+                  !libraryError && (
+                    <div className="absolute inset-x-3 bottom-4 top-0 flex flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border/70 bg-white/[0.015] px-3 text-center sm:inset-x-5">
+                      {assetQuery ? <Search className="size-7 text-muted-foreground" /> : (
+                        <Images className="size-8 text-muted-foreground" strokeWidth={1.5} />
+                      )}
+                      <div>
+                        <p className="text-sm font-medium text-foreground">
+                          {t(
+                            assetQuery
+                              ? 'canvas.assetLibrary.emptySearchTitle'
+                              : activeCategoryKey === ALL_CATEGORY_KEY
+                                ? 'canvas.assetLibrary.emptyAllTitle'
+                                : 'canvas.assetLibrary.emptyCategoryTitle',
+                          )}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {t(
+                            assetQuery
+                              ? 'canvas.assetLibrary.emptySearchHint'
+                              : activeCategoryKey === ALL_CATEGORY_KEY
+                                ? scope === 'org' ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.emptyAllHint'
+                                : 'canvas.assetLibrary.emptyCategoryHint',
+                          )}
+                        </p>
+                      </div>
+                      {assetQuery && (
+                        <Button size="sm" variant="outline" onClick={() => setAssetQuery('')}>
+                          {t('canvas.assetLibrary.clearSearch')}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+          {view === 'assets' && bulkMode ? (
             <>
               <span className="mr-auto text-xs text-text-muted/85">
                 {t('canvas.assetLibrary.bulkSelected', { count: bulkIds.length })}
@@ -1295,19 +1402,19 @@ export function AssetLibraryModal({
             </>
           ) : (
             <>
-              <AssetLibraryPagination
-                page={safePage}
-                pageCount={pageCount}
-                pageSize={pageSize}
-                onPageChange={setPage}
-                onPageSizeChange={setPageSize}
-              />
-              {/* 「确定」只在挑素材给节点用时才有意义；侧栏点开的资产管理态没有
-                  接收方，那儿的底部就只剩分页。 */}
-              {mode === 'pick' && onConfirm && (
+              {view === 'assets' && pagedTotal > ASSET_LIBRARY_PAGE_SIZES[0] && (
+                <AssetLibraryPagination
+                  page={safePage}
+                  pageCount={pageCount}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                />
+              )}
+              <Button variant="outline" size="sm" onClick={onClose}>{t('settings.close')}</Button>
+              {view === 'assets' && mode === 'pick' && onConfirm && (
                 <Button
                   size="sm"
-                  className="bg-white px-4 text-[#15161b] hover:bg-white/90"
                   disabled={!hasSelection}
                   onClick={handleConfirm}
                 >
@@ -1316,27 +1423,54 @@ export function AssetLibraryModal({
               )}
             </>
           )}
-            </div>
-          </section>
         </div>
-        )}
 
       {previewEntry && (
         <AssetLibraryPreviewDialog
           entry={previewEntry}
+          onRename={previewEntry.raw.scope === 'org' && canManage(previewEntry)
+            ? () => { setRenameOrg(previewEntry); setPreviewEntry(null); } : undefined}
+          onShare={catalog?.organization && previewEntry.id && (previewEntry.raw.scope === 'org'
+            ? catalog.editable : previewEntry.raw.can_publish === true) ? async () => {
+            if (!project || !previewEntry.id) return;
+            const shared = previewEntry.raw.scope === 'org';
+            if (!shared && !await confirmDialog({
+              title: t('canvas.assetLibrary.shared.publish'),
+              description: t('canvas.assetLibrary.shared.notice'),
+              confirmText: t('canvas.assetLibrary.shared.publish'),
+            })) return;
+            try {
+              if (shared) await forProject(project, previewEntry);
+              else await publishAsset(project, previewEntry.id);
+              setPreviewEntry(null);
+              setScope(shared ? 'project' : 'org');
+              setActiveFolderKey(null);
+              setActiveCategoryKey(ALL_CATEGORY_KEY);
+              setAssetQuery('');
+              await refreshLibrary();
+              onSuccess?.();
+            } catch (err) { toast.error(String(err)); }
+          } : undefined}
           onClose={() => setPreviewEntry(null)}
           onDownload={() => void handleDownloadEntry(previewEntry)}
           onSend={
             onSendItemToCanvas
-              ? () => {
-                  onSendItemToCanvas(previewEntry);
+              ? async () => {
+                  if (!project) return;
+                  try {
+                    onSendItemToCanvas(previewEntry.raw.scope === 'org'
+                      ? await forProject(project, previewEntry) : previewEntry);
+                  } catch (err) {
+                    toast.error(String(err));
+                    return;
+                  }
                   setPreviewEntry(null);
                   onClose();
                 }
               : undefined
           }
           onDelete={
-            previewEntry.source === 'upload' && previewEntry.id
+            canManage(previewEntry) && previewEntry.source === 'upload' && previewEntry.id
               ? () => {
                   const entry = previewEntry;
                   setPreviewEntry(null);
@@ -1359,7 +1493,24 @@ export function AssetLibraryModal({
         }}
       />
 
+      <AssetLibraryNewFolderDialog
+        open={!!renameOrg}
+        mode="rename"
+        maxLength={60}
+        initialName={renameOrg?.name}
+        title={t('canvas.assetLibrary.rename')}
+        fieldLabel={t('canvas.assetLibrary.shared.name')}
+        onClose={() => setRenameOrg(null)}
+        onSubmit={async name => {
+          if (!project || !renameOrg?.id) return;
+          await renameOrgAsset(project, renameOrg.id, name);
+          await refreshLibrary();
+        }}
+      />
       <AssetLibraryUploadDialog
+        organization={catalog?.organization}
+        orgOnly={catalog?.editable === false || scope === 'org'}
+        orgFolder={scope === 'org' ? catalog?.folders?.find(f => f.id === activeFolderKey)?.id : undefined}
         open={uploadOpen}
         folders={uploadableFolders}
         defaultFolderKey={activeFolder?.uploadable ? activeFolder.key : null}
@@ -1379,9 +1530,10 @@ export function AssetLibraryModal({
         onClose={() => setRenameFolderKey(null)}
         onSubmit={async (name) => {
           if (!renameFolder || !project) return;
-          await updateFreezoneAssetLibraryFolder(project, renameFolder.key, {
-            name,
-          });
+          if (scope === 'org') {
+            await orgFolder('PATCH', renameFolder.key, name);
+            await refreshLibrary();
+          } else await updateFreezoneAssetLibraryFolder(project, renameFolder.key, { name });
           setRenameFolderKey(null);
           await refreshFolders();
         }}
@@ -1409,6 +1561,7 @@ export function AssetLibraryModal({
 /** 左侧文件夹导航项：位置入口、数量与文件夹操作保持在同一行。 */
 function FolderCard({
   folder,
+  extraCount,
   active,
   menuOpen,
   onToggleMenu,
@@ -1419,13 +1572,14 @@ function FolderCard({
   onDelete,
 }: {
   folder: AssetFolder;
+  extraCount: number;
   active: boolean;
   menuOpen: boolean;
   onToggleMenu: (trigger?: HTMLButtonElement) => void;
   onOpen: () => void;
   /** 不传表示当前场景没有画布可发（如节点里打开的选素材弹窗）。 */
   onSend?: () => void;
-  onEditCover: () => void;
+  onEditCover?: () => void;
   onRename: () => void;
   onDelete: () => void;
 }) {
@@ -1439,16 +1593,13 @@ function FolderCard({
         onClick={onOpen}
         aria-label={t('canvas.assetLibrary.folderAria', { label: folder.label })}
         aria-pressed={active}
-        className={`flex min-h-10 w-full items-center gap-2 rounded-sm px-2 py-1.5 pr-14 text-left transition-colors ${
-          active
-            ? 'bg-secondary text-primary'
-            : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-        }`}
+        title={folder.label}
+        className={`${navigationClass} w-full py-1.5 sm:group-hover:pr-14 sm:group-focus-within:pr-14`}
       >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-black/15">
+        <span className="flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-sm">
           {cover ? (
             <img
-              src={resolveImageDisplayUrl(cover)}
+              src={withMediaVariant(resolveImageDisplayUrl(cover), 'thumb')}
               alt=""
               className="h-full w-full object-cover"
               draggable={false}
@@ -1457,9 +1608,9 @@ function FolderCard({
             <Folder className="h-4 w-4" />
           )}
         </span>
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 max-sm:hidden">
           <span
-            className="block truncate text-xs font-medium"
+            className="block truncate text-sm font-medium"
             title={folder.label}
           >
             {folder.label}
@@ -1470,8 +1621,8 @@ function FolderCard({
             </span>
           )}
         </span>
-        <span className="text-xs font-normal opacity-60">
-          {folder.items.length}
+        <span className="text-xs font-normal tabular-nums opacity-60 group-focus-within:hidden group-hover:hidden max-sm:hidden">
+          {folder.items.length + extraCount}
         </span>
       </button>
 
@@ -1507,13 +1658,13 @@ function FolderCard({
               <>
                 <div className="fixed inset-0 z-10" onClick={() => onToggleMenu()} />
                 <div className="absolute right-0 top-8 z-20 w-28 overflow-hidden rounded-sm border border-border bg-popover py-1 text-popover-foreground shadow-[0_12px_28px_rgba(0,0,0,0.45)]">
-                  <button
+                  {onEditCover && <button
                     type="button"
                     onClick={onEditCover}
                     className="block w-full px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                   >
                     {t('canvas.assetLibrary.changeCover')}
-                  </button>
+                  </button>}
                   <button
                     type="button"
                     onClick={onRename}

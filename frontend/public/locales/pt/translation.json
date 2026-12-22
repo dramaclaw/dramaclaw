@@ -5149,6 +5149,24 @@
       "paste": "Colar"
     },
     "assetLibrary": {
+      "shared": {
+        "uploadOrg": "Carregar na organização",
+        "uploadProject": "Carregar no projeto",
+        "withdrawn": "Retirados",
+        "withdraw": "Retirar",
+        "restore": "Restaurar partilha",
+        "restore_original": "Restaurar original",
+        "all": "Tudo",
+        "project": "Projeto atual",
+        "org": "Organização",
+        "mine": "Meus envios",
+        "publish": "Compartilhar com a organização",
+        "import": "Importar para o projeto",
+        "notice": "Todos na organização podem ver e usar este recurso.",
+        "explicit": "Confirme o compartilhamento na janela de envio.",
+        "name": "Nome do recurso",
+        "manage": "Gerenciar recursos"
+      },
       "title": "Biblioteca de recursos",
       "resyncTitle": "Sincroniza as personagens, os cenários e os adereços mais recentes da linha principal com a biblioteca de recursos.",
       "close": "Fechar",
@@ -5177,7 +5195,7 @@
       "bulkDeleteDescription": "Eliminar os {{count}} recursos selecionados? Esta ação não pode ser anulada.",
       "bulkDeleteFailed": "Não foi possível eliminar {{count}} item(ns): {{detail}}",
       "deleteFolderTitle": "Eliminar pasta",
-      "deleteFolderDescriptionWithItems": "Eliminar a pasta «{{name}}»? Os {{count}} recursos nela contidos também serão eliminados. Esta ação não pode ser anulada.",
+      "deleteFolderDescriptionWithItems": "Eliminar «{{name}}»? Os {{count}} recursos serão movidos para Sem categoria.",
       "deleteFolderDescription": "Eliminar a pasta «{{name}}»?",
       "uncategorized": "Sem categoria",
       "allCategories": "Todas as categorias",
