@@ -218,7 +218,8 @@ def _maybe_thumbnail_response(
     return response
 
 
-async def _resolve_project_file(resolved: ProjectResolution, file_path: str) -> Path | RedirectResponse:
+def _resolve_project_file(resolved: ProjectResolution, file_path: str) -> Path | RedirectResponse:
+    """Resolve local or library media synchronously. Call from a worker thread."""
     from novelvideo.freezone.library_files import resolve_library_file
 
     project_dir = resolved.project_dir
@@ -229,7 +230,7 @@ async def _resolve_project_file(resolved: ProjectResolution, file_path: str) -> 
     if not requested.is_relative_to(project_dir.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    url = await run_in_threadpool(resolve_library_file, project_dir, requested, redirect=True)
+    url = resolve_library_file(project_dir, requested, redirect=True)
     if isinstance(url, str):
         return RedirectResponse(url, status_code=302, headers={"Cache-Control": "private, no-store"})
     if not requested.exists() or not requested.is_file():
@@ -290,7 +291,7 @@ async def download_file(
     自动防止目录遍历攻击。
     """
     resolved = await resolve_project_scope(project, user, required_role="viewer")
-    requested = await _resolve_project_file(resolved, file_path)
+    requested = await run_in_threadpool(_resolve_project_file, resolved, file_path)
     if isinstance(requested, RedirectResponse):
         return requested
 
@@ -314,7 +315,7 @@ async def preview_file(
     未知值等同于没传，回落原图。
     """
     resolved = await resolve_project_scope(project, user, required_role="viewer", media_read=True)
-    requested = await _resolve_project_file(resolved, file_path)
+    requested = await run_in_threadpool(_resolve_project_file, resolved, file_path)
     if isinstance(requested, RedirectResponse):
         return requested
     thumbnail = await run_in_threadpool(
@@ -334,7 +335,7 @@ async def preview_project_media_file(
 ):
     """Serve a project media file for non-/api routes such as /static/projects."""
     resolved = await resolve_project_scope(project, user, required_role="viewer", media_read=True)
-    requested = await _resolve_project_file(resolved, file_path)
+    requested = await run_in_threadpool(_resolve_project_file, resolved, file_path)
     if isinstance(requested, RedirectResponse):
         return requested
     thumbnail = await run_in_threadpool(

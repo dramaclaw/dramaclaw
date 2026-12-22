@@ -153,6 +153,19 @@ def test_opt_in_signs_stored_node_and_reference_without_changing_other_fields(co
     )
 
 
+def test_library_reference_uses_signed_redirect_and_checks_media_type(context, monkeypatch):
+    from novelvideo.freezone import library_files
+
+    url = "/api/v1/projects/proj/media/freezone/_oss/asset/0.png"
+    context.nodes[:] = [node(url), node(url, media_type="video")]
+    resolver = Mock(return_value=SIGNED_SOURCE)
+    monkeypatch.setattr(library_files, "_resolver", resolver)
+
+    result = context.request(True).json()["data"]["responses"][0]["data"]["nodes"]
+    assert result == [node(url, image_url=SIGNED_SOURCE), node(url, media_type="video")]
+    context.signer.assert_not_called()
+
+
 @pytest.mark.parametrize("error", [None, RuntimeError("signing failed")], ids=["unavailable", "error"])
 def test_signer_failure_preserves_response(context, error):
     context.signer.side_effect = error

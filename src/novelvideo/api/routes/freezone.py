@@ -16193,6 +16193,9 @@ async def _add_canvas_image_urls(data: dict, project: str, user: dict) -> None:
 
     def sign_media(rel: str, suffixes: set[str] | frozenset[str]) -> str | None:
         requested = files._resolve_project_file(resolved, rel)
+        if isinstance(requested, files.RedirectResponse):
+            # Library URLs are already signed. Keep the media-type check on the project path.
+            return requested.headers["location"] if Path(rel).suffix.lower() in suffixes else None
         if requested.suffix.lower() not in suffixes:
             return None
         return oss_client.maybe_presign_static(requested, requested.stat().st_mtime_ns)
