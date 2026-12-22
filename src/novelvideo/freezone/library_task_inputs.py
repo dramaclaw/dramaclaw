@@ -133,7 +133,7 @@ def prepare_library_inputs(payload: dict, ctx) -> dict:
 
 
 @contextmanager
-def materialize_library_inputs(envelope: dict, root: Path):
+def materialize_library_inputs(envelope: dict, ctx):
     """Keep all inputs leased through completion, including nested async model calls."""
     with library_request_scope():
         payload = envelope.get("payload") or {}
@@ -147,7 +147,7 @@ def materialize_library_inputs(envelope: dict, root: Path):
         if not manifest or len(manifest) != len(set(manifest)):
             raise ValueError("Invalid library input manifest")
         slots = {name: (holder, key) for name, holder, key in _slots(payload)}
-        root = Path(root).resolve()
+        root = Path(ctx.output_dir).resolve()
         materialized: dict[str, str] = {}
         for name in manifest:
             if name not in slots:

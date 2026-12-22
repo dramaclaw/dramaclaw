@@ -363,6 +363,6 @@ async def test_vectorize_uses_the_project_library_mapping_in_each_process_scope(
 
     monkeypatch.setattr(image_outputs, "vectorize_image", vectorize)
     monkeypatch.setattr("novelvideo.api.deps.make_static_url_for_context", lambda *a, **kw: "/result.svg")
-    with inputs.materialize_library_inputs({"payload": delivery}, project) as envelope:
+    with inputs.materialize_library_inputs({"payload": delivery}, ctx) as envelope:
         await _run_image_output(envelope, ctx, vectorize=True)
     assert used == [(worker_file, b"image")]

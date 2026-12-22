@@ -1133,7 +1133,6 @@ def test_run_project_task_core_confirms_delivered_result_when_task_state_write_f
 
 def test_text_generation_settlement_uses_actual_delivered_output_chars(monkeypatch):
     from novelvideo.task_backend import run_core
-    from novelvideo.task_backend.registry import register_project_task_runner
 
     settlements: list[tuple[str, dict]] = []
 
@@ -1176,7 +1175,7 @@ def test_text_generation_settlement_uses_actual_delivered_output_chars(monkeypat
         run_core, "_set_project_task_metrics_context", lambda *_args, **_kwargs: None
     )
     monkeypatch.setattr(run_core, "_clear_project_task_metrics_context", lambda: None)
-    register_project_task_runner("freezone_text_generate", fake_runner)
+    monkeypatch.setattr(run_core, "get_project_task_runner", lambda _task_type: fake_runner)
 
     result = run_core.run_project_task_core_sync(
         _verified_delivery(

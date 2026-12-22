@@ -1121,7 +1121,7 @@ def run_project_task_core_sync(
                 from novelvideo.freezone.library_task_inputs import materialize_library_inputs
 
                 with model_gateway_scope_for_runner(envelope), materialize_library_inputs(
-                    envelope, ctx.output_dir
+                    envelope, ctx
                 ) as worker_envelope:
                     result = runner(worker_envelope, ctx)
                 if task_type == "freezone_text_generate" and isinstance(result, dict):
