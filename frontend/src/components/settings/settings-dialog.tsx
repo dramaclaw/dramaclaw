@@ -114,7 +114,7 @@ import {
   type MediaModelCatalogType,
   type MediaModelType,
 } from "@/lib/media-model-catalog-types";
-import { OrganizationLibrary } from "./organization-library";
+import { SharedAssetLibrary } from "./shared-asset-library";
 import { getOrgMe } from "@/lib/queries/org";
 import { isCeRuntime, libraryOssEnabled } from "@/lib/runtime-config";
 import { AvatarUploadForm } from "@/components/account/avatar-upload-form";
@@ -337,7 +337,7 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
               </ScrollArea>
             </div>
           ) : libraryAdmin && page === "org-library" ? (
-            <OrganizationLibrary />
+            <SharedAssetLibrary />
           ) : !ceRuntime && page === "agent-keys" ? (
             <div className="min-w-0 flex-1">
               <ScrollArea className="h-full [&_[data-slot=scroll-area-scrollbar]]:!w-1 [&_[data-slot=scroll-area-scrollbar]]:!border-l-0 [&_[data-slot=scroll-area-scrollbar]]:!p-0">

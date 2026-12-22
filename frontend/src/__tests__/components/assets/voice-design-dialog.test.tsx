@@ -1305,7 +1305,7 @@ it("opens the shared full history and applies the sixth preview using its origin
   expect(await screen.findByRole("button", { name: "选择试听：历史声音 1" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "选择试听：历史声音 6" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看全部" }));
-  expect(await screen.findByRole("tab", { name: "最近生成" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("button", { name: "最近生成" })).toHaveAttribute("aria-pressed", "true");
   await screen.findByText("历史声音 6");
   fireEvent.click(screen.getAllByRole("button", { name: "选择此试听" })[5]!);
   await waitFor(() => expect(screen.getByLabelText("音色描述")).toHaveValue("历史声音 6"));

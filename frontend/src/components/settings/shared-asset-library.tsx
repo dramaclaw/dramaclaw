@@ -10,7 +10,7 @@ import { confirmDialog } from "@/components/confirm-dialog-host";
 
 type Asset = { id: string; name: string; uploader: string | null; deleted: boolean };
 
-export function OrganizationLibrary() {
+export function SharedAssetLibrary() {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const [q, setQuery] = useState("");
