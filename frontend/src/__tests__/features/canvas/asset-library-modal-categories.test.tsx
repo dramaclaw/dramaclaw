@@ -42,6 +42,8 @@ vi.mock("@/api/ops", async (importOriginal) => ({
     deleteFreezoneAssetLibraryFolder(...args),
 }));
 
+import * as libraryApi from "@/api/library";
+import { ApiError } from "@/features/canvas/domain/backendErrors";
 import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
 import { ConfirmDialogHost } from "@/components/confirm-dialog-host";
 import { normalizeLibraryList } from "@/features/canvas/ui/assetLibraryItems";
@@ -848,6 +850,45 @@ describe("AssetLibraryModal 批量操作", () => {
         "up-1",
       ),
     );
+  });
+
+  it("分页组织素材部分删除失败后只重试暂时失败的素材", async () => {
+    const items = [1, 2].map(index => ({
+      id: "org:" + index, scope: "org", source: "upload", can_manage: true,
+      name: "共享图片" + index, image_urls: ["/org/" + index],
+    }));
+    const catalog = (rows: typeof items) => ({
+      organization: true, editable: true, mine: [], total: rows.length, items: rows,
+    });
+    const remove = vi.spyOn(libraryApi, "removeLibraryAsset")
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new ApiError("Service unavailable", 503))
+      .mockResolvedValueOnce(undefined);
+    try {
+      fetchCatalog.mockResolvedValue(catalog(items));
+      renderModal();
+      await screen.findByText("共享图片2");
+      fireEvent.click(screen.getByRole("button", { name: "批量删除" }));
+      for (const button of screen.getAllByRole("button", { name: "选中待删除" })) {
+        fireEvent.click(button);
+      }
+      fetchCatalog.mockResolvedValue(catalog(items.slice(1)));
+      fireEvent.click(screen.getByRole("button", { name: "删除所选" }));
+      await acceptDeleteConfirm();
+      await waitFor(() => expect(screen.queryByText("共享图片1")).toBeNull());
+      await screen.findByText("共享图片2");
+      const retry = screen.getByRole("button", { name: "删除所选" });
+      expect(retry).toBeEnabled();
+      fetchCatalog.mockResolvedValue(catalog([]));
+      fireEvent.click(retry);
+      await acceptDeleteConfirm();
+      await waitFor(() => expect(remove).toHaveBeenCalledTimes(3));
+      expect(remove.mock.calls.map(([, id]) => id)).toEqual(["org:1", "org:2", "org:2"]);
+      await waitFor(() => expect(screen.queryByText(/Service unavailable/)).toBeNull());
+    } finally {
+      remove.mockRestore();
+      fetchCatalog.mockResolvedValue(null);
+    }
   });
 
   it("批量删除里有一条失败，剩下的照删", async () => {

@@ -511,6 +511,29 @@ async def test_copy_route_reports_per_source_failures_without_failing_the_batch(
     assert [p.read_bytes() for p in uploads] == [b"ok"]
 
 
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [(403, "forbidden"), (404, "not_found"), (409, "unavailable"), (503, "unavailable")],
+)
+async def test_copy_route_classifies_library_reference_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, reason: str
+) -> None:
+    source = _ctx(tmp_path, "proj_src", owner="alice", name="src", role="viewer")
+    target = _ctx(tmp_path, "proj_dst", owner="bob", name="dst", role="editor")
+    _patch_projects(monkeypatch, {"proj_src": source, "proj_dst": target})
+    url = "/static/projects/proj_src/freezone/_oss/version/0.png"
+
+    async def fail_copy(source_ctx, target_ctx, rel):
+        raise HTTPException(status)
+
+    monkeypatch.setattr("novelvideo.freezone.library_files.copy_library_reference", fail_copy)
+    result = await freezone_routes.freezone_copy_assets_from_project(
+        project="proj_dst", body=FreezoneAssetCopyRequest(sources=[url]), user=USER
+    )
+    assert result["data"]["mapping"] == {}
+    assert result["data"]["failed"] == [{"source": url, "reason": reason}]
+
+
 async def test_copy_route_isolates_preparation_failures_to_the_single_asset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

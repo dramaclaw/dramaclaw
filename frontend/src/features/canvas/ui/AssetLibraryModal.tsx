@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { libraryOssEnabled } from '@/lib/runtime-config';
+import { ApiError } from '@/features/canvas/domain/backendErrors';
 import {
   fetchCatalog, orgFolder, forProject, publishAsset, removeLibraryAsset, renameOrgAsset, uploadLibraryAsset,
   type Catalog, type LibraryScope,
@@ -522,9 +523,10 @@ export function AssetLibraryModal({
     });
     if (!confirmed) return;
     setIsBulkDeleting(true);
+    setLibraryError(null);
     // 一条失败不能把剩下的也拦住——最常见的是这个 id 已经被别处删掉了，为它把
     // 另外几十项的删除全放弃说不过去。逐条来，记下失败的，成功的照删。
-    const failed: string[] = [];
+    const failed = new Map<string, unknown>();
     let lastError: unknown = null;
     try {
       for (const id of bulkIds) {
@@ -532,22 +534,30 @@ export function AssetLibraryModal({
           await removeLibraryAsset(project, id);
         } catch (err) {
           console.error('[asset-library] bulk delete failed', id, err);
-          failed.push(id);
+          failed.set(id, err);
           lastError = err;
         }
       }
       // 已删掉的那些要从视图里消失，所以失败了照样刷一次。
       const remaining = await refreshLibrary();
-      // 失败的留在选中态里方便重试，但只留后端确认还在的——已经不存在的 id 留着
-      // 只会让下一次「删除所选」重复撞同一个 404，永远删不完。
+      // 组织素材单独分页，不能用当前项目列表或某一页判断它是否仍存在。
       const alive = new Set(remaining.map((entry) => entry.id));
-      setBulkIds(failed.filter((id) => alive.has(id)));
+      const retryIds: string[] = [];
+      for (const [id, error] of failed) {
+        if (id.startsWith('org:')) {
+          if (error instanceof ApiError && [403, 404, 410].includes(error.status)) continue;
+          retryIds.push(id);
+        } else if (alive.has(id)) {
+          retryIds.push(id);
+        }
+      }
+      setBulkIds(retryIds);
       if (lastError) {
         const message =
           lastError instanceof Error ? lastError.message : String(lastError);
         setLibraryError(
           t('canvas.assetLibrary.bulkDeleteFailed', {
-            count: failed.length,
+            count: failed.size,
             detail: message,
           }),
         );

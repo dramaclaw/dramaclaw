@@ -6455,6 +6455,10 @@ async def freezone_copy_assets_from_project(
     failed: list[dict[str, str]] = []
     source_projects: dict[str, ProjectContext | str] = {}
 
+    def _copy_failure_reason(exc: HTTPException) -> str:
+        # Only confirmed access or missing-file errors may clear a canvas reference.
+        return {403: "forbidden", 404: "not_found"}.get(exc.status_code, "unavailable")
+
     async def _source_project(project_id: str) -> ProjectContext | str:
         cached = source_projects.get(project_id)
         if cached is not None:
@@ -6463,12 +6467,7 @@ async def freezone_copy_assets_from_project(
             src_ctx, *_ = await _resolve_freezone_project(project_id, user, required_role="viewer")
             result: ProjectContext | str = src_ctx
         except HTTPException as exc:
-            if exc.status_code == 403:
-                result = "forbidden"
-            elif exc.status_code == 404:
-                result = "not_found"
-            else:
-                result = "unavailable"
+            result = _copy_failure_reason(exc)
         source_projects[project_id] = result
         return result
 
@@ -6498,8 +6497,8 @@ async def freezone_copy_assets_from_project(
             job = jobs.get(source_path)
             if job is None:
                 job = jobs[source_path] = (allocate_target_path(target_dir, source_path.name), [])
-        except HTTPException:
-            failed.append({"source": raw_url, "reason": "forbidden"})
+        except HTTPException as exc:
+            failed.append({"source": raw_url, "reason": _copy_failure_reason(exc)})
             continue
         except AssetCopyError as exc:
             failed.append({"source": raw_url, "reason": exc.reason})
