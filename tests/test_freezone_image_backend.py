@@ -10453,3 +10453,20 @@ async def test_freezone_video_generation_reports_duplicate_last_frame_once(
     assert len(exc.value.detail["errors"]) == 1
     assert exc.value.detail["errors"][0]["name"] == "last.png"
     assert exc.value.detail["errors"][0]["code"] == "minHeight"
+
+
+@pytest.mark.asyncio
+async def test_reference_edit_reports_missing_input_before_calling_provider(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from novelvideo.generators import nanobanana_grid
+
+    source = tmp_path / "available.png"
+    source.write_bytes(b"reference")
+    provider = AsyncMock()
+    monkeypatch.setattr(nanobanana_grid, "_generate_image", provider)
+    with pytest.raises(FileNotFoundError, match="requested reference image is missing"):
+        await nanobanana_grid.generate_reference_edit_image(
+            "edit", [str(source), str(tmp_path / "missing.png")], str(tmp_path / "out.png")
+        )
+    provider.assert_not_awaited()

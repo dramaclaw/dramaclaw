@@ -2269,9 +2269,7 @@ async def run_freezone_analyze_shots(
     )
 
     del api_key
-    frame_inputs = await load_compact_vision_inputs(
-        [path for path in frame_paths if Path(path).exists()]
-    )
+    frame_inputs = await load_compact_vision_inputs(frame_paths)
     if not frame_inputs:
         raise ValueError("no readable frames to analyze")
     vision_egress = await prepare_freezone_vision_egress(

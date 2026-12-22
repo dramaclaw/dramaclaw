@@ -320,6 +320,7 @@ from novelvideo.freezone.image_node import (
 )
 from novelvideo.freezone.mark_node import detect_freezone_mark
 from novelvideo.freezone.library_files import library_file_scope
+from novelvideo.freezone.library_task_inputs import prepare_library_inputs
 from novelvideo.freezone.paths import (
     CANVAS_ID_RE,
     canvases_dir,
@@ -594,6 +595,12 @@ async def _resolve_media_paths(project_dir: Path, urls: list[str]) -> list[str]:
     return await asyncio.to_thread(_resolve_url_list, project_dir, urls)
 
 
+async def _enqueue_project_task(ctx: ProjectContext, *, payload: dict, **kwargs):
+    return await get_task_backend().enqueue_project_task(
+        ctx, payload=prepare_library_inputs(payload, ctx), **kwargs
+    )
+
+
 def _raise_project_context_required(task_type: str) -> None:
     raise HTTPException(
         503,
@@ -676,6 +683,7 @@ async def _enqueue_claimed_workflow_media(
     claim_node_id: str | None = None,
 ) -> dict:
     """Use the durable workflow claim and task scope for one media submission."""
+    payload = prepare_library_inputs(payload, ctx)
     canvas_id = claim_canvas_id if claim_canvas_id is not None else str(payload.get("canvas_id") or "")
     node_id = claim_node_id if claim_node_id is not None else str(payload.get("node_id") or "")
     operation_id = str(payload.get("product_operation_id") or "")
@@ -1172,7 +1180,7 @@ async def _start_or_enqueue_freezone_image_to_3gs(
             "backend": data["backend"], "queue": data["queue"], "job_id": data["job_id"],
         }
     if ctx is not None:
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -2110,7 +2118,7 @@ async def _start_or_enqueue_mainline_sketch_from_context_job(
             episode=int(episode),
             task_type=task_type,
         )
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -2327,7 +2335,7 @@ async def _start_or_enqueue_mainline_frame_from_context_job(
             episode=int(episode),
             task_type=task_type,
         )
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -2582,7 +2590,7 @@ async def _start_or_enqueue_standalone_frame_from_context_job(
             episode=0,
             task_type=task_type,
         )
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -2632,7 +2640,7 @@ async def _start_or_enqueue_mainline_direct_sketch_task(
 
     task_type = "sketch_generation"
     scope = _director_control_scope(int(episode), int(beat))
-    queued = await get_task_backend().enqueue_project_task(
+    queued = await _enqueue_project_task(
         ctx,
         product_surface="freezone",
         task_type=task_type,
@@ -2697,7 +2705,7 @@ async def _start_or_enqueue_mainline_director_control_sketch_job(
         episode=int(episode),
         task_type=task_type,
     )
-    queued = await get_task_backend().enqueue_project_task(
+    queued = await _enqueue_project_task(
         ctx,
         product_surface="freezone",
         task_type=task_type,
@@ -2768,7 +2776,7 @@ async def _start_or_enqueue_mainline_beat_sketch_task(
         aspect_ratio="2:3",
         is_sketch=True,
     )
-    queued = await get_task_backend().enqueue_project_task(
+    queued = await _enqueue_project_task(
         ctx,
         product_surface="freezone",
         task_type=task_type,
@@ -2914,7 +2922,7 @@ async def _start_or_enqueue_mainline_scene_360_task(
             **({"pricing_model": resolved_model} if catalog_id else {}),
         },
     )
-    queued = await get_task_backend().enqueue_project_task(
+    queued = await _enqueue_project_task(
         ctx,
         product_surface="freezone",
         task_type=task_type,
@@ -3081,7 +3089,7 @@ async def _start_or_enqueue_freezone_edit_job(
             claim_canvas_id=link["canvas_id"], claim_node_id=link["node_id"],
         )
     if ctx is not None:
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type="freezone_edit",
@@ -3202,7 +3210,7 @@ async def _start_or_enqueue_freezone_edit_path(
             claim_canvas_id=link["canvas_id"], claim_node_id=link["node_id"],
         )
     if ctx is not None:
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -3264,7 +3272,7 @@ async def _start_or_enqueue_freezone_mask_edit_path(
         },
     )
     if ctx is not None:
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -3325,7 +3333,7 @@ async def _enqueue_or_start_freezone_video_analysis(
             if billing_operation
             else {}
         )
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -3368,7 +3376,7 @@ async def _enqueue_or_start_freezone_media_job(
     queue_kind: str = "ffmpeg",
 ) -> dict:
     if ctx is not None:
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             product_surface="freezone",
             task_type=task_type,
@@ -11269,6 +11277,8 @@ async def freezone_video_gen(
 
 
 def _image_output_source(project_dir, ctx, username, project_name, url) -> str:
+    from novelvideo.freezone.library_task_inputs import library_input_for
+
     path = unquote(urlsplit(url).path)
     prefixes = (
         f"/static/projects/{ctx.project_id}/",
@@ -11284,7 +11294,9 @@ def _image_output_source(project_dir, ctx, username, project_name, url) -> str:
     if len(paths) != 1:
         raise HTTPException(400, "素材不存在")
     source = Path(paths[0]).resolve()
-    if not source.is_relative_to(project_dir.resolve()) or not source.is_file():
+    if not source.is_file() or (
+        not source.is_relative_to(project_dir.resolve()) and library_input_for(project_dir, source) is None
+    ):
         raise HTTPException(400, "素材不存在或不属于当前项目")
     return str(source)
 
@@ -17390,7 +17402,7 @@ async def begin_agent_product_operation(
         raise HTTPException(400, str(exc)) from exc
     if operation.get("task_id"):
         return {"ok": True, "data": operation}
-    queued = await get_task_backend().enqueue_project_task(
+    queued = await _enqueue_project_task(
         ctx,
         task_type=str(operation["task_type"]),
         product_surface="freezone_assistant",
@@ -17922,7 +17934,7 @@ async def claim_canvas_workflow_draft(
         return error
     attempt_started_at = draft["confirmation_started_at"]
     try:
-        queued = await get_task_backend().enqueue_project_task(
+        queued = await _enqueue_project_task(
             ctx,
             task_type="freezone_workflow_confirm",
             product_surface="freezone_assistant",
@@ -18093,7 +18105,7 @@ async def admit_canvas_workflow_run_actions(
             # exists, and that unbound operation still needs a terminal state.
             admitted_operations.append(operation)
             if not operation.get("task_id"):
-                queued = await get_task_backend().enqueue_project_task(
+                queued = await _enqueue_project_task(
                     ctx,
                     task_type=str(operation["task_type"]),
                     product_surface="freezone_assistant",

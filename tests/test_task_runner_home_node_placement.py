@@ -484,3 +484,115 @@ def test_entry_check_resolves_placement_after_builtin_runners_are_imported(
         )
 
     assert calls == ["imported"]
+
+
+@pytest.mark.parametrize("endpoint", ["extract-frames", "analyze-shots", "redraw"])
+def test_queued_library_media_survives_worker_change_and_retry(
+    tmp_path, monkeypatch, quiet_run_core, endpoint
+):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from novelvideo.api.app import create_app
+    from fastapi.testclient import TestClient
+
+    from novelvideo.api.routes import freezone as routes
+    from novelvideo.freezone import jobs, library_files
+    from novelvideo.task_backend.runners import freezone as runners
+
+    # The shared project has a legacy file. Each worker has its own scratch.
+    ctx = _ctx(tmp_path, is_home_node=True)
+    ctx.output_dir.mkdir()
+    legacy = ctx.output_dir / "legacy.png"
+    legacy.write_bytes(b"local")
+    rel = "freezone/_oss/v1/0." + ("mp4" if endpoint == "extract-frames" else "png")
+    mask_rel = "freezone/_oss/v2/mask.png"
+    files = {rel: b"library", mask_rel: b"mask"}
+    url = f"/static/projects/{ctx.project_id}/{rel}"
+    scratch = tmp_path / "api-cache"
+    scratch.mkdir()
+    available = True
+
+    def resolver(root, relative, *, redirect):
+        assert root == ctx.output_dir and relative in files and not redirect
+        if not available:
+            return None
+        local = scratch / Path(relative).name
+        local.write_bytes(files[relative])
+        return local
+
+    monkeypatch.setattr(library_files, "_resolver", resolver)
+    monkeypatch.setattr(
+        routes, "_resolve_freezone_project", AsyncMock(return_value=(
+            ctx, ctx.owner_username, ctx.project_name, ctx.output_dir, str(ctx.output_dir),
+        )),
+    )
+    queued = SimpleNamespace(backend="celery", queue="test", task_state=SimpleNamespace(task_id="task_1"))
+    enqueue = AsyncMock(return_value=queued)
+    monkeypatch.setattr(routes, "get_task_backend", lambda: SimpleNamespace(enqueue_project_task=enqueue))
+
+    app = create_app()
+    app.dependency_overrides[routes.get_api_user] = lambda: {"username": ctx.owner_username}
+    requests = {
+        "extract-frames": {"video_url": url},
+        "analyze-shots": {"frame_urls": [url, f"/static/projects/{ctx.project_id}/legacy.png", url]},
+        "redraw": {"source_url": url, "mask_url": f"/static/projects/{ctx.project_id}/{mask_rel}",
+                   "aspect_ratio": "1:1"},
+    }
+    client = TestClient(app)
+    try:
+        response = client.post(f"/api/v1/projects/{ctx.project_id}/freezone/{endpoint}", json=requests[endpoint])
+    finally:
+        client.close()
+    assert response.status_code == 200, response.text
+    call = enqueue.await_args.kwargs
+    wire = json.dumps(call["payload"])
+    assert rel in wire
+    assert str(scratch) not in wire
+    for file in scratch.iterdir():
+        file.unlink()
+    scratch.rmdir()
+
+    seen = []
+
+    async def extract(*, video_path, **kwargs):
+        assert video_path.is_relative_to(scratch)
+        seen.append(video_path.read_bytes())
+        return []
+
+    async def analyze(*, frame_paths, project_dir, **kwargs):
+        frames = list(map(Path, frame_paths))
+        assert frames[0].is_relative_to(scratch) and frames[0] == frames[2]
+        assert frames[1] == legacy
+        seen.extend(frame.read_bytes() for frame in frames)
+        return {"output_path": str(project_dir / "analysis.txt")}
+
+    async def mask_edit(*, base_path, mask_path, project_dir, **kwargs):
+        paths = [Path(base_path), Path(mask_path)]
+        assert all(path.is_relative_to(scratch) for path in paths)
+        seen.extend(path.read_bytes() for path in paths)
+        return project_dir / "edited.png"
+
+    monkeypatch.setattr(jobs, "run_freezone_mask_edit", mask_edit)
+    monkeypatch.setattr(runners, "_update", lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, "run_freezone_extract_frames", extract)
+    monkeypatch.setattr(jobs, "run_freezone_analyze_shots", analyze)
+    worker = _ctx(tmp_path, is_home_node=False)
+    delivery = _verified_delivery(task_type=call["task_type"], payload=json.loads(wire))
+    scratch = tmp_path / "worker-cache"
+    scratch.mkdir()
+    manager = _FakeTaskManager()
+    available = False
+    with pytest.raises(FileNotFoundError, match="Library input is unavailable"):
+        quiet_run_core.run_project_task_core_sync(delivery, worker, manager, run_task_id="task_1")
+    assert not seen and manager.failed
+    available = True
+    quiet_run_core.run_project_task_core_sync(delivery, worker, manager, run_task_id="task_1")
+    expected = {
+        "extract-frames": [b"library"],
+        "analyze-shots": [b"library", b"local", b"library"],
+        "redraw": [b"library", b"mask"],
+    }
+    assert seen == expected[endpoint]
+    assert manager.completed and delivery.payload == json.loads(wire)

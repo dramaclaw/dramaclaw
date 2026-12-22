@@ -647,10 +647,8 @@ async def generate_freezone_story_script_with_vision(
 
     from novelvideo.freezone.vision_gateway import load_compact_vision_inputs
 
-    frames = [Path(path) for path in (frame_paths or []) if Path(path).exists()]
-    character_images = [
-        Path(path) for path in (character_image_paths or []) if Path(path).exists()
-    ]
+    frames = [Path(path) for path in (frame_paths or [])]
+    character_images = [Path(path) for path in (character_image_paths or [])]
     if not frames and not character_images:
         raise ValueError(
             "vision story script requires at least one keyframe or character image"

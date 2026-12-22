@@ -44,6 +44,7 @@ import {
   uploadFreezoneVideo,
   type FreezoneAssetLibraryFolder,
 } from '@/api/ops';
+import { withMediaVariant } from '@/lib/media-url';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
 import { downloadUrlAsFile } from '@/lib/browserDownload';
 import { VoiceDesignHistoryPanel } from '@/components/assets/voice-design-history';
@@ -1598,7 +1599,7 @@ function FolderCard({
         <span className="flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-sm">
           {cover ? (
             <img
-              src={resolveImageDisplayUrl(cover)}
+              src={withMediaVariant(resolveImageDisplayUrl(cover), 'thumb')}
               alt=""
               className="h-full w-full object-cover"
               draggable={false}

@@ -120,10 +120,13 @@ def project_path_for_url(url: str, project_dir: Path) -> Path:
 def resolve_static_url_to_path(url: str, project_dir: Path) -> Path:
     """Resolve a local file or materialize an asset library reference for processing."""
     resolved = project_path_for_url(url, project_dir)
-    if not resolved.exists():
+    if not resolved.exists() or resolved.is_relative_to(project_dir.resolve() / "freezone" / "_oss"):
         from novelvideo.freezone.library_files import resolve_library_file
 
         local = resolve_library_file(project_dir, resolved, redirect=False)
         if isinstance(local, Path):
+            from novelvideo.freezone.library_task_inputs import remember_library_path
+
+            remember_library_path(project_dir, resolved, local)
             return local
     return resolved

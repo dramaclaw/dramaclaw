@@ -174,8 +174,11 @@ describe("AssetLibraryModal 类目与文件夹", () => {
     renderModal();
     fireEvent.click(await screen.findByRole("button", { name: "组织共享" }));
     expect(screen.queryByText("参考图A")).toBeNull();
+    const original = "/api/v1/projects/demo/library/org/abc/files/0";
+    expect(screen.getByAltText("组织参考图")).toHaveAttribute("src", original + "?st_thumb=thumb");
     fireEvent.click(await screen.findByRole("button", { name: "查看 组织参考图 详情" }));
     const details = within(screen.getByRole("dialog", { name: "资产详情" }));
+    expect(details.getByAltText("组织参考图")).toHaveAttribute("src", original);
     expect(details.getByRole("button", { name: "导入项目" })).toBeEnabled();
     expect(Boolean(details.queryByRole("button", { name: "删除" }))).toBe(canManage);
     expect(Boolean(details.queryByRole("button", { name: "重命名" }))).toBe(canManage);
@@ -698,6 +701,14 @@ describe("AssetLibraryModal 文件夹操作", () => {
         { name: "第一集" },
       ),
     );
+  });
+
+  it("文件夹封面按缩略图加载", async () => {
+    const cover = "/api/v1/projects/demo/media/freezone/_oss/v1/0.png";
+    fetchFreezoneAssetLibraryFolders.mockResolvedValue([{ ...CUSTOM, cover }]);
+    renderModal();
+    const folder = await screen.findByRole("button", { name: "文件夹 第一集素材" });
+    await waitFor(() => expect(folder.querySelector("img")).toHaveAttribute("src", cover + "?st_thumb=thumb"));
   });
 
   it("改封面从文件夹内的图片里挑", async () => {

@@ -188,16 +188,21 @@ def validate_reference_media(
             continue
         raw = str(item.get("path") or "")
         path = Path(raw)
+        name = path.name
         try:
             key = path.resolve().relative_to(project_dir.resolve()).as_posix()
         except ValueError:
-            key = ""
+            from novelvideo.freezone.library_task_inputs import library_input_for
+
+            # Only a working copy bound to this project by the resolver may be probed.
+            key = library_input_for(project_dir, path) or ""
+            name = Path(key).name
         identity = {
             "media": media,
             "index": counts[media],
             "role": item.get("role", ""),
             "reference_key": key,
-            "name": path.name if key else f"{media} {counts[media]}",
+            "name": name if key else f"{media} {counts[media]}",
         }
 
         def reject(code: str, actual=None, expected=None):
