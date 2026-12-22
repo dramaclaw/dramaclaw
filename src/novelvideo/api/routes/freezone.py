@@ -6488,10 +6488,19 @@ async def freezone_copy_assets_from_project(
             continue
         # 准备阶段（定位源文件、给目标起名）的任何异常都只算这一条失败，别拖垮整批。
         try:
+            from novelvideo.freezone.library_files import copy_library_reference
+
+            reference = await copy_library_reference(source, ctx, rel)
+            if reference:
+                mapping[raw_url] = reference
+                continue
             source_path = resolve_source_file(Path(source.output_dir), rel)
             job = jobs.get(source_path)
             if job is None:
                 job = jobs[source_path] = (allocate_target_path(target_dir, source_path.name), [])
+        except HTTPException:
+            failed.append({"source": raw_url, "reason": "forbidden"})
+            continue
         except AssetCopyError as exc:
             failed.append({"source": raw_url, "reason": exc.reason})
             continue
@@ -10822,6 +10831,8 @@ async def freezone_video_character_library(
     _ctx, _username, _project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user, required_role="viewer")
     )
+    from novelvideo.freezone.library_files import sync_library
+    await sync_library(_ctx)
     return {"ok": True, "data": load_video_character_library(project_dir)}
 
 
@@ -10963,7 +10974,7 @@ async def freezone_delete_asset_library_folder(
     folder_id: str,
     user: dict = Depends(get_api_user),
 ):
-    """视频处理：删掉一个自建文件夹，柜内素材条目一并从资产库移除。
+    """视频处理：删除自建文件夹，原有素材回到待分类。
 
     只删索引，磁盘上的素材文件保留——画布节点可能还引用着同一个 URL，真删文件会
     造成裂图。孤儿文件归项目级清理负责，不在这条路由的职责里。
@@ -10974,7 +10985,7 @@ async def freezone_delete_asset_library_folder(
     removed = delete_video_character_folder(project_dir, folder_id)
     if removed is None:
         raise HTTPException(404, f"folder not found: {folder_id}")
-    return {"ok": True, "data": {"deleted_items": removed}}
+    return {"ok": True, "data": {"deleted_items": 0, "moved_items": removed}}
 
 
 @router.post(
@@ -11097,6 +11108,12 @@ async def freezone_rename_video_character_library_item(
     _ctx, _username, _project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
+    from novelvideo.freezone.library_files import mutate_library_entry
+    if not body.name.strip():
+        raise HTTPException(400, "name is required")
+    item = await mutate_library_entry(_ctx, item_id, body.name.strip())
+    if item is not None:
+        return {"ok": True, "data": item}
     try:
         item = rename_video_character_library_item(project_dir, item_id, name=body.name)
     except ValueError as exc:
@@ -11119,7 +11136,10 @@ async def freezone_delete_video_character_library_item(
     _ctx, _username, _project_name, project_dir, _output_dir = (
         await _resolve_freezone_project(project, user)
     )
-    deleted = delete_video_character_library_item(project_dir, item_id)
+    from novelvideo.freezone.library_files import mutate_library_entry
+    deleted = await mutate_library_entry(_ctx, item_id)
+    if deleted is None:
+        deleted = delete_video_character_library_item(project_dir, item_id)
     if not deleted:
         raise HTTPException(404, f"video character library item not found: {item_id}")
     return {"ok": True, "data": {"id": item_id, "deleted": True}}

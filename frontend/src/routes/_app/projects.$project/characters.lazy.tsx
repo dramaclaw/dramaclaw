@@ -592,7 +592,7 @@ function CharactersPageHeader({
         </div>
       </div>
 
-      <AssetLibraryModal key={project} mode="manage" open={libraryOpen} project={project} onClose={() => setLibraryOpen(false)} />
+      <AssetLibraryModal projectOnly key={project} mode="manage" open={libraryOpen} project={project} onClose={() => setLibraryOpen(false)} />
       <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
         <Button variant="outline" size="sm" className={SUBTLE_HEADER_ACTION_BUTTON_CLASS} onClick={() => setLibraryOpen(true)}>{t("canvas.assetLibrary.title")}</Button>
         {isCharactersTab && (

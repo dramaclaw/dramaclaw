@@ -8,6 +8,7 @@ export const RuntimeConfigResponse = z.object({
   data: z.object({
     edition: z.enum(["ce", "ee"]),
     auth_required: z.boolean(),
+    library_oss: z.boolean().optional(),
     instance_id: z.string().optional(),
     agent_canvas_executor: z.enum(["browser", "server"]).optional(),
     openfilm_studio_enabled: z.boolean().optional(),
@@ -27,6 +28,7 @@ const AuthUiConfigResponse = z.object({
 export interface RuntimeConfig {
   edition: "ce" | "ee";
   authRequired: boolean;
+  libraryOss?: boolean;
   phoneOtpEntryVisible: boolean;
   instanceId?: string;
   agentCanvasExecutor: "browser" | "server";
@@ -98,6 +100,7 @@ export async function loadRuntimeConfig(): Promise<void> {
     runtimeConfig = {
       edition: parsed.data.edition,
       authRequired: parsed.data.auth_required,
+      libraryOss: parsed.data.library_oss,
       phoneOtpEntryVisible,
       instanceId: parsed.data.instance_id,
       agentCanvasExecutor: parsed.data.agent_canvas_executor ?? "browser",
@@ -137,4 +140,8 @@ export function phoneOtpEntryVisible(): boolean {
 
 export function browserModelSource(): BrowserModelSourceConfig {
   return runtimeConfig.browserModelSource;
+}
+
+export function libraryOssEnabled(): boolean {
+  return runtimeConfig.edition === "ee" && runtimeConfig.libraryOss === true;
 }

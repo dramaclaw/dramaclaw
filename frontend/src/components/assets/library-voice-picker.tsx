@@ -99,7 +99,7 @@ export function LibraryVoicePicker({
   };
   return (
     <>
-      <AssetLibraryModal
+      <AssetLibraryModal projectOnly
         mode="manage"
         open={operation.kind === "browse"}
         project={project}

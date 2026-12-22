@@ -114,4 +114,10 @@ def resolve_static_url_to_path(url: str, project_dir: Path) -> Path:
         resolved.relative_to(project_resolved)
     except ValueError as exc:
         raise ValueError(f"url resolves outside project: {url!r}") from exc
+    if not resolved.exists():
+        from novelvideo.freezone.library_files import resolve_library_file
+
+        local = resolve_library_file(project_dir, resolved, redirect=False)
+        if isinstance(local, Path):
+            return local
     return resolved

@@ -24,10 +24,11 @@ const CATEGORIES = [
   },
 ];
 
-function renderDialog(onSubmit = vi.fn()) {
+function renderDialog(onSubmit = vi.fn(), organization = false) {
   render(
     <AssetLibraryUploadDialog
       open
+      organization={organization}
       folders={FOLDERS}
       categories={CATEGORIES}
       onCreateFolder={vi.fn()}
@@ -48,6 +49,18 @@ describe('AssetLibraryUploadDialog', () => {
       configurable: true,
       value: vi.fn(),
     });
+  });
+
+  it('默认不向组织发布，主动勾选共享后无需项目文件夹', () => {
+    const submit = renderDialog(vi.fn(), true);
+    const share = screen.getByRole('checkbox', { name: '组织共享' });
+    expect(share).not.toBeChecked();
+    const file = new File(['image'], 'hero.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('选择本地文件'), { target: { files: [file] } });
+    fireEvent.click(share);
+    expect(screen.queryByRole('button', { name: '选择保存位置' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '上传 1 项' }));
+    expect(submit).toHaveBeenCalledWith([{ file, media: 'image' }], 'other', null, 'org');
   });
 
   it('明确展示拖放入口与支持格式', () => {
