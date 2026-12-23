@@ -636,7 +636,35 @@ def test_scene_reference_generation_accepts_image_source_model(m05_client_factor
     )
 
 
-def test_scene_pano_generation_uses_dedicated_feature_task(m05_client_factory):
+@pytest.mark.parametrize("source", ["master", "reverse", "pano"])
+@pytest.mark.parametrize("available", [False, True])
+def test_scene_world_surface(m05_client_factory, world_surface, source, available):
+    client, backend, project_dir, _store = m05_client_factory("inline")
+    _seed_stage_files(project_dir)
+    access, meter = world_surface(available)
+
+    response = client.post(
+        f"/api/v1/projects/{_PROJECT}/scenes/{_SCENE}/3gs/{source}-ply/generate-async"
+    )
+
+    if available:
+        assert response.status_code == 200
+        assert backend.calls[-1]["queue_kind"] == "world"
+    else:
+        assert response.status_code == 403
+        assert response.json()["detail"] == {
+            "code": "product_surface_unavailable",
+            "surface_code": "world",
+            "message": "世界模型维护中",
+        }
+        assert backend.calls == []
+        assert meter.calls == []
+        assert meter.charges == []
+    access.assert_awaited_once_with("alice-id")
+
+
+def test_scene_pano_generation_uses_dedicated_feature_task(m05_client_factory, world_surface):
+    world_surface(False)
     client, task_backend, _project_dir, _store = m05_client_factory("inline")
 
     payload = client.post(
@@ -651,6 +679,7 @@ def test_scene_pano_generation_uses_dedicated_feature_task(m05_client_factory):
     )
     call = task_backend.calls[-1]
     assert call["task_type"] == "scene_pano_generation"
+    assert call["queue_kind"] == "default"
     assert call["payload"]["billing"]["pricing_kind"] == "image"
     assert call["payload"]["billing"]["pricing_model"]
 

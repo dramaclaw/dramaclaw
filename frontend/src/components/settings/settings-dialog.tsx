@@ -112,7 +112,9 @@ import {
   type MediaModelCatalogType,
   type MediaModelType,
 } from "@/lib/media-model-catalog-types";
-import { isCeRuntime } from "@/lib/runtime-config";
+import { SharedAssetLibrary } from "./shared-asset-library";
+import { getOrgMe } from "@/lib/queries/org";
+import { isCeRuntime, libraryOssEnabled } from "@/lib/runtime-config";
 import { AvatarUploadForm } from "@/components/account/avatar-upload-form";
 import { PasswordChangeForm } from "@/components/account/password-change-form";
 import { normalize, SUPPORTED, type Supported } from "@/i18n/languages";
@@ -136,6 +138,7 @@ interface SettingsDialogProps {
 }
 
 export type SettingsPage =
+  | "org-library"
   | "models"
   | "storage"
   | "avatar"
@@ -171,6 +174,17 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
   const ceRuntime = isCeRuntime();
   const defaultPage: SettingsPage = ceRuntime ? "models" : account ? "avatar" : "agent-keys";
   const [requestedPage, setPage] = useState<SettingsPage>(() => initialPage ?? defaultPage);
+  const [libraryAdmin, setLibraryAdmin] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setLibraryAdmin(false);
+    if (open && !ceRuntime && libraryOssEnabled()) {
+      void getOrgMe().then(me => {
+        if (active) setLibraryAdmin(me.membership?.role === "org_admin" && me.membership.membership_status === "active");
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [open, ceRuntime]);
   const statusQuery = useModelGatewayConfig(open && ceRuntime);
   const settingsStatus = statusQuery.data?.data;
   const modelConfigured = Boolean(settingsStatus?.effective.configured);
@@ -202,6 +216,7 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
     ...(!ceRuntime ? [
       { page: "agent-keys" as const, icon: Plug, label: "settings.pages.agentKeys" },
     ] : []),
+    ...(libraryAdmin ? [{ page: "org-library" as const, icon: HardDrive, label: "canvas.assetLibrary.shared.manage" }] : []),
   ];
 
   const page = navigationPages.some(({ page }) => page === requestedPage) ? requestedPage : defaultPage;
@@ -267,60 +282,64 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
             ))}
           </nav>
 
-          <ScrollArea key={page} className="min-h-0 min-w-0 flex-1">
-            {page === "avatar" && account ? (
-              <AvatarUploadForm
-                avatarInitial={account.avatarInitial}
-                displayName={account.displayName}
-                onOpenChange={onOpenChange}
-                onBusyChange={setAccountActionPending}
-              />
-            ) : page === "password" && account?.onPasswordChanged ? (
-              <PasswordChangeForm
-                passwordConfigured={account.passwordConfigured}
-                onOpenChange={onOpenChange}
-                onPasswordChanged={account.onPasswordChanged}
-                onBusyChange={setAccountActionPending}
-              />
-            ) : page === "language" ? (
-              <section className="px-5 py-5">
-                <h2 className="font-heading text-sm font-medium">{t("header.account.selectLanguage")}</h2>
-                <p className="mt-2 text-xs text-muted-foreground">{t("header.account.languageImmediate")}</p>
-                <div className="mt-4 grid gap-2" role="group" aria-label={t("header.account.selectLanguage")}>
-                  {SUPPORTED.map((language) => (
-                    <Button
-                      key={language}
-                      variant="outline"
-                      aria-pressed={activeLanguage === language}
-                      className={cn(
-                        SETTINGS_CONTROL_RADIUS,
-                        "justify-between",
-                        activeLanguage === language
-                          ? "border-primary/60 bg-primary/15 font-semibold text-foreground hover:bg-primary/20 dark:border-primary/60 dark:bg-primary/15 dark:hover:bg-primary/20"
-                          : "text-muted-foreground",
-                      )}
-                      onClick={() => {
-                        void i18n.changeLanguage(language);
-                        setLanguage(language);
-                      }}
-                    >
-                      {t(LANGUAGE_LABEL_KEYS[language])}
-                      {activeLanguage === language ? <Check className="size-4 text-primary" aria-hidden /> : null}
-                    </Button>
-                  ))}
-                </div>
-              </section>
-            ) : page === "models" ? (
-              <>
-                <ModelConfigSection open={open} />
-                {SHOW_CODEX_BRIDGE && <CodexBridgeSection />}
-              </>
-            ) : !ceRuntime && page === "agent-keys" ? (
-              <AgentKeySettings open={open} />
-            ) : page === "storage" ? (
-              <MediaStorageSection />
-            ) : null}
-          </ScrollArea>
+          {libraryAdmin && page === "org-library" ? (
+            <SharedAssetLibrary />
+          ) : (
+            <ScrollArea key={page} className="min-h-0 min-w-0 flex-1">
+              {page === "avatar" && account ? (
+                <AvatarUploadForm
+                  avatarInitial={account.avatarInitial}
+                  displayName={account.displayName}
+                  onOpenChange={onOpenChange}
+                  onBusyChange={setAccountActionPending}
+                />
+              ) : page === "password" && account?.onPasswordChanged ? (
+                <PasswordChangeForm
+                  passwordConfigured={account.passwordConfigured}
+                  onOpenChange={onOpenChange}
+                  onPasswordChanged={account.onPasswordChanged}
+                  onBusyChange={setAccountActionPending}
+                />
+              ) : page === "language" ? (
+                <section className="px-5 py-5">
+                  <h2 className="font-heading text-sm font-medium">{t("header.account.selectLanguage")}</h2>
+                  <p className="mt-2 text-xs text-muted-foreground">{t("header.account.languageImmediate")}</p>
+                  <div className="mt-4 grid gap-2" role="group" aria-label={t("header.account.selectLanguage")}>
+                    {SUPPORTED.map((language) => (
+                      <Button
+                        key={language}
+                        variant="outline"
+                        aria-pressed={activeLanguage === language}
+                        className={cn(
+                          SETTINGS_CONTROL_RADIUS,
+                          "justify-between",
+                          activeLanguage === language
+                            ? "border-primary/60 bg-primary/15 font-semibold text-foreground hover:bg-primary/20 dark:border-primary/60 dark:bg-primary/15 dark:hover:bg-primary/20"
+                            : "text-muted-foreground",
+                        )}
+                        onClick={() => {
+                          void i18n.changeLanguage(language);
+                          setLanguage(language);
+                        }}
+                      >
+                        {t(LANGUAGE_LABEL_KEYS[language])}
+                        {activeLanguage === language ? <Check className="size-4 text-primary" aria-hidden /> : null}
+                      </Button>
+                    ))}
+                  </div>
+                </section>
+              ) : page === "models" ? (
+                <>
+                  <ModelConfigSection open={open} />
+                  {SHOW_CODEX_BRIDGE && <CodexBridgeSection />}
+                </>
+              ) : !ceRuntime && page === "agent-keys" ? (
+                <AgentKeySettings open={open} />
+              ) : page === "storage" ? (
+                <MediaStorageSection />
+              ) : null}
+            </ScrollArea>
+          )}
         </div>
       </SettingsDialogContent>
     </Dialog>
@@ -4313,6 +4332,8 @@ export function LocalMediaModelEditor({
     const next = { ...parsedConfig };
     delete next.targetModel;
     delete next.voiceDesignMode;
+    delete next.audioTaskOperations;
+    if (purpose === "audio/tasks") next.audioTaskOperations = [];
     if (purpose === "prompted_speech") next.voiceDesignMode = purpose;
     next.request = { endpoint: purpose === "prompted_speech" ? "audio/speech" : purpose, parameters: [] };
     setConfigJson(JSON.stringify(next, null, 2));
@@ -4376,6 +4397,10 @@ export function LocalMediaModelEditor({
     if (mediaType === "audio" && endpoint === "audio/voice-designs" &&
         !speechTargets.some(([id]) => id === config.targetModel)) {
       toast.error(t("settings.modelConfig.mediaModels.audioTargetRequired"));
+      return;
+    }
+    if (mediaType === "audio" && endpoint === "audio/tasks" && !stringOptions("audioTaskOperations").length) {
+      toast.error(t("audioTasks.chooseOperations"));
       return;
     }
     onSave(cleanModel, {
@@ -4516,16 +4541,31 @@ export function LocalMediaModelEditor({
               <SelectTrigger aria-label={t("settings.modelConfig.mediaModels.audioPurpose")}>
                 <SelectValue>{t(`settings.modelConfig.mediaModels.${
                   audioPurpose === "prompted_speech" ? "promptedSpeech" :
+                  audioPurpose === "audio/tasks" ? "audioTasks" :
                   audioPurpose === "audio/voice-designs" ? "voiceDesign" : "speech"
                 }`)}</SelectValue>
               </SelectTrigger>
               <SelectContent className={styles.surface}>
                 <SelectItem value="audio/speech">{t("settings.modelConfig.mediaModels.speech")}</SelectItem>
+                <SelectItem value="audio/tasks">{t("settings.modelConfig.mediaModels.audioTasks")}</SelectItem>
                 <SelectItem value="prompted_speech">{t("settings.modelConfig.mediaModels.promptedSpeech")}</SelectItem>
                 <SelectItem value="audio/voice-designs">{t("settings.modelConfig.mediaModels.voiceDesign")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
+          {audioPurpose === "audio/tasks" && <fieldset className="col-span-2 space-y-1">
+            <legend className="text-xs">{t("audioTasks.chooseOperations")}</legend>
+            <div className="flex flex-wrap gap-3">
+              {([["video", "videoVoiceNode"], ["dubbing", "videoDubNode"], ["separation", "audioStemNode"]] as const).map(([op, node]) => {
+                const selected = stringOptions("audioTaskOperations");
+                return <label key={op} className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={selected.includes(op)} onChange={e =>
+                    setCapability("audioTaskOperations", e.target.checked ? [...selected, op] : selected.filter(v => v !== op))} />
+                  {t(`node.displayName.${node}`)}
+                </label>;
+              })}
+            </div>
+          </fieldset>}
           {audioPurpose === "audio/voice-designs" && <div>
             <Label>{t("settings.modelConfig.mediaModels.audioTarget")}</Label>
             <Select value={String(parsedConfig?.targetModel ?? "")} onValueChange={(id) => setCapability("targetModel", id)}>

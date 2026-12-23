@@ -191,6 +191,47 @@ async def test_image_prompt_and_durable_result(setup_runner, tmp_path):
     assert_durable(tmp_path, "generate_image", result["artifact"])
 
 
+@pytest.mark.parametrize("resume", [False, True])
+async def test_grid_template_workflow_uses_live_input_and_resumes_without_resubmitting(setup_runner, resume):
+    from novelvideo.api.schemas import FreezoneGenRequest
+
+    host, _, run, _, accepted = setup_runner
+    host.data.update({
+        "imageOpKey": "multiCameraGrid", "imageOpSourceUrl": "/static/old.png",
+        "prompt": "", "size": "4K", "model": "image-model", "aspectRatio": "3:2",
+    })
+    if resume:
+        # The source was disconnected after the original job had already been accepted.
+        host.data.update({"generationTaskKey": TASK["task_key"], "generationRunId": "run-1"})
+    else:
+        host.canvas["nodes"].append({
+            "id": "source", "type": "uploadNode", "position": {"x": -200, "y": 0},
+            "data": {"imageUrl": "/static/live.png?version=2"},
+        })
+        host.canvas["edges"].append({"id": "link", "source": "source", "target": "n"})
+
+    assert (await run(existing_task=TASK if resume else None))["status"] == "completed"
+    assert host.data["imageUrl"] == URL
+    assert host.data["prompt"] == ""
+    assert host.data["imageOpKey"] == "multiCameraGrid"
+    assert not host.additions
+    assert_cleared(host)
+    if resume:
+        assert host.requests == accepted == []
+    else:
+        assert accepted == [TASK]
+        [request] = host.requests
+        assert request["path"] == "projects/project/freezone/gen"
+        body = FreezoneGenRequest.model_validate(request["body"])
+        assert body.node_id == "n"
+        assert body.template_mode == "multi_camera_nine_grid"
+        assert body.reference_urls == ["/static/live.png"]
+        assert body.model == "image-model"
+        assert body.image_size == "4K"
+        assert body.aspect_ratio == "3:2"
+        assert body.prompt == ""
+
+
 async def test_image_recipe(setup_runner):
     host, _, run, phases, _ = setup_runner
     host.data["workflowCatalog"] = {"recipeId": "r"}

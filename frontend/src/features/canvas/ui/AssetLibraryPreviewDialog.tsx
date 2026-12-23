@@ -13,6 +13,8 @@ interface AssetLibraryPreviewDialogProps {
   onClose: () => void;
   onDownload: () => void;
   onSend?: () => void;
+  onRename?: () => void;
+  onShare?: () => void;
   onDelete?: () => void;
 }
 
@@ -23,6 +25,8 @@ export function AssetLibraryPreviewDialog({
   onDownload,
   onSend,
   onDelete,
+  onRename,
+  onShare,
 }: AssetLibraryPreviewDialogProps) {
   const { t } = useTranslation();
   const src = resolveImageDisplayUrl(entry.url);
@@ -84,7 +88,7 @@ export function AssetLibraryPreviewDialog({
           )}
         </div>
 
-        <footer className="flex items-center gap-2 border-t border-[var(--ui-border-soft)] px-5 py-4">
+        <footer className="flex flex-wrap items-center gap-2 border-t border-[var(--ui-border-soft)] px-5 py-4">
           {entry.source !== 'upload' ? (
             <p className="mr-auto text-xs text-muted-foreground">
               {t('canvas.assetLibrary.preview.mainlineHint')}
@@ -96,6 +100,14 @@ export function AssetLibraryPreviewDialog({
             <Download className="mr-1.5 h-3.5 w-3.5" />
             {t('common.download')}
           </Button>
+          {onShare && (
+            <Button size="sm" variant="outline" onClick={onShare}>
+              {t(entry.raw.scope === 'org' ? 'canvas.assetLibrary.shared.import' : 'canvas.assetLibrary.shared.publish')}
+            </Button>
+          )}
+          {onRename && (
+            <Button size="sm" variant="ghost" onClick={onRename}>{t('canvas.assetLibrary.rename')}</Button>
+          )}
           {onDelete && (
             <Button
               size="sm"

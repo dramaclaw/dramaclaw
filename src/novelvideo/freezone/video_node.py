@@ -1168,21 +1168,20 @@ def update_video_character_folder(
 
 
 def delete_video_character_folder(project_dir: Path, folder_id: str) -> int | None:
-    """整柜清空：删掉文件夹本身，连同落在里面的素材条目。
-
-    返回被删掉的素材条数；文件夹不存在时返回 ``None``。系统文件夹（主线/类目同名
-    目录）不落盘，也就永远走不到这里——路由层按 id 找不到直接 404。
-    """
+    """删除文件夹，保留全部素材。返回被移动的条数。"""
     with _library_lock(project_dir):
         folders = load_video_character_folders(project_dir)
         kept_folders = [f for f in folders if str(f.get("id")) != folder_id]
         if len(kept_folders) == len(folders):
             return None
         items = load_video_character_library(project_dir)
-        kept_items = [item for item in items if str(item.get("folder") or "") != folder_id]
-        removed = len(items) - len(kept_items)
+        removed = 0
+        for item in items:
+            if item.get("folder") == folder_id:
+                item["folder"] = "other"
+                removed += 1
         if removed:
-            save_video_character_library(project_dir, kept_items)
+            save_video_character_library(project_dir, items)
         save_video_character_folders(project_dir, kept_folders)
     return removed
 

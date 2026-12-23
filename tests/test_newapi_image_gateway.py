@@ -383,6 +383,65 @@ def test_newapi_image_size_supports_dynamic_admin_resolutions(
     )
 
 
+@pytest.mark.parametrize("resolution", ["1K", "2K", "3K", "4K"])
+@pytest.mark.parametrize(
+    "ratio", ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"]
+)
+def test_gpt_image_aligned_size_stays_within_pixel_budget(ratio, resolution):
+    from novelvideo.generators.nanobanana_grid import resolve_openai_image_size
+
+    size = resolve_openai_image_size(
+        ratio, resolution, "gpt-image-2.5", allow_dynamic_resolution=True
+    )
+    w, h = map(int, size.split("x"))
+    assert w % 16 == h % 16 == 0
+    assert max(w, h) <= 3840
+    assert 655_360 <= w * h <= 8_294_400
+    if resolution == "4K":
+        rw, rh = map(int, ratio.split(":"))
+        assert w / h == pytest.approx(rw / rh, rel=0.01)
+        if ratio in {"2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "1:1"}:
+            assert w * rh == h * rw
+            assert (w + 16 * rw) * (h + 16 * rh) > 8_294_400
+
+
+@pytest.mark.parametrize("operation", ["generations", "edits"])
+def test_gpt_image_25_portrait_4k_request(monkeypatch, operation):
+    import json
+    import httpx
+    from novelvideo.generators import nanobanana_grid
+
+    client = httpx.AsyncClient
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": "aW1hZ2U="}]})
+
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(respond), **kw)
+    )
+    monkeypatch.setattr(
+        nanobanana_grid, "upload_image_bytes", lambda *a, **kw: "https://relay.test/ref.png"
+    )
+    _, _, error = run_async(
+        nanobanana_grid._call_newapi_image_api(
+            api_key="test-token",
+            model="gpt-image-2.5",
+            prompt="portrait",
+            reference_images=[b"ref"] if operation == "edits" else [],
+            image_config={"aspect_ratio": "2:3", "image_size": "4K"},
+            base_url="http://newapi.test/v1",
+        )
+    )
+    assert error == ""
+    assert len(requests) == 1
+    assert requests[0].url.path == f"/v1/images/{operation}"
+    payload = json.loads(requests[0].content)
+    assert (payload["width"], payload["height"]) == (2336, 3504)
+    assert payload["metadata"] == {"ratio": "2:3", "resolution": "4k"}
+
+
 def test_newapi_image_call_rejects_unrecognized_admin_resolution():
     from novelvideo.generators import nanobanana_grid
 

@@ -12,6 +12,7 @@ import type {
 import {
   resolveImageDisplayUrl,
 } from '@/features/canvas/application/imageData';
+import { imageTemplateMode } from '@/features/canvas/application/gridTemplateAction';
 import { buildImageFeatureBillingParams } from '@/features/canvas/domain/imageBilling';
 import { isSystemManagedNodeData } from '@/features/canvas/domain/mainlineNodeFlags';
 import { setAlbumPendingTotal } from '@/features/canvas/nodes/shared/albumPendingTotals';
@@ -362,16 +363,25 @@ export function useImageGenerationForm(
 
   // 「实时读取上游」：用户可以不填 prompt，只要上游连了带 text 的节点
   // (文本/脚本/图片生成 prompt 等) 就能 submit；submit 时拼接上游 text。
+  const templateMode = imageTemplateMode(data);
+  // 目录没就绪时，临时列表可能缺少已保存的模型。宫格不能用列表首项代替它提交。
+  const templateSubmitError = (() => {
+    if (!templateMode) return null;
+    if (imageModelsLoading) return t('node.imageGen.templateModelsLoading');
+    if (imageModelsFallback) return t('node.imageGen.templateModelsUnavailable');
+    if (!selectedModel) return t('modelPicker.empty');
+    if (!orderedReferenceUrls.some((url) => url.trim())) return t('node.imageGen.templateNeedsReference');
+    return null;
+  })();
   const hasEffectivePrompt =
-    prompt.trim().length > 0 ||
+    !!templateMode || prompt.trim().length > 0 ||
     (
       upstreamTextJoined.length > 0 &&
       (!shouldInlineUpstreamTextAsPrompt || !hasUserEditedPromptRef.current)
     );
   // 媒体目录可以给模型声明参考图上限；超了就别让用户点下去白等一次后端 400。
   const selectedModelReferenceError =
-    selectedModel?.referenceImageMax != null &&
-    orderedReferenceUrls.length > selectedModel.referenceImageMax
+    selectedModel?.referenceImageMax != null && orderedReferenceUrls.length > selectedModel.referenceImageMax
       ? `该模型最多支持 ${selectedModel.referenceImageMax} 张图片素材`
       : null;
   // 下拉里逐项标灰：换到上限更小的模型前就能看见「该模型最多支持 N 张」。
@@ -386,6 +396,7 @@ export function useImageGenerationForm(
     isGenerating ||
     !selectedModel ||
     !hasEffectivePrompt ||
+    templateSubmitError !== null ||
     imageBillingRuleMissing ||
     selectedModelReferenceError !== null;
 
@@ -411,6 +422,8 @@ export function useImageGenerationForm(
         submitWaitersRef.current.push(resolve);
       });
     }
+    // 工作流也能直接调用 submit，必须明确报告未提交，避免将空结果当作成功。
+    if (templateSubmitError) throw new Error(templateSubmitError);
     if (billingRuleMissingSubmitMessage) {
       updateNodeData(id, {
         isGenerating: false,
@@ -663,7 +676,7 @@ export function useImageGenerationForm(
     }
   }, [
     availableModels, canAutoCommitOnGenerate, data, id, promptDraft, upstreamNodes,
-    billingRuleMissingSubmitMessage, submitDisabled, updateNodeData, t,
+    billingRuleMissingSubmitMessage, templateSubmitError, submitDisabled, updateNodeData, t,
   ]);
 
   useEffect(() => {
@@ -719,7 +732,7 @@ export function useImageGenerationForm(
       modelParams: data.modelParams,
       modelParamsMode: generationMode,
       selectedModelReferenceError:
-        selectedModelReferenceError ?? billingRuleMissingSubmitMessage,
+        templateSubmitError ?? selectedModelReferenceError ?? billingRuleMissingSubmitMessage,
       getModelOptionDisabledReason,
       cameraSelection,
       cameraSummary,

@@ -29,8 +29,8 @@ Prerequisites: Docker + `docker compose`.
 | **Linux** | Docker Engine + `docker-compose-plugin` (from your distro's package manager) — Docker Compose **≥ 2.24** (`docker compose version`; the compose file uses the `env_file` long syntax) |
 
 Once installed, choose **published images** or a **source build**. For published
-v2.2.0 images, no gateway checkout is needed; follow [Quickstart option A](quickstart.md)
-to pin `DRAMACLAW_VERSION=2.2.0` and `DRAMACLAW_GATEWAY_VERSION=v1.0.0-rc.24-dramaclaw.5`.
+v2.3.0 images, no gateway checkout is needed; follow [Quickstart option A](quickstart.md)
+to pin `DRAMACLAW_VERSION=2.3.0` and `DRAMACLAW_GATEWAY_VERSION=v1.0.0-rc.24-dramaclaw.6`.
 
 To build your local code instead:
 
@@ -119,7 +119,7 @@ is operator-managed: the script checks that it runs, but cannot prove it contain
 credential-safety patches. Do not use the stock Codex CLI. A download/checksum failure
 stops startup before either service is launched and never falls back to another backend.
 
-Docker builds at v2.2.0 already include credential-safe Codex 0.162.0. Both source and
+Docker builds at v2.3.0 already include credential-safe Codex 0.162.0. Both source and
 release Compose select Codex by default; keep `DRAMACLAW_CHAT_BACKEND=codex` if setting
 it explicitly. `CODEX_BIN` in the native instructions above is a host-side path, not a
 container path.
@@ -140,7 +140,7 @@ Official mode needs nothing else. For the other two modes the API expects a gate
 mkdir -p state/newapi
 docker run -d --name dramaclaw-gateway -p 127.0.0.1:3000:3000 \
   -v "$PWD/state/newapi:/data" \
-  claymorelab/dramaclaw-gateway:v1.0.0-rc.24-dramaclaw.5
+  claymorelab/dramaclaw-gateway:v1.0.0-rc.24-dramaclaw.6
 ```
 
 or build and run the gateway from the sibling `dramaclaw-gateway` checkout with `SQLITE_PATH` pointing at that file. See [Configuring Models](configuring-models.md) for the mode setup.

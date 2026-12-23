@@ -440,16 +440,27 @@ async def build_reference_audio_url(
     audio_path: Path, *, object_id: str, context=None
 ) -> str:
     """Relay only the recording needed for this synthesis, before model dispatch."""
+    return await relay_audio_task_reference(
+        audio_path, object_id=object_id, context=context, max_bytes=MAX_REFERENCE_AUDIO_BYTES
+    )
+
+
+async def relay_audio_task_reference(
+    audio_path: Path, *, object_id: str, max_bytes: int, context=None
+) -> str:
+    """Audio and video share the relay's video resource type and public URL checks."""
     from novelvideo.egress_context import ambient_organization_egress_context
     from novelvideo.storage import media_relay
     from novelvideo.storage.media_errors import MediaStorageUnavailable
 
     def read_sample() -> bytes:
         with audio_path.open("rb") as stream:
-            return stream.read(MAX_REFERENCE_AUDIO_BYTES + 1)
+            return stream.read(max_bytes + 1)
 
     data = await asyncio.to_thread(read_sample)
-    if not data or len(data) > MAX_REFERENCE_AUDIO_BYTES:
+    if not data or len(data) > max_bytes:
+        if max_bytes != MAX_REFERENCE_AUDIO_BYTES:
+            raise ValueError("Input media is empty or exceeds the operation limit")
         raise ValueError(
             "Reference audio must be non-empty and at most 5 MB. Re-encode to mono/16k MP3."
         )

@@ -4,6 +4,7 @@ import { CANVAS_NODE_TYPES, type CanvasNode, type CanvasNodeType } from '../doma
 import { defaultNodeDataDefaults, type NodeDataDefaults } from '../domain/nodeRegistry';
 import { buildCanvasNodeActionCatalog } from '@/features/freezone/canvasNodeActionCatalog';
 import { isCanvasChatRunNodeAction, isRecord } from '@/features/freezone/canvasCommandEnvelope';
+import { imageTemplateMode } from '../application/gridTemplateAction';
 import type { CanvasStoreApi } from './canvasStore';
 
 function nonEmptyString(value: unknown): string | null {
@@ -117,6 +118,7 @@ export function isWorkflowUserInputNode(node: CanvasNode | undefined): boolean {
   // downstream nodes. It has no generated output to wait for and no prompt to run.
   if (
     node.type === CANVAS_NODE_TYPES.imageGen
+    && !imageTemplateMode(data)
     && Boolean(nonEmptyString(data.referenceImageUrl))
     && !nonEmptyString(data.imageUrl)
     && !nonEmptyString(data.prompt)

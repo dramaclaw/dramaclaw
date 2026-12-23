@@ -1118,8 +1118,12 @@ def run_project_task_core_sync(
                 # 唯一派发点，绑定本次投递的身份，使闸门总有一个请求作用域的
                 # 身份可读——否则「平台任务，允许」与「调用点漏传参数」都是 None。
                 # 5 个 runner 在自己函数体内另有绑定，嵌套安全（set/reset 成对）。
-                with model_gateway_scope_for_runner(envelope):
-                    result = runner(envelope, ctx)
+                from novelvideo.freezone.library_task_inputs import materialize_library_inputs
+
+                with model_gateway_scope_for_runner(envelope), materialize_library_inputs(
+                    envelope, ctx
+                ) as worker_envelope:
+                    result = runner(worker_envelope, ctx)
                 if task_type == "freezone_text_generate" and isinstance(result, dict):
                     result = dict(result)
                     result_reservation_id = str(

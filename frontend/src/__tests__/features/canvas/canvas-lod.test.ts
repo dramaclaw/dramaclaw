@@ -10,12 +10,16 @@ import {
   isCanvasGestureActive,
   isCanvasMeasurementDeferred,
   isLowDetailZoom,
+  hasClientResumableSkillNode,
+  holdNodeMounted,
   isNodeMediaActive,
   onCanvasMeasurementResume,
   requestShellUpgrade,
   setCanvasGestureActive,
   setCanvasLowDetail,
   setNodeMediaActive,
+  shouldKeepAllNodesMounted,
+  subscribeKeepAllNodesMounted,
 } from '@/features/canvas/application/canvasLod';
 
 describe('isLowDetailZoom', () => {
@@ -123,6 +127,79 @@ describe('节点媒体活跃信号', () => {
     setNodeMediaActive('n1', false);
     setNodeMediaActive('n1', false);
     expect(isNodeMediaActive('n1')).toBe(false);
+  });
+});
+
+describe('低缩放档暂停视口裁剪信号', () => {
+  afterEach(() => {
+    setCanvasLowDetail(false);
+    setNodeMediaActive('m1', false);
+  });
+
+  it('只有低缩放档且有节点登记时才关裁剪', () => {
+    const release = holdNodeMounted('skill-resume:s1');
+    expect(shouldKeepAllNodesMounted()).toBe(false);
+    setCanvasLowDetail(true);
+    expect(shouldKeepAllNodesMounted()).toBe(true);
+    release();
+    expect(shouldKeepAllNodesMounted()).toBe(false);
+  });
+
+  it('正在播放的媒体节点同样算在内', () => {
+    setCanvasLowDetail(true);
+    setNodeMediaActive('m1', true);
+    expect(shouldKeepAllNodesMounted()).toBe(true);
+    setNodeMediaActive('m1', false);
+    expect(shouldKeepAllNodesMounted()).toBe(false);
+  });
+
+  it('旧登记晚到的撤销不会撤掉同一原因的新登记', () => {
+    setCanvasLowDetail(true);
+    const old = holdNodeMounted('skill-resume');
+    old();
+    const next = holdNodeMounted('skill-resume');
+    old();
+    expect(shouldKeepAllNodesMounted()).toBe(true);
+    next();
+    expect(shouldKeepAllNodesMounted()).toBe(false);
+  });
+
+  it('登记、撤销、跨档都会通知订阅方，重复撤销不重复通知', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeKeepAllNodesMounted(listener);
+    const release = holdNodeMounted('beat-context-edit:b1');
+    setCanvasLowDetail(true);
+    release();
+    release();
+    expect(listener).toHaveBeenCalledTimes(3);
+    unsubscribe();
+  });
+});
+
+describe('待续接技能节点识别', () => {
+  const skill = (data: Record<string, unknown>) => ({ type: 'skillNode', data });
+
+  it('客户端负责、生成中且有 runId 的技能节点算待续接', () => {
+    expect(hasClientResumableSkillNode([skill({ isGenerating: true, skillRunId: 'r1' })])).toBe(true);
+  });
+
+  it('服务端负责、未在生成、缺 runId 或非技能节点都不算', () => {
+    expect(
+      hasClientResumableSkillNode([
+        skill({ isGenerating: true, skillRunId: 'r1', generationOwner: 'server' }),
+        skill({ isGenerating: false, skillRunId: 'r1' }),
+        skill({ isGenerating: true, skillRunId: '' }),
+        { type: 'imageGenNode', data: { isGenerating: true, skillRunId: 'r1' } },
+      ]),
+    ).toBe(false);
+  });
+
+  it('Canvas 按节点数据登记，不依赖技能节点组件挂载', () => {
+    const canvasSource = readFileSync('src/features/canvas/Canvas.tsx', 'utf8');
+    const skillSource = readFileSync('src/features/canvas/nodes/SkillNode.tsx', 'utf8');
+    expect(canvasSource).toContain('hasClientResumableSkillNode(s.nodes)');
+    expect(canvasSource).toContain("holdNodeMounted('skill-resume')");
+    expect(skillSource).not.toContain('holdNodeMounted');
   });
 });
 

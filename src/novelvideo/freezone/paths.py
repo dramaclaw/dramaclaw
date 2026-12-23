@@ -71,8 +71,8 @@ _STATIC_RE = re.compile(r"^/static/(?P<user>[^/]+)/(?P<project>[^/]+)/(?P<rel>.+
 _MEDIA_RE = re.compile(r"^/api/v1/projects/(?P<project>[^/]+)/media/(?P<rel>.+)$")
 
 
-def resolve_static_url_to_path(url: str, project_dir: Path) -> Path:
-    """Map a same-origin static URL to a local file path.
+def project_path_for_url(url: str, project_dir: Path) -> Path:
+    """Map a same-origin static URL to its path under the project directory.
 
     Falls back to interpreting the input as a project-relative path. Raises
     ValueError if the input is not same-origin, or if the resolved path
@@ -114,4 +114,19 @@ def resolve_static_url_to_path(url: str, project_dir: Path) -> Path:
         resolved.relative_to(project_resolved)
     except ValueError as exc:
         raise ValueError(f"url resolves outside project: {url!r}") from exc
+    return resolved
+
+
+def resolve_static_url_to_path(url: str, project_dir: Path) -> Path:
+    """Resolve a local file or materialize an asset library reference for processing."""
+    resolved = project_path_for_url(url, project_dir)
+    if not resolved.exists() or resolved.is_relative_to(project_dir.resolve() / "freezone" / "_oss"):
+        from novelvideo.freezone.library_files import resolve_library_file
+
+        local = resolve_library_file(project_dir, resolved, redirect=False)
+        if isinstance(local, Path):
+            from novelvideo.freezone.library_task_inputs import remember_library_path
+
+            remember_library_path(project_dir, resolved, local)
+            return local
     return resolved

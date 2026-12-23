@@ -6,16 +6,17 @@ import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CANVAS_NODE_TYPES, type CanvasNode } from '@/features/canvas/domain/canvasNodes';
+import { isWorkflowUserInputNode } from '@/features/canvas/core/workflowInvalidation';
 import { useCanvasStore } from '@/stores/canvasStore';
 
-const submitFreezoneTemplateEdit = vi.hoisted(() => vi.fn());
+const submitFreezoneScene360 = vi.hoisted(() => vi.fn());
 const fetchFreezoneJobResult = vi.hoisted(() => vi.fn());
 const awaitTaskCompletion = vi.hoisted(() => vi.fn());
 const readUrl = vi.hoisted(() => vi.fn());
 
 vi.mock('@/api/ops', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  submitFreezoneTemplateEdit,
+  submitFreezoneScene360,
   fetchFreezoneJobResult,
 }));
 vi.mock('@/api/tasks', async (importOriginal) => ({
@@ -28,11 +29,12 @@ vi.mock('@/lib/url-params', async (importOriginal) => ({
 }));
 
 import {
-  runAssetBoardImageOp,
+  runAssetBoardScene360,
   spawnAssetBoardImageOpNode,
+  switchAssetBoardImageOp,
 } from '@/features/canvas/application/assetBoardImageOps';
 
-const JOB_REF = { task_key: 'tk-1', task_type: 'freezone_template_edit', job_id: 'job-1' };
+const JOB_REF = { task_key: 'tk-1', task_type: 'freezone_scene_360', job_id: 'job-1' };
 
 function seedSourceNode() {
   const nodes: CanvasNode[] = [
@@ -58,7 +60,7 @@ function readSource(relativePath: string): string {
 describe('工作流 · 宫格功能（点功能建节点 → ↑ 才提交）', () => {
   beforeEach(() => {
     readUrl.mockReturnValue({ project: 'proj-1', canvas: 'canvas-1' });
-    submitFreezoneTemplateEdit.mockReset();
+    submitFreezoneScene360.mockReset();
     fetchFreezoneJobResult.mockReset();
     awaitTaskCompletion.mockReset();
     seedSourceNode();
@@ -73,7 +75,6 @@ describe('工作流 · 宫格功能（点功能建节点 → ↑ 才提交）', 
     expect(created?.data).toMatchObject({
       displayName: '多机位九宫格',
       imageOpKey: 'multiCameraGrid',
-      // 源图去掉签名 query 后记在节点上，↑ 时按它提交。
       imageOpSourceUrl: '/static/a.png',
       isGenerating: false,
     });
@@ -81,21 +82,47 @@ describe('工作流 · 宫格功能（点功能建节点 → ↑ 才提交）', 
       state.edges.some((edge) => edge.source === 'img-1' && edge.target === nextNodeId),
     ).toBe(true);
     // 关键：这一步不提交。
-    expect(submitFreezoneTemplateEdit).not.toHaveBeenCalled();
+    expect(submitFreezoneScene360).not.toHaveBeenCalled();
   });
 
-  it('↑ 提交：按功能映射的 mode 下发，产物回填到功能节点自己身上', async () => {
-    submitFreezoneTemplateEdit.mockResolvedValue(JOB_REF);
+  it('保留已保存的模板和用户选择的比例，宫格不会调用全景接口', async () => {
+    const id = spawnAssetBoardImageOpNode('img-1', '/static/a.png', 'productThreeView')!;
+    const store = useCanvasStore.getState();
+    store.setCanvasData(JSON.parse(JSON.stringify(store.nodes)), store.edges);
+    expect(useCanvasStore.getState().nodes.find((node) => node.id === id)?.data).toMatchObject({
+      imageOpKey: 'productThreeView', aspectRatio: '3:2',
+    });
+    switchAssetBoardImageOp(id, 'sceneSettingSheet');
+    expect(useCanvasStore.getState().nodes.find((node) => node.id === id)?.data.aspectRatio).toBe('16:9');
+    store.updateNodeData(id, { aspectRatio: '9:16' });
+    switchAssetBoardImageOp(id, 'multiCameraGrid');
+    expect(useCanvasStore.getState().nodes.find((node) => node.id === id)?.data.aspectRatio).toBe('9:16');
+    await runAssetBoardScene360(id);
+    expect(submitFreezoneScene360).not.toHaveBeenCalled();
+  });
+
+  it('treats a template with only an attached image as runnable in the workflow', () => {
+    const node: CanvasNode = {
+      id: 'upload', type: CANVAS_NODE_TYPES.imageGen, position: { x: 0, y: 0 },
+      data: { prompt: '', referenceImageUrl: '/static/own.png' },
+    };
+    expect(isWorkflowUserInputNode(node)).toBe(true);
+    Object.assign(node.data, { imageOpKey: 'multiCameraGrid' });
+    expect(isWorkflowUserInputNode(node)).toBe(false);
+  });
+
+  it('全景仍按独立接口和 2:1 比例提交，结果写回原节点', async () => {
+    submitFreezoneScene360.mockResolvedValue(JOB_REF);
     awaitTaskCompletion.mockResolvedValue({ result: { output_url: '/static/out.png' } });
 
-    const nextNodeId = spawnAssetBoardImageOpNode('img-1', '/static/a.png', 'sceneSettingSheet');
-    await runAssetBoardImageOp(nextNodeId as string);
+    const nextNodeId = spawnAssetBoardImageOpNode('img-1', '/static/a.png', 'scene360')!;
+    useCanvasStore.getState().updateNodeData(nextNodeId, { size: '4K' });
+    await runAssetBoardScene360(nextNodeId);
 
-    expect(submitFreezoneTemplateEdit).toHaveBeenCalledWith('proj-1', {
-      sourceUrl: '/static/a.png',
-      mode: 'scene_setting_sheet',
-      // 提示词留空 → 用功能名兜底。
-      prompt: '场景设定图',
+    expect(submitFreezoneScene360).toHaveBeenCalledWith('proj-1', {
+      referenceUrl: '/static/a.png',
+      aspectRatio: '2:1',
+      imageSize: '4K',
     });
     expect(awaitTaskCompletion).toHaveBeenCalledWith('tk-1', 'proj-1');
     // output_url 已有 → 不再兜底查 job result。

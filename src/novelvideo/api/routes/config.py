@@ -59,6 +59,11 @@ async def get_runtime_config():
             "ok": True,
             "data": {
                 "edition": edition,
+                **(
+                    {"library_oss": True}
+                    if edition == "ee" and os.getenv("ST_LIBRARY_OSS_READ_ENABLED", os.getenv("ST_LIBRARY_OSS_ENABLED")) == "1"
+                    else {}
+                ),
                 "agent_canvas_executor": agent_canvas_executor(),
                 "auth_required": edition == "ee",
                 "instance_id": _INSTANCE_ID,

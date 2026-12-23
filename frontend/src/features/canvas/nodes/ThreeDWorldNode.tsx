@@ -72,10 +72,8 @@ import {
   mergeDirectorSavedSceneMaps,
 } from '@/features/canvas/domain/directorWorldSources';
 import { setDirectorWorldSceneSaveHandler } from '@/features/canvas/domain/directorWorldSceneSaveRegistry';
-import {
-  ThreeDDirectorDialog,
-  type ThreeDDirectorCaptureMeta,
-} from '@/features/viewer-kit/three-d/ThreeDDirectorDialog';
+import type { ThreeDDirectorCaptureMeta } from '@/features/viewer-kit/three-d/ThreeDDirectorDialog';
+import { LazyThreeDDirectorDialog as ThreeDDirectorDialog } from '@/features/viewer-kit/three-d/LazyThreeDDirectorDialog';
 import type { ThreeDSceneSnapshot } from '@/features/viewer-kit/three-d/engine/viewerApp';
 import type {
   DirectorControlFrameBundle,
@@ -116,6 +114,7 @@ import { useDetachUpstream } from '@/features/canvas/hooks/useDetachUpstream';
 import { readUrl } from '@/lib/url-params';
 import { BillingRuleNotConfiguredError } from '@/lib/api-errors';
 import { useGenerationCreditCost } from '@/lib/queries/generation-credit-cost';
+import { useWorldGenerationUnavailableMessage } from '@/lib/queries/product-surfaces';
 import { useModelTaskAccess } from '@/lib/model-task-access';
 import {
   CreditCostPill,
@@ -583,6 +582,7 @@ interface OpsPanelProps {
   billingRuleMissing: boolean;
   modelTaskBlocked: boolean;
   modelTaskMessage: string | null;
+  worldUnavailableMessage?: string;
   creditCostDisplay: string | null;
   creditPromotion?: CreditPromotionDisplay | null;
   errorMessage?: string | null;
@@ -605,8 +605,9 @@ function OpsPanel({
   isGenerating,
   hasUpstream,
   billingRuleMissing,
-  modelTaskBlocked,
-  modelTaskMessage,
+  modelTaskBlocked: accessBlocked,
+  modelTaskMessage: accessMessage,
+  worldUnavailableMessage,
   creditCostDisplay,
   creditPromotion,
   errorMessage,
@@ -622,6 +623,8 @@ function OpsPanel({
   onDetachUpstream,
 }: OpsPanelProps) {
   const { t } = useTranslation();
+  const modelTaskBlocked = Boolean(worldUnavailableMessage) || accessBlocked;
+  const modelTaskMessage = worldUnavailableMessage ?? accessMessage;
   if (!referenceImage && !referenceText && !errorMessage) {
     return null;
   }
@@ -673,6 +676,10 @@ function OpsPanel({
           ) : null}
         </div>
       ) : null}
+
+      {worldUnavailableMessage && (
+        <p className="text-xs text-destructive">{worldUnavailableMessage}</p>
+      )}
 
       {errorMessage ? (
         <div className={`max-h-24 overflow-y-auto ${NODE_INLINE_ERROR_MESSAGE_CLASS}`}>
@@ -783,6 +790,7 @@ function HistoryPanel({
 export const ThreeDWorldNode = memo(({ id, data, selected, width, height }: ThreeDWorldNodeProps) => {
   const { t } = useTranslation();
   const modelTaskAccess = useModelTaskAccess();
+  const worldUnavailableMessage = useWorldGenerationUnavailableMessage();
   const worldCreditCost = useGenerationCreditCost(
     'feature',
     'freezone.image_to_3gs',
@@ -1037,6 +1045,10 @@ export const ThreeDWorldNode = memo(({ id, data, selected, width, height }: Thre
         return;
       }
       if (action !== 'generate_3gs_world') return;
+      if (worldUnavailableMessage) {
+        publishNodeActionError(requestId, id, action, worldUnavailableMessage);
+        return;
+      }
       publishNodeActionAccepted(requestId, id, action);
       void handleSubmit()
         .then((output) => {
@@ -1047,7 +1059,7 @@ export const ThreeDWorldNode = memo(({ id, data, selected, width, height }: Thre
         })
         .catch((error) => publishNodeActionError(requestId, id, action, error));
     });
-  }, [handleOpenDirector, handleSubmit, id]);
+  }, [handleOpenDirector, handleSubmit, id, worldUnavailableMessage]);
 
   const handleCaptureSelectedBackground = useCallback(
     async (blob: Blob) => {
@@ -1384,6 +1396,7 @@ export const ThreeDWorldNode = memo(({ id, data, selected, width, height }: Thre
             billingRuleMissing={worldBillingRuleMissing}
             modelTaskBlocked={modelTaskAccess.blocked}
             modelTaskMessage={modelTaskAccess.message}
+            worldUnavailableMessage={worldUnavailableMessage}
             creditCostDisplay={worldCreditCostDisplay}
             creditPromotion={worldCreditCost.data?.data.promotion}
             errorMessage={data.errorMessage}

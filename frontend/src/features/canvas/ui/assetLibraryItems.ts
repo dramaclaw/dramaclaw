@@ -230,6 +230,7 @@ export function buildAssetFolders(
   items: LibraryItem[],
   t: TFn,
   customFolders: FreezoneAssetLibraryFolder[] = [],
+  counts?: Record<string, number>,
 ): AssetFolder[] {
   const own = (key: AssetFolderKey) =>
     items.filter((entry) => entry.folder === key);
@@ -247,7 +248,7 @@ export function buildAssetFolders(
   ];
   for (const category of ASSET_CATEGORIES) {
     const owned = own(category.key);
-    if (category.key !== 'other' && owned.length === 0) continue;
+    if (category.key !== 'other' && owned.length === 0 && !counts?.[category.key]) continue;
     folders.push({
       key: category.key,
       label: t(SYSTEM_FOLDER_LABEL_KEYS[category.key]),

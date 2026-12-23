@@ -235,11 +235,19 @@ async def test_gateway_wav_is_normalized_to_verified_mp3(tmp_path, samples, chan
 
 @pytest.mark.parametrize("is_json", [True, False])
 @pytest.mark.parametrize(
-    ("seconds", "rate", "error"),
-    [(1, 16000, None), (16, 16000, "candidate_duration_exceeded"), (1, 24000, "provider_bad_audio")],
+    ("seconds", "rate", "channels", "error"),
+    [
+        (1, 16000, 1, None),
+        (1, 16000, 2, None),
+        (1, 24000, 2, None),
+        (1, 44100, 2, None),
+        (1, 48000, 1, None),
+        (16, 16000, 2, "candidate_duration_exceeded"),
+        (16, 44100, 2, "candidate_duration_exceeded"),
+    ],
 )
-async def test_seed_stereo_preview_is_normalized_with_real_media_limits(
-    tmp_path, monkeypatch, seconds, rate, error, is_json
+async def test_seed_speech_preview_is_normalized_with_real_media_limits(
+    tmp_path, monkeypatch, seconds, rate, channels, error, is_json
 ):
     import hashlib
     import json
@@ -248,10 +256,10 @@ async def test_seed_stereo_preview_is_normalized_with_real_media_limits(
     from novelvideo.audio import voice_design_service as service
     from novelvideo.freezone.reference_validation import _ffprobe
 
-    source = tmp_path / "stereo.mp3"
+    source = tmp_path / "speech.mp3"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=duration={seconds}",
-         "-ar", str(rate), "-ac", "2", str(source)],
+         "-ar", str(rate), "-ac", str(channels), str(source)],
         check=True,
     )
     download = AsyncMock(return_value=source.read_bytes())
@@ -270,7 +278,7 @@ async def test_seed_stereo_preview_is_normalized_with_real_media_limits(
         assert result.duration_seconds == service._verify_audio(output)
         assert 0 < result.duration_seconds <= 15
         assert result.sha256 == hashlib.sha256(output.read_bytes()).hexdigest()
-        assert output.read_bytes() != source.read_bytes()
+        assert (output.read_bytes() == source.read_bytes()) == (rate == 16000 and channels == 1)
     else:
         with pytest.raises(VoiceDesignError, match=error):
             await service._persist_speech_preview(raw, is_json=is_json, output_path=output)
@@ -371,12 +379,12 @@ async def test_cancelled_wav_conversion_cleans_workspace_without_publishing(tmp_
     original_verify, original_prepare = service._verify_audio, service._prepare_preview
     workspaces = []
 
-    def blocked_verify(path, *, audio_format="mp3", allow_stereo=False):
+    def blocked_verify(path, *, audio_format="mp3", speech_input=False):
         if audio_format == "wav":
             workspaces.append(path.parent)
             started.set()
             assert release.wait(10)
-        return original_verify(path, audio_format=audio_format, allow_stereo=allow_stereo)
+        return original_verify(path, audio_format=audio_format, speech_input=speech_input)
 
     def prepare(*args, **kwargs):
         try:

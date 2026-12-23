@@ -7,7 +7,7 @@
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://supertale.local/spdx/supertale-ce/cb33cbc373177121",
+  "documentNamespace": "https://supertale.local/spdx/supertale-ce/5222a1913ccb0cda",
   "name": "supertale-ce-p0b-sbom",
   "packages": [
     {
@@ -18,7 +18,7 @@
       "licenseConcluded": "Elastic-2.0",
       "licenseDeclared": "Elastic-2.0",
       "name": "supertale-ce",
-      "versionInfo": "2.2.0"
+      "versionInfo": "2.3.0"
     },
     {
       "SPDXID": "SPDXRef-Package-aiohappyeyeballs",

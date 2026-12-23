@@ -582,6 +582,43 @@ def test_m06_ingest_start_task_shape_is_ce_ee_isomorphic(m06_client_factory, bac
     )
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_freezone_world_surface(m06_client_factory, world_surface, available):
+    client, backend, _, _, assets, _ = m06_client_factory("inline")
+    access, meter = world_surface(available)
+
+    response = client.post(
+        f"/api/v1/projects/{_PROJECT}/freezone/image-to-3gs",
+        json={"source_url": assets.image_url, "source_kind": "master"},
+    )
+
+    if available:
+        assert response.status_code == 200
+        assert backend.calls[-1]["queue_kind"] == "world"
+    else:
+        assert response.status_code == 403
+        assert response.json()["detail"] == {
+            "code": "product_surface_unavailable",
+            "surface_code": "world",
+            "message": "世界模型维护中",
+        }
+        assert backend.calls == []
+        assert meter.calls == []
+        assert meter.charges == []
+    access.assert_awaited_once_with("user-alice")
+
+
+def test_freezone_scene_360_uses_default_queue_when_world_disabled(m06_client_factory, world_surface):
+    client, backend, _, _, assets, _ = m06_client_factory("inline")
+    world_surface(False)
+    response = client.post(
+        f"/api/v1/projects/{_PROJECT}/freezone/scene-360",
+        json={"reference_url": assets.scene_master_url, "mode": "candidate"},
+    )
+    assert response.status_code == 200
+    assert backend.calls[-1]["queue_kind"] == "default"
+
+
 def _freezone_task_cases(client: TestClient, assets: SimpleNamespace):
     p = _PROJECT
     image = assets.image_url

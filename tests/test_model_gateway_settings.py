@@ -2075,6 +2075,29 @@ def test_official_media_catalog_rejects_downgrade(monkeypatch, tmp_path):
     assert status["source"] == "bundled"
 
 
+def test_official_catalog_upgrade_adds_seed_15_speech(monkeypatch, tmp_path):
+    _isolate_settings_db(monkeypatch, tmp_path)
+    settings = model_gateway_settings
+    bundle_path = settings._official_media_catalog_bundle_path()
+    current = json.loads(bundle_path.read_text(encoding="utf-8"))
+    previous = {**current, "mediaModels": current["mediaModels"].copy()}
+    previous["catalogVersion"] = "2026.12.03.1"
+    del previous["mediaModels"]["seed-audio-1.5-speech"]
+    old_bundle = tmp_path / "old_bundle.json"
+    old_bundle.write_text(json.dumps(previous), encoding="utf-8")
+    monkeypatch.setattr(settings, "_official_media_catalog_bundle_path", lambda: old_bundle)
+
+    updated, status = settings.install_official_media_catalog(
+        current, source_url="https://catalog.example.test/official_media_models.json"
+    )
+
+    assert updated and status["source"] == "remote"
+    models = {m["id"]: m for m in settings.get_official_media_model_catalog("audio")}
+    assert models["seed-audio-1.5-speech"]["request"]["endpoint"] == "audio/speech"
+    assert models["seed-audio-1.5"]["request"]["endpoint"] == "audio/tasks"
+    assert models["seed-audio-1.0"]["request"]["endpoint"] == "audio/speech"
+
+
 def test_official_media_catalog_rejects_reused_version_with_different_content(
     monkeypatch, tmp_path
 ):

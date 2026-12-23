@@ -402,12 +402,12 @@ def test_fresh_thumbnail_declines_anything_out_of_scope(tmp_path):
 # --- route wiring -----------------------------------------------------------
 
 
-def _client(monkeypatch, project_dir: Path) -> TestClient:
+def _client(monkeypatch, project_dir: Path, *, expect_media_read: bool = True) -> TestClient:
     from novelvideo.api.deps import ProjectResolution
     from novelvideo.api.routes import files
 
     async def fake_resolve_project_scope(project, user, *, required_role="viewer", media_read=False):
-        assert media_read is True
+        assert media_read is expect_media_read
         return ProjectResolution(
             ctx=None,
             username="admin",
@@ -424,6 +424,52 @@ def _client(monkeypatch, project_dir: Path) -> TestClient:
     app.include_router(files.router)
     app.dependency_overrides[files.get_api_user] = lambda: {"username": "admin"}
     return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    "endpoint,variant,filename",
+    [
+        ("media", "thumb", "封面.png"),
+        ("media", "enormous", "封面.png"),
+        ("media", None, "封面.png"),
+        ("media", "thumb", "movie.mp4"),
+        ("files", None, "封面.png"),
+    ],
+)
+def test_library_media_signs_only_the_requested_representation(
+    monkeypatch, tmp_path, endpoint, variant, filename
+):
+    from urllib.parse import quote
+
+    from novelvideo.freezone import library_files
+    from novelvideo.utils.oss_client import image_variant_process
+
+    seen = []
+
+    def resolver(root, rel, *, redirect, signed_params=None):
+        assert root == tmp_path
+        assert rel == f"freezone/_oss/v1/{filename}"
+        assert redirect
+        seen.append(signed_params)
+        return "https://library.example/signed"
+
+    monkeypatch.setattr(library_files, "_resolver", resolver)
+    monkeypatch.setattr(library_files, "_delivery_resolver", resolver)
+    client = _client(monkeypatch, tmp_path, expect_media_read=endpoint == "media")
+    result = client.get(
+        f"/projects/demo/{endpoint}/freezone/_oss/v1/{filename}",
+        params={"st_thumb": variant} if variant else {},
+        follow_redirects=False,
+    )
+    assert result.status_code == 302
+    assert result.headers["location"] == "https://library.example/signed"
+    assert result.headers["cache-control"] == "private, no-store"
+    if endpoint == "files":
+        assert seen == [{"response-content-disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}]
+    elif variant == "thumb" and filename.endswith(".png"):
+        assert seen == [{"x-oss-process": image_variant_process(thumbnails.VARIANTS["thumb"])}]
+    else:
+        assert seen == [None]
 
 
 def _oss_delivery(monkeypatch, rendered: bytes | None = None) -> list[tuple]:

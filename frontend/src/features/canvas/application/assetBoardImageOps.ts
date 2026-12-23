@@ -3,10 +3,8 @@
 import {
   fetchFreezoneJobResult,
   submitFreezoneScene360,
-  submitFreezoneTemplateEdit,
   DEFAULT_FREEZONE_SCENE_360_ASPECT_RATIO,
   FREEZONE_SCENE_360_ASPECT_RATIOS,
-  type FreezoneJobRef,
   type FreezoneScene360AspectRatio,
 } from '@/api/ops';
 import { awaitTaskCompletion } from '@/api/tasks';
@@ -19,12 +17,11 @@ import {
 import { readUrl } from '@/lib/url-params';
 import { useCanvasStore } from '@/stores/canvasStore';
 
-import { GRID_ACTION_MODE_MAP, type GridActionKey } from './gridTemplateAction';
+import { isGridActionKey, recommendedGridRatio, type GridActionKey } from './gridTemplateAction';
 import { generationTaskDescriptor } from './resumeGeneration';
 
 /**
- * 一图流「功能」key。= 11 项能力：10 个宫格模板（复用
- * {@link GRID_ACTION_MODE_MAP}）+ 全景。
+ * 一图流「功能」key。共 11 项能力，包含 10 个宫格模板和全景。
  *
  * 交互形态两个视图现在完全一致：点功能 → 先建一个空的图片生成节点（节点名=功能名）
  * → 在它的输入框里改提示词/参考图/比例、或换成别的功能 → 按 ↑ 才真正提交。
@@ -41,15 +38,13 @@ export type AssetBoardImageOpCategoryKey = 'narrative' | 'space' | 'setting' | '
 
 export interface AssetBoardImageOpDef {
   key: AssetBoardImageOpKey;
-  /** 功能名。同时作为新节点的 displayName，以及提示词为空时下发的 prompt。 */
+  /** 功能名。 */
   label: string;
   /** 功能框里跟在功能名下面的一行短说明（一句话说清这个功能产出什么）。 */
   summary: string;
   /** 选中该功能后，输入框的占位文案（对标 liblib「点击生成，直接基于当前图像生成…」）。 */
   description: string;
   category: AssetBoardImageOpCategoryKey;
-  /** 询价用的硬编码兜底算力（活价没回来时展示，与工具条同源）。 */
-  cost: number;
 }
 
 export const ASSET_BOARD_IMAGE_OP_CATEGORY_LABELS: Record<
@@ -73,7 +68,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '一图推演四格剧情',
     description: '点击生成，直接基于当前图像推演出四格剧情；支持通过文本补充剧情走向。',
     category: 'narrative',
-    cost: 8,
   },
   {
     key: 'serialStoryboard25',
@@ -81,7 +75,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '长段落连贯分镜',
     description: '点击生成，直接基于当前图像生成 25 格连贯分镜；支持通过文本描述段落节奏。',
     category: 'narrative',
-    cost: 32,
   },
   {
     key: 'frameProjection3sLater',
@@ -89,7 +82,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '预测 3 秒后的画面',
     description: '点击生成，推演当前画面 3 秒之后的样子；支持通过文本指定运动或事件。',
     category: 'narrative',
-    cost: 4,
   },
   {
     key: 'frameProjection5sEarlier',
@@ -97,7 +89,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '反推 5 秒前的画面',
     description: '点击生成，反推当前画面 5 秒之前的样子；支持通过文本指定前情。',
     category: 'narrative',
-    cost: 4,
   },
   {
     key: 'multiCameraGrid',
@@ -105,7 +96,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '九个机位一次铺开',
     description: '点击生成，直接基于当前图像铺开九个机位；支持通过文本指定镜头语言。',
     category: 'space',
-    cost: 14,
   },
   {
     key: 'scene360',
@@ -113,7 +103,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '扩成 360° 全景',
     description: '点击生成，把当前图像扩成 360° 全景；比例固定 2:1 / 21:9。',
     category: 'space',
-    cost: 10,
   },
   {
     key: 'characterThreeView',
@@ -121,7 +110,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '角色全身三视图',
     description: '点击生成，直接基于当前图像生成完整的角色三视图；支持通过文本/参考图生成。',
     category: 'setting',
-    cost: 6,
   },
   {
     key: 'faceThreeView',
@@ -129,7 +117,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '五官细节三视图',
     description: '点击生成，直接基于当前图像生成角色脸部三视图；支持通过文本补充五官特征。',
     category: 'setting',
-    cost: 6,
   },
   {
     key: 'productThreeView',
@@ -137,7 +124,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '产品前侧后三视图',
     description: '点击生成，直接基于当前图像生成产品三视图；支持通过文本补充材质与细节。',
     category: 'setting',
-    cost: 6,
   },
   {
     key: 'sceneSettingSheet',
@@ -145,7 +131,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '场景美术设定页',
     description: '点击生成，直接基于当前图像生成场景设定图；支持通过文本补充场景背景。',
     category: 'setting',
-    cost: 6,
   },
   {
     key: 'cinematicLightCorrection',
@@ -153,7 +138,6 @@ export const ASSET_BOARD_IMAGE_OPS: readonly AssetBoardImageOpDef[] = [
     summary: '光影校正到电影级',
     description: '点击生成，把当前图像的光影校正到电影级；支持通过文本指定影调倾向。',
     category: 'texture',
-    cost: 4,
   },
 ];
 
@@ -164,18 +148,8 @@ export const ASSET_BOARD_IMAGE_OP_MAP: Record<AssetBoardImageOpKey, AssetBoardIm
   >;
 
 export function isAssetBoardImageOpKey(value: unknown): value is AssetBoardImageOpKey {
-  return typeof value === 'string' && value in ASSET_BOARD_IMAGE_OP_MAP;
+  return value === 'scene360' || isGridActionKey(value);
 }
-
-/**
- * 是不是 9 个宫格模板之一。询价用得上：宫格走 `image_selection`，全景没有对应
- * 的询价口径，宁可不显示也不摆一个文生图的价上去骗人。
- */
-export function isGridImageOpKey(key: AssetBoardImageOpKey): key is GridActionKey {
-  return key in GRID_ACTION_MODE_MAP;
-}
-
-const isGridOpKey = isGridImageOpKey;
 
 function readString(data: Record<string, unknown>, field: string): string | null {
   const value = data[field];
@@ -220,7 +194,8 @@ export function spawnAssetBoardImageOpNode(
       imageUrl: null,
       previewImageUrl: null,
       // 全景产物本来就是超宽图，先把节点比例摆对，用户不用自己去调。
-      aspectRatio: opKey === 'scene360' ? DEFAULT_FREEZONE_SCENE_360_ASPECT_RATIO : sourceAspectRatio,
+      aspectRatio: opKey === 'scene360'
+        ? DEFAULT_FREEZONE_SCENE_360_ASPECT_RATIO : recommendedGridRatio(opKey, sourceAspectRatio),
       imageOpKey: opKey,
       imageOpSourceUrl: imageSource.split('?')[0],
       isGenerating: false,
@@ -252,6 +227,14 @@ export function switchAssetBoardImageOp(nodeId: string, nextKey: AssetBoardImage
   }
   if (nextKey === 'scene360') {
     patch.aspectRatio = DEFAULT_FREEZONE_SCENE_360_ASPECT_RATIO;
+  } else {
+    // Keep a user-selected ratio when changing templates.
+    const sourceId = store.edges.find((edge) => edge.target === nodeId)?.source;
+    const source = store.nodes.find((candidate) => candidate.id === sourceId);
+    const ratio = readString((source?.data ?? {}) as Record<string, unknown>, 'aspectRatio') ?? DEFAULT_ASPECT_RATIO;
+    if (!isGridActionKey(currentKey) || data.aspectRatio === recommendedGridRatio(currentKey, ratio)) {
+      patch.aspectRatio = recommendedGridRatio(nextKey, ratio);
+    }
   }
   store.updateNodeData(nodeId, patch);
 }
@@ -268,46 +251,14 @@ function resolveScene360AspectRatio(data: Record<string, unknown>): FreezoneScen
     : DEFAULT_FREEZONE_SCENE_360_ASPECT_RATIO;
 }
 
-function submitOp(
-  project: string,
-  opKey: AssetBoardImageOpKey,
-  sourceUrl: string,
-  prompt: string,
-  data: Record<string, unknown>,
-): Promise<FreezoneJobRef> {
-  if (isGridOpKey(opKey)) {
-    return submitFreezoneTemplateEdit(project, {
-      sourceUrl,
-      mode: GRID_ACTION_MODE_MAP[opKey],
-      prompt,
-    });
-  }
-  // 宫格之外只剩全景（多角度/打光已从功能表撤下，见 AssetBoardImageOpKey）。
-  // 全景的比例是它自己那套 2:1 / 21:9，不吃通用比例。
-  const imageSize = readString(data, 'size') ?? undefined;
-  return submitFreezoneScene360(project, {
-    referenceUrl: sourceUrl,
-    aspectRatio: resolveScene360AspectRatio(data),
-    ...(imageSize ? { imageSize } : {}),
-  });
-}
-
-/**
- * 按 ↑ 时真正提交：**把结果写回节点自己**（不像扩图/高清那几个编排那样再建一个
- * 结果节点）——用户是在这个节点上配的参数，产物就该落在这个节点上。
- *
- * 提交 → 轮询 → 回填 url / 写错，与画布上其它一图流编排同一套语义。
- *
- * @returns settle 时 resolve 的后台链（不 reject）。
- */
-export async function runAssetBoardImageOp(nodeId: string): Promise<void> {
+/** 只有全景单独提交。宫格模板由普通图片生成流程拼装请求、计费并回填结果。 */
+export async function runAssetBoardScene360(nodeId: string): Promise<void> {
   const project = readUrl().project;
   const store = useCanvasStore.getState();
   const node = store.nodes.find((candidate) => candidate.id === nodeId);
   if (!node) return;
   const data = node.data as Record<string, unknown>;
-  const opKey = data.imageOpKey;
-  if (!isAssetBoardImageOpKey(opKey)) return;
+  if (data.imageOpKey !== 'scene360') return;
 
   const sourceUrl = readString(data, 'imageOpSourceUrl');
   if (!project || !sourceUrl) {
@@ -317,10 +268,6 @@ export async function runAssetBoardImageOp(nodeId: string): Promise<void> {
     return;
   }
 
-  const def = ASSET_BOARD_IMAGE_OP_MAP[opKey];
-  // 提示词留空就用功能名下发（与工具条「确认即提交」时的行为一致）。
-  const prompt = readString(data, 'prompt') ?? def.label;
-
   store.updateNodeData(nodeId, {
     isGenerating: true,
     generationStartedAt: Date.now(),
@@ -328,7 +275,12 @@ export async function runAssetBoardImageOp(nodeId: string): Promise<void> {
   });
 
   try {
-    const ref = await submitOp(project, opKey, sourceUrl, prompt, data);
+    const imageSize = readString(data, 'size');
+    const ref = await submitFreezoneScene360(project, {
+      referenceUrl: sourceUrl,
+      aspectRatio: resolveScene360AspectRatio(data),
+      ...(imageSize ? { imageSize } : {}),
+    });
     useCanvasStore.getState().updateNodeData(nodeId, generationTaskDescriptor(ref));
     const completed = await awaitTaskCompletion(ref.task_key, project);
     const directUrl = completed.result?.['output_url'] as string | undefined;

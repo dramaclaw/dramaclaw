@@ -69,6 +69,38 @@ def test_aggregate_real_format_dimensions_size_and_identity(tmp_path):
     assert all(e["name"] == "pretend.jpg" for e in errors)
 
 
+def test_reference_rules_probe_only_project_bound_library_working_copies(tmp_path, monkeypatch):
+    from novelvideo.freezone import library_files
+    from novelvideo.freezone.library_task_inputs import library_request_scope
+    from novelvideo.freezone.paths import resolve_static_url_to_path
+
+    project = tmp_path / "project"
+    project.mkdir()
+    scratch = tmp_path / "random-worker-filename.png"
+    Image.new("RGB", (200, 300)).save(scratch)
+    rel = "freezone/_oss/v1/0.png"
+    rules = {"referenceImageMinWidth": 300}
+
+    def resolve(root, path, *, redirect):
+        assert root == project and path == rel and not redirect
+        return scratch
+
+    monkeypatch.setattr(library_files, "_resolver", resolve)
+    with library_request_scope():
+        path = resolve_static_url_to_path(rel, project)
+        items = [{"type": "image", "path": str(path)}]
+        error, = validation.validate_reference_media(items, rules, project)
+        assert (error["code"], error["reference_key"], error["name"]) == ("minWidth", rel, "0.png")
+        assert not validation.validate_reference_media(
+            items, {"referenceImageFormats": ["png"]}, project
+        )
+        denied, = validation.validate_reference_media(items, rules, tmp_path / "other-project")
+        assert denied["code"] == "unreadable"
+        assert denied["reference_key"] == ""
+    expired, = validation.validate_reference_media(items, rules, project)
+    assert expired["code"] == "unreadable"
+
+
 def test_unreadable_and_remote_fail_without_path_disclosure(tmp_path):
     path = tmp_path / "broken.wav"
     path.write_bytes(b"not audio")

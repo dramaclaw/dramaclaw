@@ -256,9 +256,14 @@ describe("CANVAS_OUTLINE_FILTERS", () => {
     expect([...seen].sort()).toEqual([...expected].sort());
   });
 
-  it("maps 全部 to an empty type list", () => {
+  it("maps 全部 to an empty list and processing nodes to their media category", () => {
     expect(outlineFilterTypes("all")).toEqual([]);
-    expect(outlineFilterTypes("audio")).toEqual([CANVAS_NODE_TYPES.audio]);
+    expect(outlineFilterTypes("audio")).toEqual([
+      CANVAS_NODE_TYPES.audio, CANVAS_NODE_TYPES.separation,
+    ]);
+    expect(outlineFilterTypes("video")).toEqual(expect.arrayContaining([
+      CANVAS_NODE_TYPES.videoVoice, CANVAS_NODE_TYPES.dubbing,
+    ]));
     // 上面那条 exactly-once 棘轮只管「被某个档收了」，收进哪个档它无感。
     expect(outlineFilterTypes("world")).toContain(CANVAS_NODE_TYPES.previz);
   });

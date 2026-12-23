@@ -264,6 +264,10 @@ def test_only_placement_free_canvas_routes_opt_out_of_the_home_node_guard() -> N
 
     canvas_routes: dict[str, list[ast.Call]] = {}
     opt_outs_inside_routes: set[ast.Call] = set()
+    audio_task_routes = {
+        "freezone_audio_creation_models", "freezone_audio_creation_quote", "freezone_audio_creation",
+    }
+    guarded_audio_task_routes: set[str] = set()
     router_decorators = 0
 
     for node in ast.walk(tree):
@@ -284,6 +288,8 @@ def test_only_placement_free_canvas_routes_opt_out_of_the_home_node_guard() -> N
             canvas_routes[node.name] = resolver_calls
             opt_outs_inside_routes.update(call for call in resolver_calls if _opts_out_of_the_guard(call))
         else:
+            if node.name in audio_task_routes and resolver_calls:
+                guarded_audio_task_routes.add(node.name)
             assert [call.lineno for call in resolver_calls if _opts_out_of_the_guard(call)] == [], (
                 f"非画布路由 {node.name} 传了 require_home_node=False"
             )
@@ -309,7 +315,8 @@ def test_only_placement_free_canvas_routes_opt_out_of_the_home_node_guard() -> N
     # table in the project's local SQLite, so it keeps the default guard like the draft routes.
     # The project audio model catalog is an audio route with the default home-node guard.
     # Deleting an account voice (DELETE audio/voices/{voice_id}) is an audio route with the default guard.
-    assert router_decorators == 133
+    assert guarded_audio_task_routes == audio_task_routes
+    assert router_decorators == 136
     assert len(canvas_routes) == 40
 
     assert set(canvas_routes) >= PLACEMENT_FREE_CANVAS_ROUTES

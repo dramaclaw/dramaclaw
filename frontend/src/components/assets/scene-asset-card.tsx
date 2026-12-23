@@ -62,6 +62,7 @@ interface SceneAssetCardProps {
   reversePromotion?: CreditPromotionDisplay | null;
   panoCost?: string;
   panoPromotion?: CreditPromotionDisplay | null;
+  worldUnavailableMessage?: string;
   singleFaceStageCost?: string;
   singleFaceStagePromotion?: CreditPromotionDisplay | null;
   singleFaceStageDisabledReason?: string;
@@ -189,12 +190,13 @@ export function SceneAssetCard({
   reversePromotion,
   panoCost,
   panoPromotion,
+  worldUnavailableMessage,
   singleFaceStageCost,
   singleFaceStagePromotion,
-  singleFaceStageDisabledReason,
+  singleFaceStageDisabledReason: singleFaceBillingReason,
   panoStageCost,
   panoStagePromotion,
-  panoStageDisabledReason,
+  panoStageDisabledReason: panoBillingReason,
   customUploading = false,
   customDeleting = false,
   onEdit,
@@ -236,6 +238,8 @@ export function SceneAssetCard({
     : t("assets.scenes.generatePanoFromText");
   const stage = scene.stage_3gs;
   const canOpenStageViewer = Boolean(onOpenStageViewer);
+  const singleFaceStageDisabledReason = worldUnavailableMessage ?? singleFaceBillingReason;
+  const panoStageDisabledReason = worldUnavailableMessage ?? panoBillingReason;
   const pendingStageFeature =
     pendingStageSource === "pano"
       ? t("assets.scenes.stage.panoFeature")
@@ -496,6 +500,9 @@ export function SceneAssetCard({
                     <Package className="size-4 text-cyan-400" />
                     {t("assets.scenes.stage.title")}
                   </div>
+                  {worldUnavailableMessage && (
+                    <p className="text-xs text-destructive">{worldUnavailableMessage}</p>
+                  )}
                 </div>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -648,6 +655,7 @@ export function SceneAssetCard({
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               variant="outline"
+              disabled={Boolean(worldUnavailableMessage)}
               onClick={() => {
                 const source = pendingStageSource;
                 setPendingStageSource(null);

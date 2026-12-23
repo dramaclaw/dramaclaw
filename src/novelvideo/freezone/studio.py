@@ -1607,7 +1607,7 @@ async def import_media_to_film(
         node_id=node_id,
     )
     film_dir = _require_film(film)
-    source = _resolve_import_source(source_url, Path(project_dir))
+    source = await asyncio.to_thread(_resolve_import_source, source_url, Path(project_dir))
     digest = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:8]
     stem = _safe_segment((label or source.stem)[:24], "media")[:24]
     asset_name = f"{_IMPORT_PREFIX}{digest}-{stem}{source.suffix.lower()}"

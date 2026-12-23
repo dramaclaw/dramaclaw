@@ -10,6 +10,7 @@
 import { useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 
+import { withMediaVariant } from '@/lib/media-url';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
 import type { LibraryItem } from './assetLibraryItems';
 import { AudioPreviewPlayer, formatAudioClock } from '@/components/ui/audio-preview-player';
@@ -25,7 +26,7 @@ export function AssetLibraryItemMedia({ entry }: AssetLibraryItemMediaProps) {
   if (entry.media === 'audio') return <AudioPreviewPlayer key={src} src={src} layout="card" />;
   return (
     <img
-      src={src}
+      src={withMediaVariant(src, 'thumb')}
       alt={entry.name}
       className="h-full w-full object-cover"
       draggable={false}

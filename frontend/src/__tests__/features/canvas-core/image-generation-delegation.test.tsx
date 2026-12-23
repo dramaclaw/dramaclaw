@@ -113,9 +113,9 @@ beforeEach(() => {
   vi.mocked(awaitTaskCompletion).mockImplementation(async (taskKey) => completedTask(taskKey, `/static/${taskKey}.png`));
 });
 afterEach(() => { cleanup(); clearWorkflowProductOperation('img-1'); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-async function prepare(name: string, nodes: CanvasNode[], blocked = false): Promise<ImageGenerationRequestContext> {
+async function prepare(name: string, nodes: CanvasNode[], modelOptions: Partial<ModelOption> = {}): Promise<ImageGenerationRequestContext> {
   mocks.projectId = `delegation/${name}`;
-  mocks.catalog = blocked ? [{ ...catalog[0], referenceImageMax: 1 }] : catalog;
+  mocks.catalog = [{ ...catalog[0], ...modelOptions }];
   const edges = nodes.slice(1).map(n => ({ id: n.id, source: n.id, target: 'img-1' }));
   useCanvasStore.getState().setCanvasData(nodes, edges);
   getFreezoneImageModelsSnapshot(mocks.projectId);
@@ -125,7 +125,8 @@ async function prepare(name: string, nodes: CanvasNode[], blocked = false): Prom
 }
 describe('shared image generation delegation', () => {
   it.each(cases)('$name', async fixture => {
-    const ctx = await prepare(fixture.name, [node(fixture.data), ...(fixture.source ? [fixture.source] : [])], fixture.blocked);
+    const ctx = await prepare(fixture.name, [node(fixture.data), ...(fixture.source ? [fixture.source] : [])],
+      fixture.blocked ? { referenceImageMax: 1 } : {});
     if (fixture.operation) {
       ctx.productOperation = { projectId: ctx.projectId, operationId: 'operation-1', generationAttemptId: 'attempt-1' };
       bindWorkflowProductOperation(ctx.nodeId, ctx.productOperation);
@@ -216,8 +217,7 @@ describe('shared image generation delegation', () => {
       expect(commits).toStrictEqual(autoCommit ? [{ nodeId: 'img-1', auto: true }] : []);
     } finally { unsubscribe(); }
   });
-  it('generate_image publishes the pure action result', async () => {
-    await prepare('subscriber', [node()]);
+  async function dispatchImageAction() {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     function Target() {
@@ -232,11 +232,52 @@ describe('shared image generation delegation', () => {
       render(<QueryClientProvider client={client}><ReactFlowProvider><Target /></ReactFlowProvider></QueryClientProvider>);
       act(() => { dispatchNodeAction({ nodeId: 'img-1', action: 'generate_image', requestId: 'action-1', executionMode: 'workflow' }); });
       await waitFor(() => expect(published).toBeDefined());
-      expect(published).toStrictEqual({ requestId: 'action-1', nodeId: 'img-1', action: 'generate_image',
-        ...imageGenerationActionResult({ settleOutcome: { kind: 'output', output: {
-          task_key: 'task-1', task_type: 'freezone_gen', job_id: 'job-1', imageUrl: '/static/task-1.png', imageUrls: ['/static/task-1.png'],
-        } }, settled: [{ status: 'fulfilled', value: 'completed' }] }),
-      });
+      return published;
     } finally { unsubscribe(); cleanup(); client.clear(); }
+  }
+
+  it('generate_image publishes the pure action result', async () => {
+    await prepare('subscriber', [node()]);
+    expect(await dispatchImageAction()).toStrictEqual({ requestId: 'action-1', nodeId: 'img-1', action: 'generate_image',
+      ...imageGenerationActionResult({ settleOutcome: { kind: 'output', output: {
+        task_key: 'task-1', task_type: 'freezone_gen', job_id: 'job-1', imageUrl: '/static/task-1.png', imageUrls: ['/static/task-1.png'],
+      } }, settled: [{ status: 'fulfilled', value: 'completed' }] }),
+    });
+  });
+
+  it('reports an error instead of accepting a stale grid result after disconnection', async () => {
+    const saved = { imageUrl: '/static/old.png', workflowResultStale: true };
+    await prepare('disconnected grid', [node({
+      ...saved, imageOpKey: 'multiCameraGrid', imageOpSourceUrl: '/static/upstream.png',
+    }), source]);
+    useCanvasStore.getState().deleteEdge('source');
+    expect(await dispatchImageAction()).toMatchObject({
+      action: 'generate_image', status: 'error', error: 'node.imageGen.templateNeedsReference',
+    });
+    expect(apiCall).not.toHaveBeenCalled();
+    expect(useCanvasStore.getState().nodes[0].data).toMatchObject(saved);
+  });
+
+  it('displays and submits auto for an auto-only grid without rewriting the saved ratio', async () => {
+    await prepare('auto-only grid', [node({ imageOpKey: 'multiCameraGrid', aspectRatio: '16:9' }), source],
+      { ratioOptions: ['auto'] });
+    const { result } = renderHook(() => useImageGenerationForm('img-1'));
+    expect(result.current.formProps.aspectRatio).toBe('auto');
+    await act(async () => { await result.current.submit({ attachStoryFrame: false }); });
+    expect(vi.mocked(apiCall).mock.calls[0][1]?.json).toMatchObject({
+      template_mode: 'multi_camera_nine_grid', aspect_ratio: 'auto',
+    });
+    expect(useCanvasStore.getState().nodes[0].data).toMatchObject({ aspectRatio: '16:9' });
+  });
+
+  it.each([undefined, 'scene360'])('keeps the non-grid form and text-only submission unchanged for %s', async imageOpKey => {
+    await prepare(`non-grid-${imageOpKey}`, [node({ imageOpKey, aspectRatio: '16:9' })], { ratioOptions: ['auto'] });
+    const { result } = renderHook(() => useImageGenerationForm('img-1'));
+    expect(result.current.formProps.aspectRatio).toBe('16:9');
+    expect(result.current.submitDisabled).toBe(false);
+    await act(async () => { await result.current.submit({ attachStoryFrame: false }); });
+    const body = vi.mocked(apiCall).mock.calls[0][1]?.json;
+    expect(body).toMatchObject({ gen_mode: 'text_to_image', aspect_ratio: 'auto' });
+    expect(body).not.toHaveProperty('template_mode');
   });
 });

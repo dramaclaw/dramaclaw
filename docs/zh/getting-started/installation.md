@@ -28,9 +28,9 @@ DramaClaw CE 是单机服务,**无需 PostgreSQL / Redis**。Docker 起 `api` + 
 | **Windows** | Docker Desktop,启用 **WSL2** 后端(Settings → General → Use WSL2) |
 | **Linux** | Docker Engine + `docker-compose-plugin`(各发行版包管理器) —— Docker Compose **≥ 2.24**(`docker compose version` 确认;compose 文件用了 `env_file` 长语法) |
 
-装好后，选择**官方镜像**或**源码构建**。使用 v2.2.0 官方镜像不需要克隆网关源码；
-按[快速开始的方式 A](quickstart.md)指定 `DRAMACLAW_VERSION=2.2.0`
-和 `DRAMACLAW_GATEWAY_VERSION=v1.0.0-rc.24-dramaclaw.5`。
+装好后，选择**官方镜像**或**源码构建**。使用 v2.3.0 官方镜像不需要克隆网关源码；
+按[快速开始的方式 A](quickstart.md)指定 `DRAMACLAW_VERSION=2.3.0`
+和 `DRAMACLAW_GATEWAY_VERSION=v1.0.0-rc.24-dramaclaw.6`。
 
 需要构建本地代码时：
 
@@ -116,7 +116,7 @@ API 启动时会记录 `canvas_core unavailable` 警告，创建画布会返回 
 能否执行，但不能据此证明它带有凭据保护补丁，请勿用官方原版 Codex CLI 替代。
 下载或校验失败时，脚本会在启动服务前退出，不会回退到其他后端。
 
-v2.2.0 Docker 构建已内置凭据保护版 Codex 0.162.0。源码和发布版 Compose 均默认选择 Codex；
+v2.3.0 Docker 构建已内置凭据保护版 Codex 0.162.0。源码和发布版 Compose 均默认选择 Codex；
 如显式设置 `DRAMACLAW_CHAT_BACKEND`，请保持为 `codex`。
 上面本地 Python 命令中的 `CODEX_BIN` 是宿主机路径，不是容器内路径。
 CE 默认 `ST_EDITION=ce`、免登录单本地用户、任务进程内 inline 执行(无 Ray/Redis/Celery)。
@@ -135,7 +135,7 @@ curl http://localhost:8780/api/v1/config   # 返回 200 即正常
 mkdir -p state/newapi
 docker run -d --name dramaclaw-gateway -p 127.0.0.1:3000:3000 \
   -v "$PWD/state/newapi:/data" \
-  claymorelab/dramaclaw-gateway:v1.0.0-rc.24-dramaclaw.5
+  claymorelab/dramaclaw-gateway:v1.0.0-rc.24-dramaclaw.6
 ```
 
 或者在旁边的 `dramaclaw-gateway` checkout 里构建并用 `SQLITE_PATH` 指向该文件来启动。模式配置见[配置模型供应商](configuring-models.md)。

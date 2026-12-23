@@ -38,12 +38,13 @@ logger = logging.getLogger(__name__)
 async def _run_image_output(envelope: dict[str, Any], ctx: ProjectContext, *, vectorize: bool) -> dict[str, Any]:
     from novelvideo.api.deps import make_static_url_for_context
     from novelvideo.freezone.image_outputs import transcode_gif, vectorize_image
+    from novelvideo.freezone.library_task_inputs import library_input_for
     from novelvideo.freezone.paths import output_path_for_job
 
     payload = envelope.get("payload") or {}
     project_dir = Path(ctx.output_dir).resolve()
     source = Path(str(payload["source_path" if vectorize else "video_path"])).resolve()
-    if not source.is_relative_to(project_dir):
+    if not source.is_relative_to(project_dir) and library_input_for(project_dir, source) is None:
         raise ValueError("素材不属于当前项目。")
     job_id = str(payload["job_id"])
     if not job_id or Path(job_id).name != job_id or job_id in {".", ".."}:
@@ -756,6 +757,8 @@ def _append_node_history(
     for key in ("generation_attempt_id", "product_operation_id"):
         if payload.get(key):
             extra[key] = str(payload[key])
+    if payload.get("template_mode"):
+        extra["template_mode"] = payload["template_mode"]
     record = build_node_history_record(
         task_type=task_type,
         job_id=job_id,
@@ -770,7 +773,7 @@ def _append_node_history(
         media_type=media_type,
         result=result,
         error=error,
-        prompt=payload.get("prompt") or payload.get("input"),
+        prompt=payload.get("history_prompt", payload.get("prompt") or payload.get("input")),
         extra=extra,
     )
 
@@ -1812,6 +1815,13 @@ def run_freezone_video_erase(
     return _run_cancellable(envelope, _run_freezone_video_erase_async(envelope, ctx))
 
 
+def run_freezone_audio_creation(envelope, ctx):
+    from novelvideo.freezone.audio_tasks import run_audio_task
+
+    context = _extract_trusted_egress_context(envelope)
+    return _run_cancellable(envelope, run_audio_task(ctx, envelope["payload"], context=context))
+
+
 def run_freezone_video_upscale(
     envelope: dict[str, Any], ctx: ProjectContext
 ) -> dict[str, Any]:
@@ -2475,6 +2485,9 @@ register_project_task_runner(
 )
 register_project_task_runner(
     "freezone_audio_separate", run_freezone_audio_separate, requires_home_node=False
+)
+register_project_task_runner(
+    "freezone_audio_creation", run_freezone_audio_creation, requires_home_node=True
 )
 register_project_task_runner(
     "freezone_video_compose", run_freezone_video_compose, requires_home_node=False

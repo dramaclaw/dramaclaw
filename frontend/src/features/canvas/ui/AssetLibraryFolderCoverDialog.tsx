@@ -12,6 +12,7 @@ import { Loader2, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { withMediaVariant } from '@/lib/media-url';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
 import { folderCoverUrl, type AssetFolder } from './assetLibraryItems';
 
@@ -123,7 +124,7 @@ export function AssetLibraryFolderCoverDialog({
                   }`}
                 >
                   <img
-                    src={resolveImageDisplayUrl(entry.url)}
+                    src={withMediaVariant(resolveImageDisplayUrl(entry.url), 'thumb')}
                     alt={entry.name}
                     className="h-full w-full object-cover"
                     draggable={false}

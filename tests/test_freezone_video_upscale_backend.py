@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -439,6 +440,40 @@ async def test_video_upscale_probe_returns_user_scoped_model_resolutions(
 
     assert result["data"]["upscale_resolutions"] == ["1080p", "4k"]
     assert result["data"]["frame_rate_resolutions"] == ["1080p", "2k"]
+
+
+async def test_upscale_probe_keeps_event_loop_responsive_during_library_read(tmp_path, monkeypatch):
+    from novelvideo.freezone import library_files
+
+    loop = asyncio.get_running_loop()
+    responded = threading.Event()
+    materialized = tmp_path / "cached.mp4"
+    materialized.write_bytes(b"video")
+
+    def slow_resolver(root, relative_path, *, redirect):
+        assert (root, relative_path, redirect) == (tmp_path, "freezone/_oss/test.mp4", False)
+        loop.call_soon_threadsafe(responded.set)
+        assert responded.wait(timeout=3), "the library read blocked the event loop"
+        return materialized
+
+    async def project(*args, **kwargs):
+        return SimpleNamespace(requester_user_id="member"), "owner", "project", tmp_path, tmp_path
+
+    async def probe(path):
+        assert path == str(materialized)
+        return {"width": 100, "height": 100}
+
+    async def catalog(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(library_files, "_resolver", slow_resolver)
+    monkeypatch.setattr(freezone_routes, "_resolve_freezone_project", project)
+    monkeypatch.setattr(freezone_routes, "_scoped_media_model_catalog", catalog)
+    monkeypatch.setattr(freezone_jobs, "probe_video_stream", probe)
+    result = await freezone_routes.freezone_video_upscale_probe(
+        project="project", source_url="freezone/_oss/test.mp4", enhancement_model="standard", user={},
+    )
+    assert result["data"]["width"] == 100
 
 
 @pytest.mark.parametrize(

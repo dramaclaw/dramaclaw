@@ -40,6 +40,9 @@ export interface AssetLibraryUploadPick {
 export interface AssetLibraryUploadDialogProps {
   open: boolean;
   /** 可作为保存位置的文件夹（主线已被调用方剔除）。 */
+  organization?: boolean;
+  orgOnly?: boolean;
+  orgFolder?: string;
   folders: AssetFolder[];
   /** 打开时默认选中的保存位置，通常是当前正在看的文件夹。 */
   defaultFolderKey?: AssetFolderKey | null;
@@ -53,6 +56,7 @@ export interface AssetLibraryUploadDialogProps {
     picks: AssetLibraryUploadPick[],
     folder: AssetFolderKey,
     category: AssetCategory | null,
+    target?: 'project' | 'org',
   ) => void;
   onClose: () => void;
 }
@@ -79,6 +83,9 @@ function pickId(): string {
 export function AssetLibraryUploadDialog({
   open,
   folders,
+  organization,
+  orgOnly,
+  orgFolder,
   defaultFolderKey,
   categories,
   allowedMedia,
@@ -90,6 +97,7 @@ export function AssetLibraryUploadDialog({
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const pickedRef = useRef<PickedFile[]>([]);
   pickedRef.current = picked;
+  const [shared, setShared] = useState(false);
   const [folderKey, setFolderKey] = useState<AssetFolderKey | null>(null);
   const [category, setCategory] = useState<AssetCategory | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
@@ -108,6 +116,7 @@ export function AssetLibraryUploadDialog({
   // 每次打开都从干净状态起：保存位置带上当前正在看的文件夹，标签留空（不猜）。
   useEffect(() => {
     if (!open) return;
+    setShared(Boolean(orgOnly));
     setFolderKey(defaultFolderKey ?? null);
     setCategory(null);
     setFolderOpen(false);
@@ -115,7 +124,7 @@ export function AssetLibraryUploadDialog({
     setNewFolderOpen(false);
     setIsDragging(false);
     setFileError(null);
-  }, [open, defaultFolderKey]);
+  }, [open, defaultFolderKey, orgOnly]);
 
   useEffect(() => {
     if (open) return;
@@ -178,10 +187,16 @@ export function AssetLibraryUploadDialog({
 
   const selectedFolder = folders.find((folder) => folder.key === folderKey);
   const selectedCategory = categories.find((c) => c.key === category);
-  const canSubmit = picked.length > 0 && Boolean(folderKey);
+  const canSubmit = picked.length > 0 && (shared || Boolean(folderKey));
 
   const handleSubmit = () => {
-    if (!canSubmit || !folderKey) return;
+    if (!canSubmit) return;
+    if (shared) {
+      onSubmit(picked.map(({ file, media }) => ({ file, media })), orgFolder ?? 'other', category, 'org');
+      onClose();
+      return;
+    }
+    if (!folderKey) return;
     onSubmit(
       picked.map(({ file, media: kind }) => ({ file, media: kind })),
       folderKey,
@@ -355,7 +370,17 @@ export function AssetLibraryUploadDialog({
               {t('canvas.assetLibrary.upload.settingsHint')}
             </p>
             <div className="mt-4 space-y-4">
-              <div className="relative">
+              {organization && (
+                <div>
+                  <label className="flex items-center gap-2 text-xs font-medium">
+                    <input type="checkbox" checked={shared} disabled={orgOnly}
+                      onChange={event => setShared(event.target.checked)} />
+                    {t('canvas.assetLibrary.shared.org')}
+                  </label>
+                  {shared && <p className="mt-1 text-xs text-muted-foreground">{t('canvas.assetLibrary.shared.notice')}</p>}
+                </div>
+              )}
+              <div className="relative" hidden={shared}>
                 <div className="mb-1.5 text-xs font-medium text-foreground">
                   {t('canvas.assetLibrary.upload.destination')} <span className="text-destructive">*</span>
                 </div>

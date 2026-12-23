@@ -51,6 +51,8 @@ import {
   type AssetFolderKey,
   type LibraryItem,
 } from "@/features/canvas/ui/assetLibraryItems";
+import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
+import { libraryOssEnabled } from "@/lib/runtime-config";
 import { AssetLibraryNewFolderDialog } from "@/features/canvas/ui/AssetLibraryNewFolderDialog";
 
 interface AssetLibraryBrowserProps {
@@ -73,6 +75,7 @@ export function AssetLibraryBrowser({
 }: AssetLibraryBrowserProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const [manage, setManage] = useState(false);
   const [openKey, setOpenKey] = useState<AssetFolderKey | null>(null);
   const [renameEntry, setRenameEntry] = useState<LibraryItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -170,16 +173,26 @@ export function AssetLibraryBrowser({
   }
 
   // 库为空、也没建过文件夹时不摆两个空目录，直接说清入口在弹窗里，省得用户在侧栏里找上传。
+  const manager = libraryOssEnabled() && (
+    <>
+      <button type="button" className="mx-2 my-1 rounded-md bg-secondary px-3 py-2 text-xs text-primary hover:bg-accent"
+        onClick={() => setManage(true)}>{t("canvas.assetLibrary.shared.manage")}</button>
+      {manage && <AssetLibraryModal mode="manage" open project={project} onSendItemToCanvas={onSendToCanvas}
+        onSuccess={refreshLibrary} onClose={() => { setManage(false); refreshLibrary(); }} />}
+    </>
+  );
   if (items.length === 0 && (foldersQuery.data?.length ?? 0) === 0) {
     return (
       <div className="min-h-0 flex-1 px-4 py-6 text-center text-[11px] leading-relaxed text-white/25">
-        {t("freezone.assetBrowser.empty")}
+        {manager}
+        <p>{t("freezone.assetBrowser.empty")}</p>
       </div>
     );
   }
 
   return (
     <>
+      {manager}
       {/* ── 面包屑（进了文件夹才有） ── */}
       {openFolder ? (
         <div className="flex shrink-0 items-center gap-1 px-3 pt-2.5 pb-1.5 text-xs text-white/40">
