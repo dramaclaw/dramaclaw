@@ -1574,7 +1574,8 @@ async def test_apply_library_upload(generated_api, item_id, monkeypatch):
 
 
 @pytest.mark.parametrize("media", ["video", "audio"])
-async def test_apply_library_invalid_media(generated_api, media):
+async def test_apply_library_invalid_media(generated_api, media, monkeypatch):
+    from novelvideo.freezone import paths
     from novelvideo.freezone.video_node import add_video_character_library_item
 
     env = generated_api
@@ -1583,11 +1584,16 @@ async def test_apply_library_invalid_media(generated_api, media):
     item = add_video_character_library_item(
         root, name="sample", media=media, video_url="/sample.mp4", audio_url="/sample.flac"
     )
+
+    def unexpected_resolution(*args, **kwargs):
+        pytest.fail("Invalid media must be rejected before resolving the audio URL")
+
+    monkeypatch.setattr(paths, "resolve_static_url_to_path", unexpected_resolution)
     body = library_body(item["id"])
     result = await env.client.post(voice_url(action="apply-library"), json=body)
     assert result.status_code == 422 and result.json()["code"] == "invalid_input"
     if media == "audio":
-        assert "wav" in result.json()["error"]
+        assert result.json()["error"] == "仅支持 mp3 / wav / m4a / aac / ogg"
 
 
 async def test_apply_library_rejects_outside_project(generated_api):

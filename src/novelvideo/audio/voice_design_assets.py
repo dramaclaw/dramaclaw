@@ -1,5 +1,6 @@
 """Publish validated private previews as independent project audio assets."""
 
+from collections.abc import Callable
 from hashlib import sha256
 import math
 import os
@@ -61,7 +62,9 @@ def _library_item(project_dir: Path, item_id: str) -> dict | None:
     )
 
 
-def load_library_voice_asset(project_dir: Path, asset_id: str) -> tuple[dict, bytes]:
+def load_library_voice_asset(
+    project_dir: Path, asset_id: str, *, validate_url: Callable[[str], None] | None = None
+) -> tuple[dict, bytes]:
     """Return source metadata and bytes for a registered project audio item."""
     try:
         item_id = f"voice-design:{UUID(asset_id)}"
@@ -81,6 +84,8 @@ def load_library_voice_asset(project_dir: Path, asset_id: str) -> tuple[dict, by
         _validate_design(item, metadata)
     with library_file_scope():
         try:
+            if validate_url is not None:
+                validate_url(url)
             path = paths.resolve_static_url_to_path(url, project_dir)
             if metadata is not None:
                 return metadata, _verified_bytes(path, metadata["sha256"])

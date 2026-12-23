@@ -1476,9 +1476,24 @@ async def apply_library_character_voice(
     except ValueError:
         asset_id = body.asset_id
 
+    class UnsupportedVoiceSample(Exception):
+        pass
+
     def read_content(_storage):
+        filename = ""
+
+        def validate_url(url: str) -> None:
+            nonlocal filename
+            filename = Path(unquote(urlsplit(url).path)).name
+            if not is_supported_voice_sample(filename):
+                raise UnsupportedVoiceSample
+
         try:
-            metadata, content = load_library_voice_asset(project_dir, asset_id)
+            _, content = load_library_voice_asset(project_dir, asset_id, validate_url=validate_url)
+        except UnsupportedVoiceSample:
+            return voice_error(
+                "invalid_input", body.save_request_id, "仅支持 mp3 / wav / m4a / aac / ogg"
+            )
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
@@ -1487,11 +1502,6 @@ async def apply_library_character_voice(
                 body.save_request_id,
                 "音频已撤回或删除，请重新选择",
                 status_code=409,
-            )
-        filename = Path(unquote(urlsplit(metadata["url"]).path)).name
-        if not is_supported_voice_sample(filename):
-            return voice_error(
-                "invalid_input", body.save_request_id, "仅支持 mp3 / wav / m4a / aac / ogg"
             )
         if not content:
             return voice_error("invalid_input", body.save_request_id, "音频文件为空")
