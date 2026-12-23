@@ -885,8 +885,9 @@ export function AssetLibraryModal({
   const voiceAction = (entry: LibraryItem) => {
     if (!onSelectVoiceAsset || entry.media !== 'audio') return null;
     const { id, name } = entry;
-    // Shared preview endpoints may omit the extension until import.
-    const extension = entry.url.split(/[?#]/)[0]?.match(/\.([^./]+)$/)?.[1];
+    // Shared preview URLs may omit the extension.
+    const extension = entry.url.split(/[?#]/)[0]?.match(/\.([^./]+)$/)?.[1]
+      ?? (typeof entry.raw.ext === 'string' ? entry.raw.ext.trim().replace(/^\./, '') : undefined);
     const unsupported = extension
       ? !/^(mp3|wav|m4a|aac|ogg)$/i.test(extension)
       : entry.raw.scope !== 'org';

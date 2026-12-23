@@ -257,6 +257,28 @@ const shared = {
   ],
 };
 
+async function sharedVoiceButton(ext: string) {
+  catalog.mockResolvedValue({
+    ...shared,
+    items: [{ ...shared.items[0], ext }],
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "组织共享" }));
+  return screen.findByRole("button", { name: "使用此声音" });
+}
+
+it("disables unsupported shared audio before import", async () => {
+  const button = await sharedVoiceButton("flac");
+  expect(button).toBeDisabled();
+  expect(button.title).toMatch(/wav/i);
+  fireEvent.click(button);
+  expect(importAsset).not.toHaveBeenCalled();
+});
+
+it("allows shared audio with a dotted uppercase MP3 extension", async () => {
+  expect(await sharedVoiceButton(".MP3")).toBeEnabled();
+});
+
 it("starts in project and imports shared audio only after confirmation, once across retries", async () => {
   catalog.mockResolvedValue(shared);
   importAsset.mockResolvedValue({ id: "oss:one", raw: { scope: "project" } });
