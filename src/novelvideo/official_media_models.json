@@ -584,7 +584,7 @@
           "vi": {"summary":"Chọn khung đầu và cuối cho cảnh có độ phân giải cao.","detail":"Dùng hai khung để định hướng chuyển cảnh hoặc chỉ nhập mô tả.","tags":["4K"]}
         },
         "ratioOptions": ["1:1", "16:9", "4:3", "3:4", "9:16", "21:9", "auto"],
-        "supportedModes": ["text_to_video", "first_last_frame", "all_reference", "image_reference"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "all_reference", "image_to_video", "image_reference"],
         "referenceAudioMax": 3,
         "referenceImageMax": 9,
         "referenceVideoMax": 3,

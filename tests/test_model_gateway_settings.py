@@ -3601,6 +3601,7 @@ def test_official_media_model_catalog_uses_ce_export_shape(monkeypatch, tmp_path
     assert seedance_25["apiModel"] == "newapi_seedance-2.5"
     assert seedance_25["resolutionOptions"] == ["480p", "720p", "1080p", "4k"]
     assert seedance_25["ratioOptions"][-1] == "auto"
+    assert {"first_frame", "image_to_video"} <= set(entries["seedance-2.0"]["supportedModes"])
     seedance = entries["seedance-2.0-mini"]
     assert seedance["apiModel"] == "newapi_seedance-2.0-mini"
     assert "video_edit" in seedance["supportedModes"]
