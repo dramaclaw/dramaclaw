@@ -48,11 +48,7 @@ import { withMediaVariant } from '@/lib/media-url';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
 import { downloadUrlAsFile } from '@/lib/browserDownload';
 import { VoiceDesignHistoryPanel } from '@/components/assets/voice-design-history';
-import {
-  voiceDesignLibraryAssetSchema,
-  type VoiceDesignLibraryAsset,
-  type VoiceDesignReady,
-} from '@/types/voice-design';
+import type { VoiceDesignReady } from '@/types/voice-design';
 import { AssetLibraryItemMedia } from './AssetLibraryItemMedia';
 import { AssetLibraryPreviewDialog } from './AssetLibraryPreviewDialog';
 import { Button } from '@/components/ui/button';
@@ -115,13 +111,21 @@ export interface AssetLibrarySelection {
   name: string;
 }
 
+export interface LibraryVoiceSelection {
+  id: string;
+  name: string;
+  importToProject?: () => Promise<string | null>;
+}
+
 export interface AssetLibraryModalProps {
   /** 管理态负责查看/维护资产；选材态只负责把素材交给节点。 */
   mode: 'manage' | 'pick';
   projectOnly?: boolean;
+  /** Browse shared assets while opening and uploading in the project library. */
+  projectUploadsOnly?: boolean;
   initialView?: 'assets' | 'recent';
   onSelectCandidate?: (candidate: VoiceDesignReady) => void;
-  onSelectVoiceAsset?: (asset: VoiceDesignLibraryAsset) => void;
+  onSelectVoiceAsset?: (asset: LibraryVoiceSelection) => void;
   selectionDisabled?: boolean;
   open: boolean;
   project: string | null;
@@ -161,6 +165,7 @@ export function AssetLibraryModal({
   allowedMedia,
   onSendFolderToCanvas,
   projectOnly = false,
+  projectUploadsOnly = false,
   initialView = 'assets',
   onSelectCandidate,
   onSelectVoiceAsset,
@@ -291,14 +296,15 @@ export function AssetLibraryModal({
     }
   }, [project]);
 
+  const restrictUploads = projectOnly || projectUploadsOnly;
   const initialScope = useRef<string | null>(null);
   useEffect(() => {
     if (!open) initialScope.current = null;
-    else if (catalog?.organization && initialScope.current !== project && !projectOnly) {
+    else if (catalog?.organization && initialScope.current !== project && !restrictUploads) {
       initialScope.current = project ?? null;
       setScope('org');
     }
-  }, [catalog, open, project, projectOnly]);
+  }, [catalog, open, project, restrictUploads]);
 
   const initializeLibrary = useCallback(
     async (isCancelled?: () => boolean) => {
@@ -405,7 +411,7 @@ export function AssetLibraryModal({
     async (entry: PendingUpload, file: File) => {
       if (!project) return;
       try {
-        if (!projectOnly && libraryOssEnabled()) {
+        if (!restrictUploads && libraryOssEnabled()) {
           await uploadLibraryAsset(project, file, stripExtension(file.name).slice(0, 60),
             entry.category ?? (entry.media === 'audio' ? 'audio' : 'other'), entry.folder, entry.scope);
         } else {
@@ -438,8 +444,19 @@ export function AssetLibraryModal({
         );
       }
     },
-    [project, refreshLibrary, onSuccess, projectOnly],
+    [project, refreshLibrary, onSuccess, restrictUploads],
   );
+
+  const openUpload = useCallback(() => {
+    if (projectUploadsOnly) {
+      if (catalog?.editable === false) return;
+      if (scope !== 'project') {
+        setScope('project');
+        setActiveFolderKey(null);
+      }
+    }
+    setUploadOpen(true);
+  }, [projectUploadsOnly, catalog, scope]);
 
   const startUploads = useCallback(
     (
@@ -702,13 +719,13 @@ export function AssetLibraryModal({
         picks.push({ file, media });
       });
       if (scope === 'org' || catalog?.editable === false) {
-        toast.info(t('canvas.assetLibrary.shared.explicit'));
-        setUploadOpen(true);
+        if (!projectUploadsOnly) toast.info(t('canvas.assetLibrary.shared.explicit'));
+        openUpload();
         return;
       }
       startUploads(picks, dropTarget.folder, dropTarget.category);
     },
-    [dropTarget, allowedMedia, startUploads, scope, catalog, t],
+    [dropTarget, allowedMedia, startUploads, scope, catalog, t, openUpload, projectUploadsOnly],
   );
 
   const visibleItems = useMemo(() => {
@@ -865,6 +882,42 @@ export function AssetLibraryModal({
       label: t(category.labelKey),
     })),
   ];
+  const voiceAction = (entry: LibraryItem) => {
+    if (!onSelectVoiceAsset || entry.media !== 'audio') return null;
+    const { id, name } = entry;
+    // Shared preview URLs may omit the extension.
+    const extension = entry.url.split(/[?#]/)[0]?.match(/\.([^./]+)$/)?.[1]
+      ?? (typeof entry.raw.ext === 'string' ? entry.raw.ext.trim().replace(/^\./, '') : undefined);
+    const unsupported = extension
+      ? !/^(mp3|wav|m4a|aac|ogg)$/i.test(extension)
+      : entry.raw.scope !== 'org';
+    const reason = !id || !project
+      ? t('voiceDesign.libraryUnavailable')
+      : unsupported
+        ? t('voiceDesign.libraryUnsupported')
+        : undefined;
+    return (
+      <span title={reason} className="pointer-events-auto">
+        <Button size="xs" variant="outline" title={reason}
+          disabled={selectionDisabled || !!reason}
+          className="rounded-full"
+          onClick={event => {
+            event.stopPropagation();
+            if (!id || !project) return;
+            setPreviewEntry(null);
+            onSelectVoiceAsset({
+              id, name,
+              importToProject: entry.raw.scope === 'org'
+                ? async () => (await forProject(project, entry)).id
+                : undefined,
+            });
+          }}>
+          {t('voiceDesign.chooseProjectVoice')}
+        </Button>
+      </span>
+    );
+  };
+
   const activeScopeLabel = activeFolder?.label ?? (catalog?.organization
     ? t(`canvas.assetLibrary.shared.${scope}`)
     : t('voiceDesign.projectAssets'));
@@ -1048,12 +1101,12 @@ export function AssetLibraryModal({
                     </Button>
                     <Button size="sm"
                       type="button"
-                      onClick={() => setUploadOpen(true)}
-                      disabled={!project || isLoadingLibrary || (scope === 'project' && catalog?.editable === false)}
+                      onClick={openUpload}
+                      disabled={!project || isLoadingLibrary || ((projectUploadsOnly || scope === 'project') && catalog?.editable === false)}
                     >
                       <Upload className="size-3.5" />
                       {catalog?.organization && (scope === 'project' || scope === 'org')
-                        ? t(scope === 'org' ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.shared.uploadProject')
+                        ? t(scope === 'org' && !projectUploadsOnly ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.shared.uploadProject')
                         : t('canvas.assetLibrary.uploadAssets')}
                     </Button>
                   </div>
@@ -1201,7 +1254,6 @@ export function AssetLibraryModal({
                   {/* Existing items */}
                   {pagedItems.map((entry, idx) => {
                     const key = selectionKey(entry);
-                    const voiceAsset = voiceDesignLibraryAssetSchema.safeParse(entry.raw.voice_design);
                     const pickMode = mode === 'pick';
                     // 批量删除只给本地上传资产显示复选框；主线资产仍保持可查看，不伪装成
                     // 一张“坏掉、点不了”的卡片。
@@ -1311,20 +1363,7 @@ export function AssetLibraryModal({
                               {t('canvas.assetLibrary.shared.org')} · {String(entry.raw.uploader ?? '')}
                             </span>
                           )}
-                          {onSelectVoiceAsset && voiceAsset.success && (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={selectionDisabled}
-                              className="pointer-events-auto rounded-full"
-                              onClick={event => {
-                                event.stopPropagation();
-                                onSelectVoiceAsset({ ...voiceAsset.data, name: entry.name });
-                              }}
-                            >
-                              {t('voiceDesign.chooseProjectVoice')}
-                            </Button>
-                          )}
+                          {voiceAction(entry)}
                         </div>
                       </div>
                     );
@@ -1354,7 +1393,7 @@ export function AssetLibraryModal({
                             assetQuery
                               ? 'canvas.assetLibrary.emptySearchHint'
                               : activeCategoryKey === ALL_CATEGORY_KEY
-                                ? scope === 'org' ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.emptyAllHint'
+                                ? scope === 'org' && !projectUploadsOnly ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.emptyAllHint'
                                 : 'canvas.assetLibrary.emptyCategoryHint',
                           )}
                         </p>
@@ -1428,6 +1467,7 @@ export function AssetLibraryModal({
       {previewEntry && (
         <AssetLibraryPreviewDialog
           entry={previewEntry}
+          extraAction={voiceAction(previewEntry)}
           onRename={previewEntry.raw.scope === 'org' && canManage(previewEntry)
             ? () => { setRenameOrg(previewEntry); setPreviewEntry(null); } : undefined}
           onShare={catalog?.organization && previewEntry.id && (previewEntry.raw.scope === 'org'
@@ -1508,8 +1548,8 @@ export function AssetLibraryModal({
         }}
       />
       <AssetLibraryUploadDialog
-        organization={catalog?.organization}
-        orgOnly={catalog?.editable === false || scope === 'org'}
+        organization={!restrictUploads && catalog?.organization}
+        orgOnly={!restrictUploads && (catalog?.editable === false || scope === 'org')}
         orgFolder={scope === 'org' ? catalog?.folders?.find(f => f.id === activeFolderKey)?.id : undefined}
         open={uploadOpen}
         folders={uploadableFolders}

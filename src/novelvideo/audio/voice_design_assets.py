@@ -1,5 +1,6 @@
 """Publish validated private previews as independent project audio assets."""
 
+from collections.abc import Callable
 from hashlib import sha256
 import math
 import os
@@ -12,6 +13,8 @@ from novelvideo.audio.voice_design_storage import (
     CandidateStorageError,
     VoiceDesignStorage,
 )
+from novelvideo.freezone import paths
+from novelvideo.freezone.library_files import library_file_scope
 from novelvideo.freezone.video_node import (
     add_video_character_library_item,
     load_video_character_library,
@@ -48,8 +51,7 @@ def _verified_bytes(path: Path, expected_sha: str) -> bytes:
     return content
 
 
-def _library_item(project_dir: Path, asset_id: str) -> dict | None:
-    item_id = f"voice-design:{UUID(asset_id)}"
+def _library_item(project_dir: Path, item_id: str) -> dict | None:
     return next(
         (
             item
@@ -60,16 +62,49 @@ def _library_item(project_dir: Path, asset_id: str) -> dict | None:
     )
 
 
-def load_library_voice_asset(project_dir: Path, asset_id: str) -> tuple[dict, bytes]:
-    """Read only a registered, immutable voice asset in this project."""
-    item = _library_item(project_dir, asset_id)
-    metadata = item.get("voice_design") if item else None
-    if not isinstance(metadata, dict) or item.get("media") != "audio":
+def load_library_voice_asset(
+    project_dir: Path, asset_id: str, *, validate_url: Callable[[str], None] | None = None
+) -> tuple[dict, bytes]:
+    """Return source metadata and bytes for a registered project audio item."""
+    try:
+        item_id = f"voice-design:{UUID(asset_id)}"
+    except ValueError:
+        item_id = asset_id
+    item = _library_item(project_dir, item_id)
+    # Bare UUID lookups retain their original invalid_input response on a miss.
+    if not item and item_id == asset_id:
+        raise CandidateStorageError("candidate_audio_missing")
+    if not item or item.get("media") != "audio":
+        raise CandidateStorageError("invalid_input")
+    url = item.get("audio_url")
+    if not isinstance(url, str) or not url:
+        raise CandidateStorageError("candidate_audio_missing")
+    metadata = item.get("voice_design")
+    if item["id"].startswith("voice-design:") or metadata is not None:
+        _validate_design(item, metadata)
+    with library_file_scope():
+        try:
+            if validate_url is not None:
+                validate_url(url)
+            path = paths.resolve_static_url_to_path(url, project_dir)
+            if metadata is not None:
+                return metadata, _verified_bytes(path, metadata["sha256"])
+            return {"url": url}, path.read_bytes()
+        except ValueError:
+            raise CandidateStorageError("invalid_input") from None
+        except OSError:
+            raise CandidateStorageError("candidate_audio_missing") from None
+
+
+def _validate_design(item: dict, metadata: dict | None) -> None:
+    if not isinstance(metadata, dict):
         raise CandidateStorageError("invalid_input")
     try:
         duration = metadata["duration_seconds"]
         if (
-            str(UUID(metadata["asset_id"])) != str(UUID(asset_id))
+            not isinstance(metadata["asset_id"], str)
+            or f"voice-design:{UUID(metadata['asset_id'])}" != item["id"]
+            or metadata["url"] != item["audio_url"]
             or not isinstance(metadata["sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", metadata["sha256"])
             or type(duration) not in (int, float)
@@ -79,9 +114,6 @@ def load_library_voice_asset(project_dir: Path, asset_id: str) -> tuple[dict, by
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise CandidateStorageError("candidate_persist_failed") from None
-    return metadata, _verified_bytes(
-        _asset_path(project_dir, asset_id), metadata["sha256"]
-    )
 
 
 def save_candidate_asset(
@@ -103,7 +135,8 @@ def save_candidate_asset(
     receipt = storage.receipt(request_id, "library")
     if receipt and (receipt["candidate_id"], receipt["target"]) != (candidate_id, name):
         raise CandidateStorageError("idempotency_conflict")
-    existing = _library_item(ctx.output_dir, asset_id)
+    item_id = f"voice-design:{asset_id}"
+    existing = _library_item(ctx.output_dir, item_id)
     if existing:
         metadata, _ = load_library_voice_asset(ctx.output_dir, asset_id)
         if metadata["name"] != name:
@@ -155,7 +188,7 @@ def save_candidate_asset(
         media="audio",
         source="upload",
         category="character",
-        item_id=f"voice-design:{asset_id}",
+        item_id=item_id,
         audio_url=result["url"],
         voice_design={**result, "model": record["model"]},
     )

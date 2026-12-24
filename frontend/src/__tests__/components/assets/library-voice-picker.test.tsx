@@ -66,6 +66,7 @@ function show(slot = empty) {
 beforeEach(() => {
   server.resetHandlers();
   vi.clearAllMocks();
+  catalog.mockResolvedValue(null);
   library.mockResolvedValue({
     items: [
       {
@@ -126,7 +127,19 @@ it("does not replace an occupied slot until the user confirms", async () => {
 });
 
 it("shows the current library name when an asset has been renamed", async () => {
-  library.mockResolvedValue({ items: [{ id: asset.asset_id, name: "已改名的女声", media: "audio", source: "upload", category: "audio", audio_url: asset.url, voice_design: asset }] });
+  library.mockResolvedValue({
+    items: [
+      {
+        id: asset.asset_id,
+        name: "已改名的女声",
+        media: "audio",
+        source: "upload",
+        category: "audio",
+        audio_url: asset.url,
+        voice_design: asset,
+      },
+    ],
+  });
   show(occupied);
   fireEvent.click(await screen.findByRole("button", { name: "使用此声音" }));
   expect(await screen.findByText("替换已有声线？")).toBeInTheDocument();
@@ -200,4 +213,128 @@ it("requires refreshing a changed slot rather than retrying a stale CAS", async 
   expect(
     await screen.findByRole("button", { name: "使用此声音" }),
   ).toBeInTheDocument();
+});
+
+const catalog = vi.fn();
+const importAsset = vi.fn();
+vi.mock("@/api/library", async (original) => ({
+  ...(await original<typeof import("@/api/library")>()),
+  fetchCatalog: () => catalog(),
+  forProject: (...args: unknown[]) => importAsset(...args),
+}));
+
+const upload = {
+  id: "0123456789ab",
+  name: "录音",
+  media: "audio",
+  audio_url: "/clip.WAV?v=2",
+};
+
+it("offers ordinary audio and explains unsupported formats", async () => {
+  library.mockResolvedValue({
+    items: [upload, { ...upload, id: "bad", audio_url: "/bad.flac" }],
+  });
+  show();
+  const buttons = await screen.findAllByRole("button", { name: "使用此声音" });
+  expect(buttons).toHaveLength(2);
+  expect(buttons.find((b) => !b.hasAttribute("disabled"))).toBeEnabled();
+  expect(buttons.find((b) => b.hasAttribute("disabled"))?.title).toMatch(
+    /wav/i,
+  );
+});
+
+const shared = {
+  organization: true,
+  editable: true,
+  items: [
+    {
+      ...upload,
+      id: "org:one",
+      scope: "org",
+      name: "共享录音",
+      audio_url: "/api/v1/projects/demo/library/org/one/files/0",
+    },
+  ],
+};
+
+async function sharedVoiceButton(ext: string) {
+  catalog.mockResolvedValue({
+    ...shared,
+    items: [{ ...shared.items[0], ext }],
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "组织共享" }));
+  return screen.findByRole("button", { name: "使用此声音" });
+}
+
+it("disables unsupported shared audio before import", async () => {
+  const button = await sharedVoiceButton("flac");
+  expect(button).toBeDisabled();
+  expect(button.title).toMatch(/wav/i);
+  fireEvent.click(button);
+  expect(importAsset).not.toHaveBeenCalled();
+});
+
+it("allows shared audio with a dotted uppercase MP3 extension", async () => {
+  expect(await sharedVoiceButton(".MP3")).toBeEnabled();
+});
+
+it("starts in project and imports shared audio only after confirmation, once across retries", async () => {
+  catalog.mockResolvedValue(shared);
+  importAsset.mockResolvedValue({ id: "oss:one", raw: { scope: "project" } });
+  const inputs: unknown[] = [];
+  server.use(
+    http.post(base, async ({ request }) => {
+      inputs.push(await request.json());
+      return HttpResponse.json(
+        {
+          ok: false,
+          code: "save_failed",
+          error: "保存失败",
+          retryable: true,
+          request_id: "test",
+        },
+        { status: 503 },
+      );
+    }),
+  );
+  show(occupied);
+  expect(
+    await screen.findByRole("button", { name: "当前项目" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "组织共享" }));
+  expect(screen.getByRole("button", { name: "上传到当前项目" })).toBeEnabled();
+  fireEvent.click(await screen.findByRole("button", { name: "使用此声音" }));
+  expect(importAsset).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "替换" }));
+  fireEvent.click(await screen.findByRole("button", { name: "重试保存" }));
+  await waitFor(() => expect(inputs).toHaveLength(2));
+  expect(importAsset).toHaveBeenCalledOnce();
+  expect(inputs[0]).toMatchObject({ asset_id: "oss:one" });
+  expect(inputs[1]).toEqual(inputs[0]);
+});
+
+it("does not import on cancellation from the shared audio preview", async () => {
+  catalog.mockResolvedValue(shared);
+  const { onClose } = show(occupied);
+  fireEvent.click(await screen.findByRole("button", { name: "组织共享" }));
+  fireEvent.click(await screen.findByTitle("打开资产详情"));
+  fireEvent.click(await screen.findByRole("button", { name: "使用此声音" }));
+  fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(importAsset).not.toHaveBeenCalled();
+});
+
+it.each([
+  [409, "已撤回或删除"],
+  [503, "导入共享音频失败"],
+] as const)("explains shared import failure %i", async (status, message) => {
+  catalog.mockResolvedValue(shared);
+  importAsset.mockRejectedValueOnce(
+    Object.assign(new Error("HTTP error"), { status }),
+  );
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "组织共享" }));
+  fireEvent.click(await screen.findByRole("button", { name: "使用此声音" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
 });
