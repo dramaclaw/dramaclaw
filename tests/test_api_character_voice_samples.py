@@ -878,7 +878,8 @@ def voice_url(slot="default", name="hero", action="save-generated"):
     return f"/api/v1/projects/demo/characters/{name}/voice-samples/{slot}/{action}"
 
 
-async def test_apply_library_voice_after_temporary_expiry(generated_api):
+@pytest.mark.parametrize("prefix", ["", "voice-design:"])
+async def test_apply_library_voice_after_temporary_expiry(generated_api, prefix):
     from uuid import uuid4
     from novelvideo.audio.voice_design_assets import save_candidate_asset, load_library_voice_asset
     from novelvideo.freezone.video_node import delete_video_character_library_item
@@ -893,13 +894,17 @@ async def test_apply_library_voice_after_temporary_expiry(generated_api):
     env.storage.cleanup()
     assert not env.storage.output_path(cid).exists()
     body = save_body(cid)
-    body["asset_id"] = asset["asset_id"]
+    body["asset_id"] = prefix + asset["asset_id"]
     del body["candidate_id"]
     url = voice_url("child", action="apply-library")
     result = await env.client.post(url, json=body)
     assert result.status_code == 200, result.text
     saved = result.json()["data"]
     assert saved["slot"] == "child"
+    assert (
+        env.storage.receipt(body["save_request_id"])["candidate_id"]
+        == f"library:{body['asset_id']}"
+    )
     assert saved["sha256"] == asset["sha256"]
     assert (env.ctx.output_dir / saved["path"]).read_bytes() == b"generated audio"
     assert not env.store.get_character("hero").reference_audio_path
@@ -1505,3 +1510,120 @@ async def test_project_opens_with_unrecoverable_voice_journal(generated_api, fai
         assert await restarted._db.execute_fetchall("SELECT name FROM characters WHERE name='hero'")
     finally:
         await restarted.close()
+
+
+def library_body(item_id):
+    body = save_body(None, asset_id=item_id)
+    del body["candidate_id"]
+    return body
+
+
+@pytest.mark.parametrize("item_id", ["0123456789ab", "oss:remote"])
+async def test_apply_library_upload(generated_api, item_id, monkeypatch):
+    from uuid import uuid4
+    from novelvideo.freezone import paths
+    from novelvideo.freezone.video_node import add_video_character_library_item
+
+    env = generated_api
+    root = env.ctx.output_dir
+    path = root / "sample.wav"
+    if item_id == "oss:remote":
+        from contextlib import contextmanager
+        from novelvideo.freezone import library_files
+
+        path = root.parent / "materialized"
+
+        @contextmanager
+        def scope():
+            path.write_bytes(b"ordinary audio")
+            try:
+                yield
+            finally:
+                path.unlink()
+
+        monkeypatch.setattr(library_files, "_scope_factory", scope)
+        monkeypatch.setattr(library_files, "_resolver", lambda *args, **kwargs: path)
+    else:
+        path.write_bytes(b"ordinary audio")
+    add_video_character_library_item(
+        root, name="sample", media="audio", item_id=item_id, audio_url="/sample.wav?v=1"
+    )
+    main = threading.get_ident()
+    resolve = paths.resolve_static_url_to_path
+    reads = []
+
+    def tracked(url, project_dir):
+        reads.append(threading.get_ident())
+        return resolve(url, project_dir)
+
+    monkeypatch.setattr(paths, "resolve_static_url_to_path", tracked)
+    body = library_body(item_id)
+    url = voice_url(action="apply-library")
+    result = await env.client.post(url, json=body)
+    assert result.status_code == 200, result.text
+    saved = root / result.json()["data"]["path"]
+    assert saved.suffix == ".wav" and saved.read_bytes() == b"ordinary audio"
+    assert reads and main not in reads
+    if item_id == "oss:remote":
+        assert not path.exists()
+    else:
+        path.unlink()
+    assert (await env.client.post(url, json=body)).json() == result.json()
+    stale = await env.client.post(url, json={**body, "save_request_id": str(uuid4())})
+    assert stale.status_code == 409 and stale.json()["code"] == "slot_changed"
+
+
+@pytest.mark.parametrize("media", ["video", "audio"])
+async def test_apply_library_invalid_media(generated_api, media, monkeypatch):
+    from novelvideo.freezone import paths
+    from novelvideo.freezone.video_node import add_video_character_library_item
+
+    env = generated_api
+    root = env.ctx.output_dir
+    (root / "sample.flac").write_bytes(b"sample")
+    item = add_video_character_library_item(
+        root, name="sample", media=media, video_url="/sample.mp4", audio_url="/sample.flac"
+    )
+
+    def unexpected_resolution(*args, **kwargs):
+        pytest.fail("Invalid media must be rejected before resolving the audio URL")
+
+    monkeypatch.setattr(paths, "resolve_static_url_to_path", unexpected_resolution)
+    body = library_body(item["id"])
+    result = await env.client.post(voice_url(action="apply-library"), json=body)
+    assert result.status_code == 422 and result.json()["code"] == "invalid_input"
+    if media == "audio":
+        assert result.json()["error"] == "仅支持 mp3 / wav / m4a / aac / ogg"
+
+
+async def test_apply_library_rejects_outside_project(generated_api):
+    from novelvideo.freezone.video_node import add_video_character_library_item
+
+    env = generated_api
+    root = env.ctx.output_dir
+    (root.parent / "outside.mp3").write_bytes(b"outside")
+    item = add_video_character_library_item(
+        root, name="sample", media="audio", audio_url="/../outside.mp3"
+    )
+    body = library_body(item["id"])
+    result = await env.client.post(voice_url(action="apply-library"), json=body)
+    assert result.status_code == 422 and result.json()["code"] == "invalid_input"
+
+
+async def test_apply_library_withdrawn_reference(generated_api, monkeypatch):
+    from fastapi import HTTPException
+    from novelvideo.freezone import library_files
+    from novelvideo.freezone.video_node import add_video_character_library_item
+
+    def withdrawn(*args, **kwargs):
+        raise HTTPException(409, "withdrawn")
+
+    monkeypatch.setattr(library_files, "_resolver", withdrawn)
+    env = generated_api
+    item = add_video_character_library_item(
+        env.ctx.output_dir, name="sample", media="audio", audio_url="/withdrawn.wav"
+    )
+    body = library_body(item["id"])
+    result = await env.client.post(voice_url(action="apply-library"), json=body)
+    assert result.status_code == 409
+    assert result.json()["code"] == "candidate_audio_missing"
