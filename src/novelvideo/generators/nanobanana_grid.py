@@ -34,6 +34,7 @@ from novelvideo.config import (
     get_grid_generation_config,
     get_style_preset,
 )
+from novelvideo.official_media_catalog_schema import EXTENDED_IMAGE_RATIOS
 from novelvideo.ports import get_usage_meter, update_current_model_call_log
 from novelvideo.egress_context import (
     TrustedEgressContext,
@@ -609,6 +610,20 @@ def _round_openai_edge(value: float) -> int:
     return max(16, int(math.ceil(value / 16.0)) * 16)
 
 
+def _newapi_supports_ratio(model: str | None, ratio: str, options: list[str] | None) -> bool:
+    if options is not None:
+        return ratio in options
+    # Older queued jobs and non-canvas callers have no request schema.
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+    key = str(model or "").strip().lower()
+    return any(
+        ratio in entry.get("ratioOptions", [])
+        and key in {s.lower() for s in (entry["id"], entry["apiModel"], *entry["aliases"])}
+        for entry in get_bundled_media_model_catalog("image")
+    )
+
+
 def resolve_openai_image_size(
     aspect_ratio: str = "1:1",
     image_size: str = "1K",
@@ -616,6 +631,7 @@ def resolve_openai_image_size(
     *,
     allow_dynamic_resolution: bool = False,
     min_pixels: int | None = None,
+    ratio_options: list[str] | None = None,
 ) -> str:
     """Map internal aspect/image_size labels to GPT Image 2 size strings.
 
@@ -634,10 +650,13 @@ def resolve_openai_image_size(
         raw_w, raw_h = 1.0, 1.0
 
     ratio = raw_w / raw_h
-    if ratio > _OPENAI_MAX_RATIO:
-        ratio = _OPENAI_MAX_RATIO
-    elif ratio < 1.0 / _OPENAI_MAX_RATIO:
-        ratio = 1.0 / _OPENAI_MAX_RATIO
+    extended = (
+        allow_dynamic_resolution
+        and ratio_text in EXTENDED_IMAGE_RATIOS
+        and _newapi_supports_ratio(model, ratio_text, ratio_options)
+    )
+    if not extended:
+        ratio = max(1.0 / _OPENAI_MAX_RATIO, min(_OPENAI_MAX_RATIO, ratio))
 
     normalized_size = normalize_image_size(str(image_size or "1K"), provider="openai")
     long_edges = {
@@ -683,7 +702,8 @@ def resolve_openai_image_size(
         if type(min_pixels) is int and min_pixels > 0
         else None
     )
-    effective_min_pixels = configured_min_pixels or _OPENAI_MIN_PIXELS
+    # The OpenAI minimum would enlarge a 1K 8:1 image beyond 2K.
+    effective_min_pixels = configured_min_pixels or (0 if extended else _OPENAI_MIN_PIXELS)
     max_pixels = dynamic_max_pixels
 
     if explicit_dimensions is not None:
@@ -3741,6 +3761,7 @@ async def _call_newapi_image_api(
                 model,
                 allow_dynamic_resolution=True,
                 min_pixels=request_schema.get("minPixels"),
+                ratio_options=request_schema.get("ratioOptions"),
             )
         except ValueError as exc:
             return None, "", str(exc)

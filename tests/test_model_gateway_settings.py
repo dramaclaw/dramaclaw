@@ -3549,6 +3549,23 @@ def test_ce_media_model_catalog_uses_saved_custom_model_capabilities(
     assert get_ce_media_model_catalog("video", provider="comfyui") == []
 
 
+def test_official_extended_ratios_are_opt_in_for_new_clients(monkeypatch, tmp_path):
+    _isolate_settings_db(monkeypatch, tmp_path)
+    settings = model_gateway_settings
+    payload = json.loads(settings._official_media_catalog_bundle_path().read_text(encoding="utf-8"))
+    digest = settings._official_media_catalog_digest(payload)
+    monkeypatch.setattr(settings, "_effective_official_media_catalog", lambda: (payload, "remote"))
+    models = {m["id"]: m for m in get_official_media_model_catalog("image")}
+    extended = {"1:4", "4:1", "1:8", "8:1"}
+    for key, entry in models.items():
+        # Older clients use config directly, ignoring sibling fields.
+        legacy = payload["mediaModels"][key]["config"]["ratioOptions"]
+        assert extended.isdisjoint(legacy)
+        expected = extended if key in {"LingShan-NB-2", "LingShan-NB-2.1", "LingShan-NB-3"} else set()
+        assert extended.intersection(entry["ratioOptions"]) == expected
+    assert settings._official_media_catalog_digest(payload) == digest
+
+
 def test_official_media_model_catalog_uses_ce_export_shape(monkeypatch, tmp_path):
     _isolate_settings_db(monkeypatch, tmp_path)
     images = get_official_media_model_catalog("image")

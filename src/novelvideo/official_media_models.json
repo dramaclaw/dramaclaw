@@ -1,11 +1,12 @@
 {
   "version": 1,
-  "catalogVersion": "2026.12.23.1",
+  "catalogVersion": "2026.12.23.2",
   "name": "DramaClaw CE official media models",
   "mediaModels": {
     "LingShan-NB-3": {
       "provider": "newapi",
       "upstreamModel": "LingShan-NB-3",
+      "extendedRatioOptions": ["1:4", "4:1", "1:8", "8:1"],
       "mediaType": "image",
       "label": "LingShan NB 3",
       "enabled": true,
@@ -19,13 +20,14 @@
           "vi": {"tags":["8K","NEW"],"detail":"Phù hợp cho thiết kế nhân vật, phân cảnh, áp phích và sản phẩm. Hỗ trợ nhiều ảnh tham chiếu và độ phân giải lên đến 8K.","summary":"Tạo hình ảnh chính xác cao với chi tiết và văn bản sắc nét."},
           "zh": {"tags":["8K","NEW"],"detail":"适合角色设计、影视分镜、商业海报和产品展示，支持多图参考与精细化图像编辑，最高支持 8K 超高清输出。","summary":"高精度图像创作，擅长文字排版与细节还原。"}
         },
-        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5", "1:4", "4:1", "1:8", "8:1"],
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5"],
         "resolutionOptions": ["1k", "2k", "4k", "8k"]
       }
     },
     "LingShan-NB-2.1": {
       "provider": "newapi",
       "upstreamModel": "LingShan-NB-2.1",
+      "extendedRatioOptions": ["1:4", "4:1", "1:8", "8:1"],
       "mediaType": "image",
       "label": "LingShan NB 2.1",
       "enabled": true,
@@ -33,7 +35,7 @@
       "aliases": [],
       "config": {
         "request": {"endpoint":"images/generations","parameters":[]},
-        "ratioOptions": ["auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5", "1:4", "4:1", "1:8", "8:1"],
+        "ratioOptions": ["auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5"],
         "resolutionOptions": ["1k", "2k", "4k"]
       }
     },
@@ -131,6 +133,7 @@
     "LingShan-NB-2": {
       "provider": "newapi",
       "upstreamModel": "LingShan-NB-2",
+      "extendedRatioOptions": ["1:4", "4:1", "1:8", "8:1"],
       "mediaType": "image",
       "label": "LingShan NB 2",
       "enabled": true,
@@ -138,7 +141,7 @@
       "aliases": ["nano-banana-2", "nanobanana2", "newapi_nanobanana2"],
       "config": {
         "request": {"endpoint":"images/generations","parameters":[]},
-        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5", "1:4", "4:1", "1:8", "8:1", "auto"],
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5", "auto"],
         "resolutionOptions": ["1k", "2k", "4k"]
       }
     },

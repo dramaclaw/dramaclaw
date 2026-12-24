@@ -11,6 +11,9 @@ from novelvideo.media_model_request_schema import (
 )
 
 
+EXTENDED_IMAGE_RATIOS = ("1:4", "4:1", "1:8", "8:1")
+
+
 def catalog_version(payload: dict[str, Any]) -> tuple[int, ...]:
     raw = str(payload.get("catalogVersion") or "").strip()
     parts = raw.split(".")
@@ -57,6 +60,17 @@ def validate_official_media_catalog(payload: object) -> dict[str, Any]:
                 f"aliases must contain unique non-empty strings for official media model {model}"
             )
         config = item.get("config", {})
+        # Keep these outside config: older clients read only config.ratioOptions
+        # and clamp image dimensions to 3:1. Do not mutate the signed payload.
+        if "extendedRatioOptions" in item:
+            extra = item["extendedRatioOptions"]
+            if (
+                media_type != "image"
+                or not isinstance(extra, list)
+                or any(r not in EXTENDED_IMAGE_RATIOS for r in extra)
+                or len(set(extra)) != len(extra)
+            ):
+                raise ValueError(f"invalid extendedRatioOptions for {model}")
         if media_type in MEDIA_MODEL_CATALOG_TYPES:
             validate_media_model_catalog_config(config, media_type)
         elif not isinstance(config, dict):
