@@ -519,18 +519,26 @@ async def test_freezone_reverse_prompt_limit_exception_bubbles_to_global_handler
 
 
 @pytest.mark.asyncio
-async def test_freezone_video_omni_gen_rejects_happyhorse_model(
+@pytest.mark.parametrize("model", ["newapi_happyhorse-1.0", "newapi_kling-v4.5-preview"])
+async def test_freezone_video_omni_gen_rejects_unsupported_model(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    model: str,
 ) -> None:
     _patch_freezone_project(monkeypatch, tmp_path)
+    if model == "newapi_happyhorse-1.0":
+        # HappyHorse is now only a legacy fallback, not an official catalog entry.
+        async def no_catalog(_media_type: str, *, requester_user_id: str):
+            return None
+
+        monkeypatch.setattr(freezone_routes, "_scoped_media_model_catalog", no_catalog)
 
     with pytest.raises(HTTPException) as exc:
         await freezone_routes.freezone_video_omni_gen(
             project="58",
             body=freezone_routes.FreezoneVideoOmniGenRequest(
                 prompt="雨夜街头，人物缓慢回头。",
-                model="newapi_happyhorse-1.0",
+                model=model,
             ),
             user={"username": "admin"},
         )

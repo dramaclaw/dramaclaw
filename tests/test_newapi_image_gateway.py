@@ -442,6 +442,72 @@ def test_gpt_image_25_portrait_4k_request(monkeypatch, operation):
     assert payload["metadata"] == {"ratio": "2:3", "resolution": "4k"}
 
 
+@pytest.mark.parametrize("operation", ["generations", "edits"])
+@pytest.mark.parametrize("model", ["LingShan-NB-3", "LingShan-NB-2.1", "LingShan-NB-2"])
+async def test_nb_extended_ratios_match_final_newapi_payload(monkeypatch, operation, model):
+    import json
+
+    import httpx
+
+    from novelvideo.generators import nanobanana_grid
+    from novelvideo.model_gateway_settings import get_bundled_media_model_catalog
+
+    entry = next(m for m in get_bundled_media_model_catalog("image") if m["id"] == model)
+    client = httpx.AsyncClient
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": "aW1hZ2U="}]})
+
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(respond), **kw)
+    )
+    monkeypatch.setattr(
+        nanobanana_grid, "upload_image_bytes", lambda *a, **kw: "https://relay.test/ref.png"
+    )
+    for ratio in ("1:4", "4:1", "1:8", "8:1"):
+        assert ratio in entry["ratioOptions"]
+        rw, rh = map(int, ratio.split(":"))
+        for resolution in entry["resolutionOptions"]:
+            _, _, error = await nanobanana_grid._call_newapi_image_api(
+                api_key="test-token", model=model, prompt="panorama",
+                reference_images=[b"ref"] if operation == "edits" else [],
+                image_config={
+                    "aspect_ratio": ratio,
+                    "image_size": resolution,
+                    "request_schema": {**entry["request"], "ratioOptions": entry["ratioOptions"]},
+                },
+                base_url="http://newapi.test/v1",
+            )
+            assert error == ""
+            request = requests.pop()
+            assert request.url.path == f"/v1/images/{operation}"
+            payload = json.loads(request.content)
+            assert payload["metadata"] == {"ratio": ratio, "resolution": resolution}
+            w, h = payload["width"], payload["height"]
+            assert w * rh == h * rw
+            assert w % 16 == h % 16 == 0
+            assert max(w, h) == {"1k": 1024, "2k": 2048, "4k": 3840, "8k": 8192}[resolution]
+
+
+def test_extended_ratios_require_newapi_and_a_matching_capability():
+    from novelvideo.generators.nanobanana_grid import resolve_openai_image_size as size
+
+    assert size("8:1", "8k", "LingShan-NB-3", allow_dynamic_resolution=True) == "8192x1024"
+    assert size("1:8", "1k", "newapi_nanobanana2", allow_dynamic_resolution=True) == "128x1024"
+    assert size(
+        "8:1", "2k", "custom", allow_dynamic_resolution=True, ratio_options=["8:1"]
+    ) == "2048x256"
+    for result in (
+        size("8:1", "2k", "LingShan-NB-3", ratio_options=["8:1"]),
+        size("8:1", "2k", "gpt-image-2.5", allow_dynamic_resolution=True),
+        size("8:1", "2k", "LingShan-NB-3", allow_dynamic_resolution=True, ratio_options=[]),
+    ):
+        width, height = map(int, result.split("x"))
+        assert width <= height * 3
+
+
 def test_newapi_image_call_rejects_unrecognized_admin_resolution():
     from novelvideo.generators import nanobanana_grid
 
