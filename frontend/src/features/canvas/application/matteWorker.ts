@@ -18,6 +18,7 @@ import {
   type BrowserModelSourceConfig,
   type TransformersEnvLike,
 } from "./browserModelSource";
+import { loadWithCpuFallback } from "./browserInference";
 
 // 抠图模型(全部为宽松商用许可,可随时切换):
 //   - "Xenova/modnet"            Apache-2.0,~6.6MB(q8)/13MB(fp16),人像/角色 matting,体积最小
@@ -53,18 +54,6 @@ if (!ctx.crossOriginIsolated) {
   }
 }
 
-async function detectGpu(): Promise<boolean> {
-  const gpu = (ctx.navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
-  if (!gpu) {
-    return false;
-  }
-  try {
-    return (await gpu.requestAdapter()) != null;
-  } catch {
-    return false;
-  }
-}
-
 // pipeline 在 worker 内只初始化一次(懒加载单例):preload 与 matte 共用同一实例,
 // 命中已初始化的推理 session,避免重复加载模型权重。
 //
@@ -80,14 +69,16 @@ function getRemover(modelSource: BrowserModelSourceConfig): Promise<RemoveBackgr
   if (!removerPromise) {
     removerPromise = (async () => {
       applyBrowserModelSource(env as unknown as TransformersEnvLike, modelSource, ctx.navigator);
-      const useGpu = await detectGpu();
-      const remover = await pipeline("background-removal", MATTE_MODEL, {
-        device: useGpu ? "webgpu" : "wasm",
-        // WebGPU 用 fp16;WASM(CPU)回退用 q8 量化权重,体积与内存最小。
-        dtype: useGpu ? "fp16" : "q8",
-      });
+      // WebGPU+fp16 或 WASM+q8,选法与回退见 ./browserInference.ts。
+      const remover = await loadWithCpuFallback(ctx.navigator, (backend) =>
+        pipeline("background-removal", MATTE_MODEL, backend),
+      );
       return remover as unknown as RemoveBackground;
     })();
+    // 初始化失败不缓存:否则之后每次抠图都直接拿到同一个失败,得刷新页面才恢复。
+    removerPromise.catch(() => {
+      removerPromise = null;
+    });
   }
   return removerPromise;
 }

@@ -26,6 +26,7 @@ import {
   type BrowserModelSourceConfig,
   type TransformersEnvLike,
 } from "@/features/canvas/application/browserModelSource";
+import { loadWithCpuFallback } from "@/features/canvas/application/browserInference";
 import type { DepthCaptureErrorCode } from "@/features/canvas/domain/canvasNodes";
 import type { DepthWorkerInbound, DepthWorkerOutbound } from "./depthCaptureProtocol";
 import {
@@ -68,25 +69,11 @@ type DepthEstimator = (
   image: RawImage,
 ) => Promise<{ predicted_depth: { data: ArrayLike<number> } }>;
 
-async function detectGpu(): Promise<boolean> {
-  const gpu = (ctx.navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
-  if (!gpu) {
-    return false;
-  }
-  try {
-    return (await gpu.requestAdapter()) != null;
-  } catch {
-    return false;
-  }
-}
-
 async function createEstimator(modelSource: BrowserModelSourceConfig): Promise<DepthEstimator> {
   applyBrowserModelSource(env as unknown as TransformersEnvLike, modelSource, ctx.navigator);
-  const useGpu = await detectGpu();
-  const estimator = await pipeline("depth-estimation", DEPTH_MODEL, {
-    device: useGpu ? "webgpu" : "wasm",
-    dtype: useGpu ? "fp16" : "q8",
-  });
+  const estimator = await loadWithCpuFallback(ctx.navigator, (backend) =>
+    pipeline("depth-estimation", DEPTH_MODEL, backend),
+  );
   return estimator as unknown as DepthEstimator;
 }
 
