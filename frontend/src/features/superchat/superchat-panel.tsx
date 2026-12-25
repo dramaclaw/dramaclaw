@@ -44,6 +44,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   Children,
+  lazy,
   Suspense,
   memo,
   useCallback,
@@ -55,7 +56,6 @@ import {
 } from "react";
 import type {
   CSSProperties,
-  ComponentType,
   DragEvent as ReactDragEvent,
   ClipboardEvent as ReactClipboardEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -146,7 +146,7 @@ import {
   type DirectorVoicePolicy,
 } from "@/features/superchat/director-run-mode";
 import { ActivityWave, ComposerWaitingStatus } from "@/features/superchat/composer-waiting-status";
-import type { DirectorActivity, DirectorStatusProps } from "./director-status-preview";
+import type { DirectorActivity } from "./director-status-preview";
 import { ChatTaskStatusBar } from "@/features/superchat/chat-task-status-bar";
 import { ChatHistoryNotice } from "@/features/superchat/chat-history-notice";
 import { calculateTimelineContextDelta } from "@/features/superchat/timeline-scroll";
@@ -2395,17 +2395,18 @@ function AgentRuntimeTimeline({
   );
 }
 
-function agentActivityFromMessage(message: ChatMessage | undefined): DirectorActivity | null {
-  if (!message?.parts?.length) return null;
-  for (const part of [...message.parts].reverse()) {
+function agentActivityFromMessage(message: ChatMessage | undefined, holdCompletedPlan = false): DirectorActivity | null {
+  const parts = message?.parts;
+  if (!parts?.length) return null;
+  let completedPlan = false;
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index];
     if (part.type === "tool_status") {
       const toolMessage = part.event as ChatMessage;
       if (shouldHideInternalToolMessage(toolMessage)) continue;
       if (freezoneToolStatus(toolMessage) !== "running") continue;
-      const raw = toolRawRecord(toolMessage);
-      const name = raw?.name ?? raw?.tool_name ?? raw?.toolName ?? raw?.function_name ?? raw?.functionName;
       return {
-        kind: "tool", name: typeof name === "string" ? bareToolName(name) : "",
+        kind: "tool",
         label: `正在${freezoneToolDisplay(toolMessage)?.title ?? genericToolTitle(toolMessage)}`,
       };
     }
@@ -2418,13 +2419,16 @@ function agentActivityFromMessage(message: ChatMessage | undefined): DirectorAct
       if (active && typeof (active as Record<string, unknown>).content === "string") {
         return { kind: "plan", label: `正在${String((active as Record<string, unknown>).content)}` };
       }
+      if (holdCompletedPlan && entries.length > 0 && entries.every(
+        (entry: unknown) => entry && typeof entry === "object" && "status" in entry && entry.status === "completed",
+      )) completedPlan = true;
     }
     if (part.type === "agent_thought" && part.event && typeof part.event === "object" && !Array.isArray(part.event)) {
       const status = (part.event as Record<string, unknown>).status;
       if (status === "running") return { kind: "thought", label: "正在分析当前信息" };
     }
   }
-  return null;
+  return completedPlan ? { kind: "plan", label: "正在整理回复" } : null;
 }
 
 function CanvasCommandPlanList({ plans }: { plans: CanvasCommandPlan[] | undefined }) {
@@ -12703,8 +12707,9 @@ function canvasCommandApprovalHasCompletedFeedback(
 
 type SuperChatPanelVariant = "default" | "freezone";
 
+const DirectorStatus = import.meta.env.DEV ? lazy(() => import("./director-status-preview")) : null;
+
 interface SuperChatPanelProps {
-  directorStatus?: ComponentType<DirectorStatusProps>;
   variant?: SuperChatPanelVariant;
   freezoneCanvasId?: string | null;
   freezoneAgentId?: string | null;
@@ -12752,7 +12757,6 @@ interface AgentCapabilityPriceReference {
 }
 
 export function SuperChatPanel({
-  directorStatus: DirectorStatus,
   variant = "default",
   freezoneCanvasId = null,
   freezoneAgentId = null,
@@ -14538,6 +14542,7 @@ export function SuperChatPanel({
         (message) => message.role === "assistant" && message.turnId === chat.activeTurnId,
       )
       : undefined,
+    Boolean(DirectorStatus),
   );
   const composerAgentActivityLabel = chat.busy && !chat.connected
     ? t("aiAssistant.reconnectingAgent")
@@ -16146,7 +16151,7 @@ export function SuperChatPanel({
                     <MessageBubble
                       message={message}
                       variant={variant}
-                      planWave={Boolean(DirectorStatus) && !isFreezoneLayout}
+                      planWave={Boolean(DirectorStatus)}
                       onOpenDetail={setDetailMessage}
                       onOpenMedia={setMediaDetail}
                       pinned={chat.pinnedIds.has(message.id)}
@@ -16320,7 +16325,7 @@ export function SuperChatPanel({
                   <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" />
                   <span>本集自动正在运行，将按任务状态继续推进</span>
                 </div>
-              ) : DirectorStatus && !isFreezoneLayout ? (
+              ) : DirectorStatus ? (
                 <Suspense fallback={null}>
                   <DirectorStatus
                     key={params.project}
@@ -16331,6 +16336,9 @@ export function SuperChatPanel({
                     failed={Boolean(chat.error)}
                     focused={composerInputFocused}
                     drafting={hasSendableContent}
+                    draftText={draft}
+                    recording={recording}
+                    dragging={dragFileState === "valid"}
                     confirming={hasActiveComposerPrompt || pendingCanvasCommandApprovals.length > 0}
                     activity={activeAgentActivity}
                     replying={activeTurnHasAssistantReply}

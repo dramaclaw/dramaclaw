@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: Elastic-2.0
 import { describe, expect, it } from "vitest"
-import { enter, sample } from "./motion"
+import { enter, sample, sustainedLoops } from "./motion"
 import { tau, transitionSeconds } from "./pose"
 
 describe("PikoBot transitions", () => {
   const idle = sample("idle", 1)
+
+  it("keeps the chat progress ring and writing effect visible at loop boundaries", () => {
+    const progress = sustainedLoops.progress!
+    const writing = sustainedLoops.writing!
+    expect(progress.map(t => sample("progress", t).progress)).toEqual([1, 1])
+    expect(writing.map(t => sample("writing", t).effect?.amount)).toEqual([1, 1])
+    expect(sample("writing", writing[0]).x).toBeCloseTo(sample("writing", writing[1]).x)
+    expect(sample("writing", writing[0]).y).toBeCloseTo(sample("writing", writing[1]).y)
+  })
 
   it("keeps quiet changes clear and hides the face during shape changes", () => {
     const listen = enter(idle, "idle", "listening")

@@ -22,6 +22,18 @@ export const morphs = [
 export const states = [...basics, ...reactions, ...morphs, ...products] as const
 export type State = typeof states[number]["id"]
 
+// Keep the active portion of these clips visible during a sustained chat status.
+// The lab and one-shot playback still include each clip's original exit.
+export const sustainedLoops: Partial<Record<State, readonly [start: number, end: number]>> = {
+  thinking: [1.35, 4.95],
+  progress: [2.13, 2.42],
+  radar: [1.08, 3.68],
+  orbit: [1.08, 1.08 + tau / 1.7],
+  humming: [.85, .85 + tau / 1.36],
+  writing: [1.18, 3.68],
+  receiving: [1.64, 3.34],
+}
+
 export type Entry = {
   from: Pose
   spin?: { direction: number; offset: number }

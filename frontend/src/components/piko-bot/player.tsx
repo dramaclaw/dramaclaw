@@ -2,7 +2,8 @@
 import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react"
 import { useReducedMotion } from "../../hooks/use-reduced-motion"
 import { BotArtwork, createRig } from "./bot"
-import { enter, sample, states, type Entry, type State } from "./motion"
+import { enter, sample, states, sustainedLoops, type Entry, type State } from "./motion"
+import { applyOpeningCue, type PikoBotCue } from "./opening-cue"
 import { rest, type Gaze, type Pose } from "./pose"
 import styles from "./piko-bot.module.css"
 
@@ -14,6 +15,9 @@ export type PikoBotProps = {
   "aria-label"?: string
   playing?: boolean
   loop?: boolean
+  sustain?: boolean
+  speed?: number
+  openingCue?: PikoBotCue
   /** Called once when a non-looping clip finishes. */
   onComplete?: () => void
 }
@@ -28,7 +32,6 @@ type PlayerProps = PikoBotProps & {
   ref?: Ref<Transport>
   frameId?: string
   initialEntry?: Entry | null
-  speed?: number
   getGaze?: () => Gaze | undefined
   onProgress?: (seconds: number) => void
 }
@@ -37,19 +40,21 @@ type PlayerProps = PikoBotProps & {
 // playback and SVG state belongs to one mounted instance.
 export function PikoBotPlayer({
   state = "idle", size = 32, className, "aria-label": label,
-  playing = true, loop = true, onComplete,
-  ref, frameId, initialEntry = null, speed = 1, getGaze, onProgress,
+  playing = true, loop = true, sustain = false, onComplete,
+  ref, frameId, initialEntry = null, speed = 1, openingCue, getGaze, onProgress,
 }: PlayerProps) {
   const svg = useRef<SVGSVGElement>(null)
   const reduced = useReducedMotion()
   const seconds = states.find(clip => clip.id === state)!.seconds
+  const sustainedLoop = loop && sustain ? sustainedLoops[state] : undefined
   const playback = useRef({
-    state, elapsed: 0, finished: false, entry: initialEntry, pose: rest as Pose, gaze: { x: 0, y: 0 },
+    state, openingCue, firstCycle: true, elapsed: 0, finished: false, entry: initialEntry, pose: rest as Pose, gaze: { x: 0, y: 0 },
     draw: (_pose: Pose) => {}, onComplete, getGaze, onProgress,
   })
 
   function paint(p: typeof playback.current, dt: number) {
-    const pose = sample(p.state, p.elapsed, p.entry)
+    const frame = sample(p.state, p.elapsed, p.entry)
+    const pose = !reduced && p.firstCycle && p.openingCue ? applyOpeningCue(frame, p.elapsed, p.openingCue) : frame
     p.pose = pose
     const cursor = p.state !== "sleeping" && p.state !== "waking" ? p.getGaze?.() : undefined
     const g = p.gaze
@@ -84,9 +89,11 @@ export function PikoBotPlayer({
 
   useLayoutEffect(() => {
     const p = playback.current
-    if (p.state !== state) {
+    if (p.state !== state || p.openingCue !== openingCue) {
       p.entry = playing && !reduced ? enter(p.pose, p.state, state, p.entry, p.elapsed) : null
       p.state = state
+      p.openingCue = openingCue
+      p.firstCycle = true
       p.elapsed = 0
       p.finished = false
     }
@@ -104,7 +111,12 @@ export function PikoBotPlayer({
       const dt = Math.max(0, Math.min((now - then) / 1000, .08)) * speed
       then = now
       p.elapsed += dt
-      if (p.elapsed >= seconds) {
+      if (sustainedLoop && p.elapsed >= sustainedLoop[1]) {
+        const [start, end] = sustainedLoop
+        p.elapsed = start + (p.elapsed - end) % (end - start)
+        p.firstCycle = false
+        p.entry = null
+      } else if (p.elapsed >= seconds) {
         if (!loop) {
           p.elapsed = seconds
           p.finished = true
@@ -116,6 +128,7 @@ export function PikoBotPlayer({
           p.entry = enter(p.pose, state, state)
         }
         p.elapsed = 0
+        p.firstCycle = false
         p.finished = false
       }
       paint(p, dt)
@@ -132,7 +145,7 @@ export function PikoBotPlayer({
       cancelAnimationFrame(raf)
       document.removeEventListener("visibilitychange", sync)
     }
-  }, [state, seconds, playing, loop, reduced, speed, initialEntry])
+  }, [state, seconds, playing, loop, sustainedLoop, reduced, speed, openingCue, initialEntry])
 
   return <svg ref={svg} viewBox="0 0 150 150" width={size} height={size}
     className={[styles.bot, className].filter(Boolean).join(" ")}
