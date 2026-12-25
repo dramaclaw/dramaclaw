@@ -911,6 +911,19 @@
     "freezonePlaceholder": "Xia Draw에 그리고 싶은 내용이나 수정할 부분을 알려 주세요",
     "waiting": "채팅 서비스 연결 대기 중...",
     "waitingResponse": "Xia Director의 응답 대기 중",
+    "directorStatus": {
+      "welcome": "오늘은 어떤 장면부터 시작할까요?",
+      "draft": "전송 대기 중",
+      "sending": "전송 중",
+      "confirming": "확인 대기 중",
+      "dictating": "음성을 텍스트로 변환 중",
+      "dragging": "파일을 놓아 첨부하세요",
+      "replying": "응답 작성 중",
+      "finalizingReply": "응답 준비 중",
+      "success": "응답 완료",
+      "stopped": "중지됨",
+      "error": "응답하지 못했습니다. 다시 시도해 주세요."
+    },
     "waitingResponses": [
       "진행하려는 작업 파악 중",
       "현재 대화의 맥락 확인 중",

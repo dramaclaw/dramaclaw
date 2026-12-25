@@ -146,7 +146,7 @@ import {
   type DirectorVoicePolicy,
 } from "@/features/superchat/director-run-mode";
 import { ActivityWave, ComposerWaitingStatus } from "@/features/superchat/composer-waiting-status";
-import type { DirectorActivity } from "./director-status-preview";
+import type { DirectorActivity } from "./director-status";
 import { ChatTaskStatusBar } from "@/features/superchat/chat-task-status-bar";
 import { ChatHistoryNotice } from "@/features/superchat/chat-history-notice";
 import { calculateTimelineContextDelta } from "@/features/superchat/timeline-scroll";
@@ -2283,12 +2283,10 @@ function AgentThoughtRuntimeItem({ part, streaming }: { part: AgentThoughtRuntim
 function AgentRuntimeTimeline({
   parts,
   streaming,
-  planWave,
   hideSettledToolStatus = false,
 }: {
   parts: ChatMessagePart[];
   streaming: boolean;
-  planWave: boolean;
   hideSettledToolStatus?: boolean;
 }) {
   const { t } = useTranslation();
@@ -2354,11 +2352,7 @@ function AgentRuntimeTimeline({
           return (
             <details key={part.id} className="group py-0.5">
               <summary className="flex min-h-5 cursor-pointer list-none items-center gap-2 text-left [&::-webkit-details-marker]:hidden">
-                {planWave ? (
-                  <ActivityWave variant="plan" active={streaming} />
-                ) : (
-                  <ListTree className="size-3.5 shrink-0 text-primary" />
-                )}
+                <ActivityWave variant="plan" active={streaming} />
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">执行计划</span>
                 <span className="shrink-0 text-[11px] text-muted-foreground/80">{completed}/{entries.length}</span>
                 <ChevronRight className="size-3 shrink-0 transition-transform group-open:rotate-90" />
@@ -2395,7 +2389,7 @@ function AgentRuntimeTimeline({
   );
 }
 
-function agentActivityFromMessage(message: ChatMessage | undefined, holdCompletedPlan = false): DirectorActivity | null {
+function agentActivityFromMessage(message: ChatMessage | undefined, t: TFunction): DirectorActivity | null {
   const parts = message?.parts;
   if (!parts?.length) return null;
   let completedPlan = false;
@@ -2419,7 +2413,7 @@ function agentActivityFromMessage(message: ChatMessage | undefined, holdComplete
       if (active && typeof (active as Record<string, unknown>).content === "string") {
         return { kind: "plan", label: `正在${String((active as Record<string, unknown>).content)}` };
       }
-      if (holdCompletedPlan && entries.length > 0 && entries.every(
+      if (entries.length > 0 && entries.every(
         (entry: unknown) => entry && typeof entry === "object" && "status" in entry && entry.status === "completed",
       )) completedPlan = true;
     }
@@ -2428,7 +2422,7 @@ function agentActivityFromMessage(message: ChatMessage | undefined, holdComplete
       if (status === "running") return { kind: "thought", label: "正在分析当前信息" };
     }
   }
-  return completedPlan ? { kind: "plan", label: "正在整理回复" } : null;
+  return completedPlan ? { kind: "plan", label: t("aiAssistant.directorStatus.finalizingReply") } : null;
 }
 
 function CanvasCommandPlanList({ plans }: { plans: CanvasCommandPlan[] | undefined }) {
@@ -8448,7 +8442,6 @@ function SkillStudioEventCard({
 export const MessageBubble = memo(function MessageBubble({
   message,
   variant = "default",
-  planWave = false,
   onOpenDetail,
   onOpenMedia,
   pinned,
@@ -8474,7 +8467,6 @@ export const MessageBubble = memo(function MessageBubble({
 }: {
   message: ChatMessage;
   variant?: SuperChatPanelVariant;
-  planWave?: boolean;
   onOpenDetail: (message: ChatMessage) => void;
   onOpenMedia: (detail: SpecMediaDetail) => void;
   pinned: boolean;
@@ -8936,7 +8928,6 @@ export const MessageBubble = memo(function MessageBubble({
                         key={group.key}
                         parts={group.parts}
                         streaming={streaming}
-                        planWave={planWave}
                         hideSettledToolStatus={assistantRuntimeHideSettledToolStatus}
                       />
                     );
@@ -12707,7 +12698,7 @@ function canvasCommandApprovalHasCompletedFeedback(
 
 type SuperChatPanelVariant = "default" | "freezone";
 
-const DirectorStatus = import.meta.env.DEV ? lazy(() => import("./director-status-preview")) : null;
+const DirectorStatus = lazy(() => import("./director-status"));
 
 interface SuperChatPanelProps {
   variant?: SuperChatPanelVariant;
@@ -14542,7 +14533,7 @@ export function SuperChatPanel({
         (message) => message.role === "assistant" && message.turnId === chat.activeTurnId,
       )
       : undefined,
-    Boolean(DirectorStatus),
+    t,
   );
   const composerAgentActivityLabel = chat.busy && !chat.connected
     ? t("aiAssistant.reconnectingAgent")
@@ -16151,7 +16142,6 @@ export function SuperChatPanel({
                     <MessageBubble
                       message={message}
                       variant={variant}
-                      planWave={Boolean(DirectorStatus)}
                       onOpenDetail={setDetailMessage}
                       onOpenMedia={setMediaDetail}
                       pinned={chat.pinnedIds.has(message.id)}
@@ -16325,10 +16315,18 @@ export function SuperChatPanel({
                   <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" />
                   <span>本集自动正在运行，将按任务状态继续推进</span>
                 </div>
-              ) : DirectorStatus ? (
-                <Suspense fallback={null}>
+              ) : (
+                <Suspense fallback={(
+                  <ComposerWaitingStatus
+                    label={isFreezoneLayout ? t("aiAssistant.freezoneWaitingResponse") : t("aiAssistant.waitingResponse")}
+                    activityLabel={composerAgentActivityLabel}
+                    visible={showWaitingIndicator}
+                    variant={variant}
+                  />
+                )}>
                   <DirectorStatus
                     key={params.project}
+                    variant={variant}
                     busy={chat.busy}
                     connected={chat.connected}
                     turnId={chat.activeTurnId}
@@ -16344,13 +16342,6 @@ export function SuperChatPanel({
                     replying={activeTurnHasAssistantReply}
                   />
                 </Suspense>
-              ) : (
-                <ComposerWaitingStatus
-                  label={isFreezoneLayout ? t("aiAssistant.freezoneWaitingResponse") : t("aiAssistant.waitingResponse")}
-                  activityLabel={composerAgentActivityLabel}
-                  visible={showWaitingIndicator}
-                  variant={isFreezoneLayout ? "freezone" : "default"}
-                />
               )}
           </div>
           {!isFreezoneLayout || workflowStatusEnabled ? (
@@ -16863,7 +16854,7 @@ export function SuperChatPanel({
                       )}
                       disabled={chat.busy ? false : !canSend}
                       onClick={chat.busy ? () => {
-                        if (DirectorStatus) setStoppedTurn(chat.activeTurnId);
+                        setStoppedTurn(chat.activeTurnId);
                         chat.abort();
                       } : submit}
                       aria-label={chat.busy ? t("aiAssistant.stop") : t("aiAssistant.send")}

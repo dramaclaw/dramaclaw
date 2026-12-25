@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: Elastic-2.0
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import DirectorStatusPreview, { type DirectorStatusProps } from "@/features/superchat/director-status-preview";
+import DirectorStatus, { type DirectorStatusProps } from "@/features/superchat/director-status";
+import zh from "../../../../public/locales/zh/translation.json";
 
 vi.mock("@/components/piko-bot", () => ({ PikoBot: () => null }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string) => {
+      const status = key.replace("aiAssistant.directorStatus.", "") as keyof typeof zh.aiAssistant.directorStatus;
+      return zh.aiAssistant.directorStatus[status] ?? key;
+    },
+  }),
+}));
 
 const idle: DirectorStatusProps = {
   busy: false, connected: true, focused: false, drafting: false, confirming: false, replying: false,
@@ -18,26 +27,26 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 function setup() {
-  const { rerender, container } = render(<DirectorStatusPreview {...idle} />);
+  const { rerender, container } = render(<DirectorStatus {...idle} />);
   return (props: DirectorStatusProps) => {
-    rerender(<DirectorStatusPreview {...props} />);
+    rerender(<DirectorStatus {...props} />);
     return container.querySelector("[data-piko-state]")?.getAttribute("data-piko-state");
   };
 }
 
 it("shows the bot on focus and waits for content before prompting to send", () => {
-  const { container, rerender, getByLabelText } = render(<DirectorStatusPreview {...idle} focused />);
+  const { container, rerender, getByLabelText } = render(<DirectorStatus {...idle} focused />);
   const bot = container.querySelector("[data-piko-state]");
   expect(bot).toHaveAttribute("data-piko-state", "idle");
   const status = getByLabelText("今天想从哪一幕开始？");
-  rerender(<DirectorStatusPreview {...idle} focused drafting />);
+  rerender(<DirectorStatus {...idle} focused drafting />);
   expect(bot).toHaveAttribute("data-piko-state", "listening");
   expect(status).toHaveAttribute("aria-label", "等待发送");
   expect(status).toHaveTextContent("今天想从哪一幕开始？");
   expect(status).toHaveTextContent("等待发送");
-  rerender(<DirectorStatusPreview {...idle} focused />);
+  rerender(<DirectorStatus {...idle} focused />);
   expect(status).toHaveAttribute("aria-label", "今天想从哪一幕开始？");
-  rerender(<DirectorStatusPreview {...active} focused />);
+  rerender(<DirectorStatus {...active} focused />);
   expect(bot).toHaveAttribute("data-piko-state", "sending");
   act(() => vi.advanceTimersByTime(960));
   expect(bot).toHaveAttribute("data-piko-state", "thinking");
@@ -142,13 +151,13 @@ it("keeps a draft accent stable through typing, then varies it only after an edi
 });
 
 it("uses distinct opening cues while keeping streaming and completion independent of the animation", () => {
-  const { container, rerender, getByLabelText } = render(<DirectorStatusPreview {...active} />);
+  const { container, rerender, getByLabelText } = render(<DirectorStatus {...active} />);
   const bot = container.querySelector("[data-piko-state]");
   expect(bot).toHaveAttribute("data-piko-cue", "lift");
-  rerender(<DirectorStatusPreview {...active} replying />);
+  rerender(<DirectorStatus {...active} replying />);
   expect(getByLabelText("正在回复")).toBeInTheDocument();
   expect(bot).toHaveAttribute("data-piko-cue", "nod");
-  rerender(<DirectorStatusPreview {...idle} />);
+  rerender(<DirectorStatus {...idle} />);
   expect(getByLabelText("已回复")).toBeInTheDocument();
   expect(bot).toHaveAttribute("data-piko-cue", "glance");
 });

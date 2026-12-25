@@ -11,6 +11,7 @@ export type DirectorActivity =
   | { kind: "plan" | "thought"; label: string };
 
 export interface DirectorStatusProps {
+  variant?: "default" | "freezone";
   busy: boolean;
   connected: boolean;
   turnId: string | null;
@@ -191,9 +192,9 @@ function useFeedback({ busy, connected, turnId, stoppedTurn, failed, replying }:
   return feedback;
 }
 
-export default function DirectorStatusPreview(props: DirectorStatusProps) {
+export default function DirectorStatus(props: DirectorStatusProps) {
   const { t } = useTranslation();
-  const { busy, turnId, connected, activity, replying, confirming, focused, drafting, draftText, recording, dragging } = props;
+  const { variant = "default", busy, turnId, connected, activity, replying, confirming, focused, drafting, draftText, recording, dragging } = props;
   const feedback = useFeedback(props);
   const reduced = useReducedMotion();
   const drawn = useTurnMotion(reduced ? null : turnId);
@@ -217,7 +218,7 @@ export default function DirectorStatusPreview(props: DirectorStatusProps) {
     activityLabel = t("aiAssistant.reconnectingAgent");
   } else if (confirming) {
     state = "curious";
-    directLabel = "等待你确认";
+    directLabel = t("aiAssistant.directorStatus.confirming");
   } else if (busy && activity?.kind === "tool") {
     state = turn.working;
     activityLabel = activity.label;
@@ -225,7 +226,7 @@ export default function DirectorStatusPreview(props: DirectorStatusProps) {
     state = turn.reply;
     cue = replyCue;
     speed = 1.45;
-    directLabel = "正在回复";
+    directLabel = t("aiAssistant.directorStatus.replying");
   } else if (busy && activity?.kind === "plan") {
     state = turn.working;
     activityLabel = activity.label;
@@ -233,27 +234,27 @@ export default function DirectorStatusPreview(props: DirectorStatusProps) {
     state = "sending";
     cue = sendCue;
     speed = 1.55;
-    directLabel = "正在发送";
+    directLabel = t("aiAssistant.directorStatus.sending");
   } else if (busy) {
     state = waiting ? turn.longWait : turn.thinking;
     activityLabel = activity?.label;
   } else if (recording && connected) {
     state = "dictating";
-    directLabel = "正在听写";
+    directLabel = t("aiAssistant.directorStatus.dictating");
   } else if (dragging && connected) {
     state = "dragging";
-    directLabel = "拖入附件";
+    directLabel = t("aiAssistant.directorStatus.dragging");
   } else if (feedback) {
     state = feedback === "stopped" ? "idle" : feedback === "error" ? "confused" : turn.done;
     if (feedback === "success") {
       cue = doneCue;
       speed = 1.25;
     }
-    directLabel = feedback === "stopped" ? "已停止" : feedback === "error" ? "回复失败，请重试" : "已回复";
+    directLabel = t(`aiAssistant.directorStatus.${feedback}`);
   } else if (focused && connected) {
     state = accent?.state ?? (drafting ? "listening" : "idle");
     cue = accent?.cue;
-    directLabel = drafting ? "等待发送" : "今天想从哪一幕开始？";
+    directLabel = t(drafting ? "aiAssistant.directorStatus.draft" : "aiAssistant.directorStatus.welcome");
   }
 
   return (
@@ -267,9 +268,10 @@ export default function DirectorStatusPreview(props: DirectorStatusProps) {
         >
           <ComposerWaitingStatus
             visible={busy && !directLabel}
-            label={t("aiAssistant.waitingResponse")}
+            label={t(variant === "freezone" ? "aiAssistant.freezoneWaitingResponse" : "aiAssistant.waitingResponse")}
             directLabel={directLabel}
             activityLabel={activityLabel}
+            variant={variant}
             indicator={
               <span className="shrink-0" data-piko-state={state} data-piko-cue={reduced ? undefined : cue}>
                 <PikoBot state={state} size={28} sustain={busy} speed={reduced ? 1 : speed} openingCue={reduced ? undefined : cue} />

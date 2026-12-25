@@ -911,6 +911,19 @@
     "freezonePlaceholder": "想画什么、改哪里，直接告诉虾画",
     "waiting": "等待聊天服务连接...",
     "waitingResponse": "等待虾导回复",
+    "directorStatus": {
+      "welcome": "今天想从哪一幕开始？",
+      "draft": "等待发送",
+      "sending": "正在发送",
+      "confirming": "等待你确认",
+      "dictating": "正在听写",
+      "dragging": "拖入附件",
+      "replying": "正在回复",
+      "finalizingReply": "正在整理回复",
+      "success": "已回复",
+      "stopped": "已停止",
+      "error": "回复失败，请重试"
+    },
     "waitingResponses": [
       "正在理解你想推进的内容",
       "正在核对当前对话上下文",

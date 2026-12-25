@@ -911,6 +911,19 @@
     "freezonePlaceholder": "Diga ao Xia Draw o que deve criar ou onde deve aperfeiçoar",
     "waiting": "A aguardar o serviço de conversa...",
     "waitingResponse": "À espera do Xia Director",
+    "directorStatus": {
+      "welcome": "Por que cena começamos hoje?",
+      "draft": "Pronto para enviar",
+      "sending": "A enviar",
+      "confirming": "A aguardar a sua confirmação",
+      "dictating": "A transcrever a voz",
+      "dragging": "Largue o ficheiro para anexar",
+      "replying": "A responder",
+      "finalizingReply": "A preparar a resposta",
+      "success": "Resposta concluída",
+      "stopped": "Interrompido",
+      "error": "Não foi possível responder. Tente novamente."
+    },
     "waitingResponses": [
       "A compreender o que pretende fazer avançar",
       "A rever o contexto atual da conversa",

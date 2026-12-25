@@ -889,6 +889,19 @@
     "placeholder": "Sau khi tải kịch bản lên, hãy nhờ Xia Director đẩy tiến độ tập phim, hình ảnh, âm thanh hoặc video hoàn chỉnh",
     "waiting": "Đang chờ dịch vụ chat...",
     "waitingResponse": "Đang chờ Xia Director",
+    "directorStatus": {
+      "welcome": "Hôm nay bạn muốn bắt đầu từ cảnh nào?",
+      "draft": "Sẵn sàng gửi",
+      "sending": "Đang gửi",
+      "confirming": "Đang chờ bạn xác nhận",
+      "dictating": "Đang chuyển lời nói thành văn bản",
+      "dragging": "Thả tệp để đính kèm",
+      "replying": "Đang trả lời",
+      "finalizingReply": "Đang chuẩn bị câu trả lời",
+      "success": "Đã trả lời",
+      "stopped": "Đã dừng",
+      "error": "Không thể trả lời. Vui lòng thử lại."
+    },
     "waitingResponses": [
       "Đang hiểu xem bạn muốn đẩy việc gì",
       "Đang xem lại bối cảnh cuộc trò chuyện",

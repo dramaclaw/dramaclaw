@@ -911,6 +911,19 @@
     "freezonePlaceholder": "Tell Xia Draw what to create or where to refine",
     "waiting": "Waiting for chat service...",
     "waitingResponse": "Waiting for Xia Director",
+    "directorStatus": {
+      "welcome": "Which scene shall we start with today?",
+      "draft": "Ready to send",
+      "sending": "Sending",
+      "confirming": "Waiting for your confirmation",
+      "dictating": "Transcribing speech",
+      "dragging": "Drop to attach",
+      "replying": "Replying",
+      "finalizingReply": "Preparing a reply",
+      "success": "Reply complete",
+      "stopped": "Stopped",
+      "error": "Could not reply. Please try again."
+    },
     "waitingResponses": [
       "Understanding what you want to move forward",
       "Reviewing the current conversation context",
