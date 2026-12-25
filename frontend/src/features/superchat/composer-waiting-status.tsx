@@ -1,20 +1,82 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
 
 type WaitingPhase = "hidden" | "entering" | "idle" | "switching";
 
+export function ActivityWave({
+  className,
+  active = true,
+  variant = "waiting",
+}: {
+  className?: string;
+  active?: boolean;
+  variant?: "waiting" | "plan";
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "flex size-3.5 shrink-0 items-center justify-center gap-[2px]",
+        variant === "plan" && "text-foreground dark:text-white",
+        className,
+      )}
+    >
+      {[0, 1, 2].map((barIndex) => (
+        <span
+          key={barIndex}
+          className={cn(
+            "w-[2px] origin-center rounded-full bg-current",
+            variant === "plan" && "scale-x-75",
+            // Tint the fill while the animation controls opacity.
+            variant === "plan" && active && "first:bg-current/60 even:bg-current/80",
+            active
+              ? "h-[9px] animate-[superchat-thinking-wave_2.2s_ease-in-out_infinite] motion-reduce:animate-none"
+              : "first:h-1 first:opacity-45 even:h-[6.5px] even:opacity-65 last:h-[9px] last:opacity-80",
+          )}
+          style={active ? { animationDelay: `${barIndex * -240}ms` } : undefined}
+        />
+      ))}
+    </span>
+  );
+}
+
+function StatusLabel({ text }: { text: string }) {
+  const reduced = useReducedMotion();
+  if (reduced) return <span className="flex h-full items-center truncate">{text}</span>;
+  return (
+    <AnimatePresence initial={false}>
+      <motion.span
+        key={text}
+        className="absolute inset-0 flex items-center truncate"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: { delay: 0.12, duration: 0.28, ease: "easeInOut" } }}
+        exit={{ opacity: 0, transition: { duration: 0.18, ease: "easeOut" } }}
+      >
+        {text}
+      </motion.span>
+    </AnimatePresence>
+  );
+}
+
 export function ComposerWaitingStatus({
   label,
   activityLabel,
+  indicator,
+  directLabel,
   visible,
   variant = "default",
 }: {
   label: string;
   activityLabel?: string | null;
+  indicator?: ReactNode;
+  /** Non-waiting feedback. An empty string displays just the decorative indicator. */
+  directLabel?: string;
   visible: boolean;
   variant?: "default" | "freezone";
 }) {
@@ -166,7 +228,8 @@ export function ComposerWaitingStatus({
       seconds: elapsedSeconds,
     });
   }) as [string, string];
-  const shown = visible && phase !== "hidden";
+  const shown = directLabel !== undefined || (visible && (phase !== "hidden" || Boolean(indicator)));
+  const immediate = directLabel ?? (indicator && phase === "hidden" ? liveActivityLabel || waitingLabels[0] || label : undefined);
   return (
     <div
       className={cn(
@@ -176,32 +239,26 @@ export function ComposerWaitingStatus({
           : "pointer-events-none translate-y-[2px] opacity-0 duration-150 ease-in",
       )}
       aria-live="polite"
-      aria-hidden={!shown}
-      aria-label={shown ? displayLabels[activeSlot] : undefined}
+      aria-hidden={!shown || directLabel === ""}
+      aria-label={shown ? immediate ?? displayLabels[activeSlot] : undefined}
     >
       {shown && (
         <span className="flex w-full max-w-[360px] min-w-0 items-center gap-2" aria-hidden="true">
-          <span
-            className={cn(
-              "flex h-3 w-[14px] shrink-0 items-center justify-center gap-[2px] text-foreground/40 transition-[opacity,scale] duration-200 motion-reduce:transition-none",
-              phase === "entering" ? "scale-90 opacity-40" : "scale-100 opacity-100",
-            )}
-          >
-            {[0, 1, 2].map((barIndex) => (
-              <span
-                key={barIndex}
-                className="h-[9px] w-[2px] origin-center animate-[superchat-thinking-wave_2.2s_ease-in-out_infinite] rounded-full bg-current motion-reduce:animate-none"
-                style={{ animationDelay: `${barIndex * -240}ms` }}
-              />
-            ))}
-          </span>
+          {indicator ?? (
+            <ActivityWave
+              className={cn(
+                "h-3 text-foreground/40 transition-[opacity,scale] duration-200 motion-reduce:transition-none",
+                phase === "entering" ? "scale-90 opacity-40" : "scale-100 opacity-100",
+              )}
+            />
+          )}
           <span
             className={cn(
               "relative block h-[18px] min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[opacity,translate] duration-200 motion-reduce:transition-none",
-              phase === "entering" ? "translate-y-[2px] opacity-0" : "translate-y-0 opacity-100",
+              !indicator && phase === "entering" ? "translate-y-[2px] opacity-0" : "translate-y-0 opacity-100",
             )}
           >
-            {displayLabels.map((slotLabel, slotIndex) => {
+            {immediate !== undefined ? <StatusLabel text={immediate} /> : displayLabels.map((slotLabel, slotIndex) => {
               const isActive = slotIndex === activeSlot;
               const isSwitching = phase === "switching";
               return (
