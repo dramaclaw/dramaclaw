@@ -2,7 +2,10 @@
 // Copyright (c) 2026 ClaymoreLab
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
+import {
+  AssetLibraryModal,
+  type LibraryVoiceSelection,
+} from "@/features/canvas/ui/AssetLibraryModal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,23 +16,42 @@ import {
 } from "@/components/ui/dialog";
 import { useApplyLibraryCharacterVoice } from "@/lib/queries/characters";
 import { VoiceDesignApiError } from "@/lib/queries/voice-design";
-import type {
-  ApplyLibraryCharacterVoice,
-  VoiceDesignLibraryAsset,
-} from "@/types/voice-design";
+import type { ApplyLibraryCharacterVoice } from "@/types/voice-design";
 import type { CharacterVoiceSlot } from "@/types/character";
+
+function failureMessage(error: unknown, importing: boolean) {
+  if (importing) {
+    return error instanceof Error &&
+      "status" in error &&
+      [404, 409].includes(Number(error.status))
+      ? "voiceDesign.libraryUnavailable"
+      : "voiceDesign.libraryImportFailed";
+  }
+  if (error instanceof VoiceDesignApiError) {
+    if (error.code === "candidate_audio_missing")
+      return "voiceDesign.libraryUnavailable";
+    if (
+      error.status === 409 &&
+      !["slot_changed", "slot_occupied", "idempotency_conflict"].includes(
+        error.code,
+      )
+    )
+      return "voiceDesign.libraryUnavailable";
+  }
+  return error instanceof Error ? error.message : "voiceDesign.errors.network";
+}
 
 type Operation =
   | { kind: "browse" }
-  | { kind: "confirm"; asset: VoiceDesignLibraryAsset }
+  | { kind: "confirm"; asset: LibraryVoiceSelection }
   | {
       kind: "pending";
-      asset: VoiceDesignLibraryAsset;
+      asset: LibraryVoiceSelection;
       input: ApplyLibraryCharacterVoice;
     }
   | {
       kind: "failed";
-      asset: VoiceDesignLibraryAsset;
+      asset: LibraryVoiceSelection;
       input: ApplyLibraryCharacterVoice;
       error: string;
       refreshRequired: boolean;
@@ -60,14 +82,14 @@ export function LibraryVoicePicker({
     };
   }, []);
   const publish = async (
-    asset: VoiceDesignLibraryAsset,
+    asset: LibraryVoiceSelection,
     input?: ApplyLibraryCharacterVoice,
   ) => {
     if (inFlight.current) return;
     inFlight.current = true;
-    const request = input ?? {
+    let request = input ?? {
       save_request_id: crypto.randomUUID(),
-      asset_id: asset.asset_id,
+      asset_id: asset.id,
       expected_slot: {
         path: slot.path,
         sha256: slot.sha256,
@@ -77,6 +99,12 @@ export function LibraryVoicePicker({
     };
     setOperation({ kind: "pending", asset, input: request });
     try {
+      if (asset.importToProject) {
+        const id = await asset.importToProject();
+        if (!id) throw new Error("voiceDesign.libraryImportFailed");
+        asset = { id, name: asset.name };
+        request = { ...request, asset_id: id };
+      }
       await mutation.mutateAsync({ ...request, slot: String(slot.slot) });
       if (mounted.current) onClose();
     } catch (error) {
@@ -85,10 +113,7 @@ export function LibraryVoicePicker({
           kind: "failed",
           asset,
           input: request,
-          error:
-            error instanceof Error
-              ? error.message
-              : "voiceDesign.errors.network",
+          error: failureMessage(error, !!asset.importToProject),
           refreshRequired:
             error instanceof VoiceDesignApiError &&
             ["slot_changed", "slot_occupied"].includes(error.code),
@@ -99,7 +124,8 @@ export function LibraryVoicePicker({
   };
   return (
     <>
-      <AssetLibraryModal projectOnly
+      <AssetLibraryModal
+        projectUploadsOnly
         mode="manage"
         open={operation.kind === "browse"}
         project={project}

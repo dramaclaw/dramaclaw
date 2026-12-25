@@ -314,7 +314,7 @@ class SaveLibraryVoiceRequest(ContractModel):
 
 class ApplyLibraryVoiceRequest(ContractModel):
     save_request_id: UUID
-    asset_id: UUID
+    asset_id: Annotated[str, StringConstraints(strict=True, min_length=1)]
     expected_slot: ExpectedSlot
     replace_existing: StrictBool = False
 
@@ -393,12 +393,12 @@ def _message(code):
     return _PUBLIC_MESSAGES.get(code, "声音设计操作失败，请稍后重试")
 
 
-def _error(code, request_id):
+def _error(code, request_id, message=None, *, status_code=None):
     return JSONResponse(
-        status_code=ERROR_POLICY[code][0],
+        status_code=status_code or ERROR_POLICY[code][0],
         content=VoiceDesignError(
             code=code,
-            error=_message(code),
+            error=message or _message(code),
             retryable=ERROR_POLICY[code][1],
             request_id=request_id,
         ).model_dump(mode="json", exclude_none=True),

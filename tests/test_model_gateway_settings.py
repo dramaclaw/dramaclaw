@@ -128,6 +128,7 @@ def test_bundled_catalog_includes_seedance_25_capabilities():
         "all_reference",
         "video_edit",
         "first_last_frame",
+        "video_extend",
     ]
     assert model["config"]["referenceImageMax"] == 30
     assert model["config"]["referenceVideoMax"] == 10
@@ -3548,72 +3549,79 @@ def test_ce_media_model_catalog_uses_saved_custom_model_capabilities(
     assert get_ce_media_model_catalog("video", provider="comfyui") == []
 
 
-def test_official_media_model_catalog_uses_ce_export_shape():
+def test_official_extended_ratios_are_opt_in_for_new_clients(monkeypatch, tmp_path):
+    _isolate_settings_db(monkeypatch, tmp_path)
+    settings = model_gateway_settings
+    payload = json.loads(settings._official_media_catalog_bundle_path().read_text(encoding="utf-8"))
+    digest = settings._official_media_catalog_digest(payload)
+    monkeypatch.setattr(settings, "_effective_official_media_catalog", lambda: (payload, "remote"))
+    models = {m["id"]: m for m in get_official_media_model_catalog("image")}
+    extended = {"1:4", "4:1", "1:8", "8:1"}
+    for key, entry in models.items():
+        # Older clients use config directly, ignoring sibling fields.
+        legacy = payload["mediaModels"][key]["config"]["ratioOptions"]
+        assert extended.isdisjoint(legacy)
+        expected = extended if key in {"LingShan-NB-2", "LingShan-NB-2.1", "LingShan-NB-3"} else set()
+        assert extended.intersection(entry["ratioOptions"]) == expected
+    assert settings._official_media_catalog_digest(payload) == digest
+
+
+def test_official_media_model_catalog_uses_ce_export_shape(monkeypatch, tmp_path):
+    _isolate_settings_db(monkeypatch, tmp_path)
     images = get_official_media_model_catalog("image")
     videos = get_official_media_model_catalog("video")
 
-    assert len(images) == 8
-    assert len(videos) == 9
-    assert {"seedance-1.0-pro-fast", "seedance-1.5-pro"}.isdisjoint(
-        entry["id"] for entry in videos
-    )
-    curated = {"LingShan-G2", "seedream-5.0-pro", "wan3.0-video-prime", "seedance-2.0", "seedance-2.5"}
-    entries = {entry["id"]: entry for entry in [*images, *videos]}
-    assert curated <= entries.keys()
-    for model_id, entry in entries.items():
-        guide = entry.get("pickerGuide", {})
-        if model_id in curated:
-            assert set(guide) == {"zh", "en", "pt", "vi"}
-        for localized in guide.values():
-            if model_id in curated:
-                assert localized["summary"] and localized["detail"]
-            else:
-                assert not (localized.get("summary") or localized.get("detail"))
-            assert len(localized.get("tags", [])) <= 2
-    assert [entry["id"] for entry in videos[:2]] == [
-        "wan3.0-video-prime",
-        "wan3.0-video",
+    assert [item["id"] for item in images] == [
+        "LingShan-NB-3",
+        "LingShan-NB-2.1",
+        "LingShan-G26-Fast",
+        "LingShan-G26-Pro",
+        "LingShan-G25-Fast",
+        "LingShan-G25-Pro",
+        "LingShan-G2",
+        "LingShan-NB-2",
+        "LingShan-NB-Pro",
     ]
-    wan = videos[0]
-    assert wan["referenceFileMax"] == 1
-    assert wan["referenceLinkMax"] == 1
-    assert "pdf" in wan["referenceFileTypes"]
-    seedance_25 = next(entry for entry in videos if entry["id"] == "seedance-2.5")
+    assert [item["id"] for item in videos] == [
+        "seedance-2.6",
+        "seedance-2.6-flash",
+        "kling-v4.5-preview",
+        "happywan",
+        "happywan-prime",
+        "magi-2",
+        "seedance-2.5",
+        "Bach-1.0-Pro",
+        "Bach-1.0-Pro-Ads",
+        "Bach-1.0-Pro-Film",
+        "seedance-2.5-flash",
+        "seedance-2.0",
+        "seedance-2.0-mini",
+        "seedance-2.0-fast",
+        "MiniMax-H3",
+    ]
+    entries = {entry["id"]: entry for entry in [*images, *videos]}
+    for model_id, entry in entries.items():
+        assert entry["gatewayModel"] == model_id
+        for localized in entry.get("pickerGuide", {}).values():
+            assert len(localized.get("tags", [])) <= 2
+
+    assert images[0]["resolutionOptions"] == ["1k", "2k", "4k", "8k"]
+    assert set(images[0]["pickerGuide"]) == {"zh", "en", "pt", "vi"}
+    assert entries["LingShan-G26-Pro"]["qualityOptions"][-2:] == ["xhigh", "max"]
+    assert videos[0]["resolutionOptions"] == ["720p", "1080p", "4k"]
+    assert entries["seedance-2.6-flash"]["resolutionOptions"] == ["720p", "1080p"]
+    for model_id in ("happywan", "happywan-prime"):
+        assert entries[model_id]["maxDuration"] == 45
+        assert entries[model_id]["referenceImageMax"] == 50
+        assert "video_extend" in entries[model_id]["supportedModes"]
+    seedance_25 = entries["seedance-2.5"]
     assert seedance_25["apiModel"] == "newapi_seedance-2.5"
-    assert seedance_25["resolutionOptions"] == ["480p", "720p", "1080p"]
+    assert seedance_25["resolutionOptions"] == ["480p", "720p", "1080p", "4k"]
     assert seedance_25["ratioOptions"][-1] == "auto"
-    seedream = next(entry for entry in images if entry["id"] == "seedream-5.0-pro")
-    assert seedream["gatewayModel"] == "seedream-5.0-pro"
-    assert seedream["resolutionOptions"] == ["1k", "2k"]
-    assert seedream["minPixels"] == 3686400
-    seedance = next(entry for entry in videos if entry["id"] == "seedance-2.0-mini")
+    assert {"first_frame", "image_to_video"} <= set(entries["seedance-2.0"]["supportedModes"])
+    seedance = entries["seedance-2.0-mini"]
     assert seedance["apiModel"] == "newapi_seedance-2.0-mini"
     assert "video_edit" in seedance["supportedModes"]
-    happyhorse_11 = next(entry for entry in videos if entry["id"] == "happyhorse-1.1")
-    assert happyhorse_11["gatewayModel"] == "happyhorse-1.1"
-    assert happyhorse_11["minDuration"] == 3
-    assert happyhorse_11["maxDuration"] == 15
-    assert happyhorse_11["ratioOptions"] == [
-        "16:9",
-        "9:16",
-        "1:1",
-        "4:3",
-        "3:4",
-        "21:9",
-        "9:21",
-        "5:4",
-        "4:5",
-    ]
-    assert happyhorse_11["supportedModes"] == [
-        "text_to_video",
-        "first_frame",
-        "image_to_video",
-        "image_reference",
-    ]
-    assert happyhorse_11["supportsGenerateAudio"] is False
-    assert happyhorse_11["referenceImageMax"] == 9
-    assert happyhorse_11["referenceVideoMax"] == 0
-    assert happyhorse_11["referenceAudioMax"] == 0
     minimax = videos[-1]
     assert minimax["id"] == "MiniMax-H3"
     assert minimax["gatewayModel"] == "MiniMax-H3"

@@ -1,27 +1,74 @@
 {
   "version": 1,
-  "catalogVersion": "2026.12.18.2",
+  "catalogVersion": "2026.12.23.2",
   "name": "DramaClaw CE official media models",
   "mediaModels": {
-    "LingShan-G2": {
+    "LingShan-NB-3": {
       "provider": "newapi",
-      "upstreamModel": "LingShan-G2",
+      "upstreamModel": "LingShan-NB-3",
+      "extendedRatioOptions": ["1:4", "4:1", "1:8", "8:1"],
       "mediaType": "image",
-      "label": "LingShan G2",
+      "label": "LingShan NB 3",
       "enabled": true,
       "sortOrder": 10,
-      "aliases": ["gpt-image-2", "huimeng_gpt_image2", "newapi_gpt_image2"],
+      "aliases": [],
       "config": {
+        "request": {"endpoint":"images/generations","parameters":[]},
         "pickerGuide": {
-          "zh": {"summary":"按需要调画质，从草图做到定稿。","detail":"低、中、高三档画质可单独设置，不必为了提高画质而更换画幅。"},
-          "en": {"summary":"Adjust quality as you move from sketch to final.","detail":"Quality and aspect ratio are independent: select low, medium or high without reframing."},
-          "pt": {"summary":"Ajuste a qualidade do esboço à arte final.","detail":"A qualidade é independente da proporção: escolha baixa, média ou alta sem mudar o enquadramento."},
-          "vi": {"summary":"Điều chỉnh chất lượng từ bản phác thảo đến ảnh cuối.","detail":"Chọn chất lượng thấp, trung bình hoặc cao mà không cần đổi tỷ lệ khung."}
+          "en": {"tags":["8K","NEW"],"detail":"Ideal for character design, storyboards, commercial posters and product visuals. Supports multi-image references, precise editing and up to 8K resolution.","summary":"High-precision image creation with detailed textures and typography."},
+          "pt": {"tags":["8K","NEW"],"detail":"Ideal para personagens, storyboards, cartazes e produtos. Suporta múltiplas referências e resolução de até 8K.","summary":"Criação de imagens de alta precisão e tipografia detalhada."},
+          "vi": {"tags":["8K","NEW"],"detail":"Phù hợp cho thiết kế nhân vật, phân cảnh, áp phích và sản phẩm. Hỗ trợ nhiều ảnh tham chiếu và độ phân giải lên đến 8K.","summary":"Tạo hình ảnh chính xác cao với chi tiết và văn bản sắc nét."},
+          "zh": {"tags":["8K","NEW"],"detail":"适合角色设计、影视分镜、商业海报和产品展示，支持多图参考与精细化图像编辑，最高支持 8K 超高清输出。","summary":"高精度图像创作，擅长文字排版与细节还原。"}
         },
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"],
-        "qualityOptions": ["low", "medium", "high"],
-        "resolutionOptions": ["1K", "2K", "4K"]
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5"],
+        "resolutionOptions": ["1k", "2k", "4k", "8k"]
+      }
+    },
+    "LingShan-NB-2.1": {
+      "provider": "newapi",
+      "upstreamModel": "LingShan-NB-2.1",
+      "extendedRatioOptions": ["1:4", "4:1", "1:8", "8:1"],
+      "mediaType": "image",
+      "label": "LingShan NB 2.1",
+      "enabled": true,
+      "sortOrder": 20,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "ratioOptions": ["auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5"],
+        "resolutionOptions": ["1k", "2k", "4k"]
+      }
+    },
+    "LingShan-G26-Fast": {
+      "provider": "newapi",
+      "upstreamModel": "LingShan-G26-Fast",
+      "mediaType": "image",
+      "label": "LingShan G26 Fast",
+      "enabled": true,
+      "sortOrder": 30,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "2:1", "auto", "9:21"],
+        "qualityOptions": ["low", "medium", "high", "xhigh", "max"],
+        "referenceImageMax": 9,
+        "resolutionOptions": ["1k", "2k", "4k"]
+      }
+    },
+    "LingShan-G26-Pro": {
+      "provider": "newapi",
+      "upstreamModel": "LingShan-G26-Pro",
+      "mediaType": "image",
+      "label": "LingShan G26 Pro",
+      "enabled": true,
+      "sortOrder": 40,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "2:1", "auto", "9:21"],
+        "qualityOptions": ["low", "medium", "high", "xhigh", "max"],
+        "referenceImageMax": 9,
+        "resolutionOptions": ["1k", "2k", "4k"]
       }
     },
     "LingShan-G25-Fast": {
@@ -30,13 +77,17 @@
       "mediaType": "image",
       "label": "LingShan G25 Fast",
       "enabled": true,
-      "sortOrder": 11,
+      "sortOrder": 50,
       "aliases": [],
       "config": {
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"],
-        "qualityOptions": ["low", "medium", "high"],
-        "resolutionOptions": ["1K", "2K", "4K"]
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "pickerGuide": {
+          "zh": {"tags":["4K","快速"]}
+        },
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "2:1", "auto", "9:21"],
+        "qualityOptions": ["low", "medium", "high", "xhigh", "max"],
+        "referenceImageMax": 9,
+        "resolutionOptions": ["1k", "2k", "4k"]
       }
     },
     "LingShan-G25-Pro": {
@@ -45,81 +96,53 @@
       "mediaType": "image",
       "label": "LingShan G25 Pro",
       "enabled": true,
-      "sortOrder": 12,
+      "sortOrder": 60,
       "aliases": [],
       "config": {
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"],
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "pickerGuide": {
+          "zh": {"tags":["4K","精修"]}
+        },
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "2:1", "auto", "9:21"],
+        "qualityOptions": ["low", "medium", "high", "xhigh", "max"],
+        "referenceImageMax": 9,
+        "resolutionOptions": ["1k", "2k", "4k"]
+      }
+    },
+    "LingShan-G2": {
+      "provider": "newapi",
+      "upstreamModel": "LingShan-G2",
+      "mediaType": "image",
+      "label": "LingShan G2",
+      "enabled": true,
+      "sortOrder": 70,
+      "aliases": ["gpt-image-2", "huimeng_gpt_image2", "newapi_gpt_image2"],
+      "config": {
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "pickerGuide": {
+          "zh": {"tags":["4K"]},
+          "en": {"summary":"Adjust quality as you move from sketch to final.","detail":"Quality and aspect ratio are independent: select low, medium or high without reframing."},
+          "pt": {"summary":"Ajuste a qualidade do esboço à arte final.","detail":"A qualidade é independente da proporção: escolha baixa, média ou alta sem mudar o enquadramento."},
+          "vi": {"summary":"Điều chỉnh chất lượng từ bản phác thảo đến ảnh cuối.","detail":"Chọn chất lượng thấp, trung bình hoặc cao mà không cần đổi tỷ lệ khung."}
+        },
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "2:1", "auto", "9:21"],
         "qualityOptions": ["low", "medium", "high"],
-        "resolutionOptions": ["1K", "2K", "4K"]
+        "resolutionOptions": ["1k", "2k", "4k"]
       }
     },
     "LingShan-NB-2": {
       "provider": "newapi",
       "upstreamModel": "LingShan-NB-2",
+      "extendedRatioOptions": ["1:4", "4:1", "1:8", "8:1"],
       "mediaType": "image",
       "label": "LingShan NB 2",
       "enabled": true,
-      "sortOrder": 20,
+      "sortOrder": 80,
       "aliases": ["nano-banana-2", "nanobanana2", "newapi_nanobanana2"],
       "config": {
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5", "1:4", "4:1", "1:8", "8:1"],
-        "resolutionOptions": ["1K", "2K", "4K"]
-      }
-    },
-    "seedream-4.5": {
-      "provider": "newapi",
-      "upstreamModel": "seedream-4.5",
-      "mediaType": "image",
-      "label": "Seedream 4.5",
-      "enabled": true,
-      "sortOrder": 79,
-      "aliases": ["new_seedream-4.5"],
-      "config": {
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "minPixels": 3686400,
-        "ratioOptions": ["1:1", "4:3", "3:4", "9:16", "16:9", "2:3", "3:2", "21:9"],
-        "resolutionOptions": ["2K", "4K"]
-      }
-    },
-    "seedream-5.0-pro": {
-      "provider": "newapi",
-      "upstreamModel": "seedream-5.0-pro",
-      "mediaType": "image",
-      "label": "Seedream 5.0 Pro",
-      "enabled": true,
-      "sortOrder": 79,
-      "aliases": ["newapi_seedream-5.0", "seedream-5.0"],
-      "config": {
-        "pickerGuide": {
-          "zh": {"summary":"适合设计文字密集的海报和信息图。","detail":"在提示词里写明标题、正文和布局，再指定各段文字的位置。"},
-          "en": {"summary":"Design posters and infographics with dense text.","detail":"Specify the headline, body copy and layout, including where each block of text should appear."},
-          "pt": {"summary":"Crie cartazes e infográficos com bastante texto.","detail":"Indique o título, os textos e a posição de cada bloco na composição."},
-          "vi": {"summary":"Thiết kế áp phích và đồ họa thông tin có nhiều chữ.","detail":"Nêu tiêu đề, nội dung và vị trí của từng khối chữ trong bố cục."}
-        },
-        "request": {
-          "endpoint": "images/generations",
-          "parameters": [{"key": "watermark", "label": "生成水印", "control": "select", "options": [0], "requestPath": "metadata.watermark"}]
-        },
-        "minPixels": 3686400,
-        "ratioOptions": ["1:1", "4:3", "3:4", "9:16", "16:9", "2:3", "3:2", "21:9"],
-        "resolutionOptions": ["1K", "2K"]
-      }
-    },
-    "seedream-5.0-lite": {
-      "provider": "newapi",
-      "upstreamModel": "seedream-5.0-lite",
-      "mediaType": "image",
-      "label": "Seedream 5.0 Lite",
-      "enabled": true,
-      "sortOrder": 79,
-      "aliases": ["newapi_seedream-5.0-lite", "seedream-5.0-Lite"],
-      "config": {
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "minPixels": 3686400,
-        "ratioOptions": ["1:1", "16:9", "9:16", "3:2", "3:4", "21:9", "2:3", "4:3"],
-        "resolutionOptions": ["2K", "3K"]
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:4", "4:5", "auto"],
+        "resolutionOptions": ["1k", "2k", "4k"]
       }
     },
     "LingShan-NB-Pro": {
@@ -128,92 +151,214 @@
       "mediaType": "image",
       "label": "LingShan NB Pro",
       "enabled": true,
-      "sortOrder": 100,
+      "sortOrder": 90,
       "aliases": [],
       "config": {
-        "request": {"endpoint": "images/generations", "parameters": []},
-        "ratioOptions": ["1:1", "9:16", "16:9", "4:3", "3:4", "2:3", "3:2", "5:4", "4:5", "21:9"],
-        "resolutionOptions": ["1K", "2K", "4K"]
+        "request": {"endpoint":"images/generations","parameters":[]},
+        "ratioOptions": ["1:1", "9:16", "16:9", "4:3", "3:4", "2:3", "3:2", "5:4", "4:5", "21:9", "auto"],
+        "resolutionOptions": ["1k", "2k", "4k"]
       }
     },
-    "wan3.0-video-prime": {
+    "seedance-2.6": {
       "provider": "newapi",
-      "upstreamModel": "wan3.0-video-prime",
+      "upstreamModel": "seedance-2.6",
       "mediaType": "video",
-      "label": "Wan 3.0 Video Prime",
+      "label": "Seedance 2.6",
       "enabled": true,
-      "sortOrder": 5,
+      "sortOrder": 10,
       "aliases": [],
       "config": {
+        "request": {"endpoint":"video/generations","parameters":[{"key":"output_format","label":"输出格式","control":"select","options":["mp4","mov"],"requestPath":"metadata.output_format"}]},
+        "humanReview": true,
+        "maxDuration": 30,
+        "minDuration": 4,
         "pickerGuide": {
-          "zh": {"summary":"用优速版试镜头，可结合画面和声音参考。","detail":"有参考视频时，输入视频总时长与输出时长之和不能超过 30 秒。"},
-          "en": {"summary":"Iterate on shots with the speed-optimized model using visual and audio references.","detail":"When using reference clips, their combined duration plus the output must not exceed 30 seconds."},
-          "pt": {"summary":"Teste planos com a versão rápida usando referências visuais e sonoras.","detail":"Com vídeos de referência, a duração total desses vídeos somada à do resultado não pode passar de 30 segundos."},
-          "vi": {"summary":"Thử các cảnh quay với phiên bản tối ưu tốc độ, dùng tư liệu hình ảnh và âm thanh.","detail":"Khi dùng video tham chiếu, tổng thời lượng các video đầu vào và video đầu ra không được vượt quá 30 giây."}
+          "en": {"tags":["Mixed references","Video editing"],"detail":"Guide appearance and camera movement with references, set the first and last frames, or edit and extend an existing clip.","summary":"Create multi-shot videos up to 30 seconds long using images, video and audio."},
+          "zh": {"tags":["全能参考","视频编辑"],"summary":"seedance最新强力模型"}
         },
-        "request": {
-          "endpoint": "video/generations",
-          "parameters": [
-            {"key": "prompt_extend", "label": "智能改写", "control": "switch", "default": true, "requestPath": "metadata.prompt_extend"},
-            {"key": "seed", "label": "随机种子", "control": "number", "min": 0, "max": 2147483647, "requestPath": "metadata.seed"},
-            {"key": "watermark", "label": "生成水印", "control": "switch", "default": false, "requestPath": "metadata.watermark"}
-          ]
-        },
-        "minDuration": 2,
-        "maxDuration": 30,
-        "ratioOptions": ["adaptive", "16:9", "4:3", "1:1", "3:4", "9:16"],
-        "resolutionOptions": ["480P", "720P", "1080P"],
-        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference", "video_edit"],
-        "referenceImageMax": 10,
-        "referenceVideoMax": 5,
-        "referenceAudioMax": 5,
-        "referenceVideoMinSeconds": 1,
-        "referenceVideoMaxSeconds": 15,
-        "referenceVideoTotalMaxSeconds": 15,
-        "referenceAudioMinSeconds": 1,
-        "referenceAudioMaxSeconds": 15,
-        "referenceAudioTotalMaxSeconds": 15,
-        "referenceFileMax": 1,
-        "referenceLinkMax": 1,
-        "referenceFileTypes": ["docx", "doc", "xlsx", "xls", "pptx", "ppt", "pdf", "txt", "key", "pages", "numbers", "md"],
-        "supportsGenerateAudio": true
+        "ratioOptions": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"],
+        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference", "video_edit", "video_extend"],
+        "referenceAudioMax": 10,
+        "referenceImageMax": 30,
+        "referenceVideoMax": 10,
+        "resolutionOptions": ["720p", "1080p", "4k"],
+        "referenceAudioMaxSeconds": 30,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 30,
+        "referenceVideoMinSeconds": 2,
+        "referenceAudioTotalMaxSeconds": 30,
+        "referenceAudioTotalMinSeconds": 2,
+        "referenceVideoTotalMaxSeconds": 30,
+        "referenceVideoTotalMinSeconds": 2
       }
     },
-    "wan3.0-video": {
+    "seedance-2.6-flash": {
       "provider": "newapi",
-      "upstreamModel": "wan3.0-video",
+      "upstreamModel": "seedance-2.6-flash",
       "mediaType": "video",
-      "label": "Wan 3.0 Video",
+      "label": "Seedance 2.6 Flash",
       "enabled": true,
-      "sortOrder": 6,
+      "sortOrder": 20,
       "aliases": [],
       "config": {
-        "request": {
-          "endpoint": "video/generations",
-          "parameters": [
-            {"key": "prompt_extend", "label": "智能改写", "control": "switch", "default": true, "requestPath": "metadata.prompt_extend"},
-            {"key": "seed", "label": "随机种子", "control": "number", "min": 0, "max": 2147483647, "requestPath": "metadata.seed"},
-            {"key": "watermark", "label": "生成水印", "control": "switch", "default": false, "requestPath": "metadata.watermark"}
-          ]
-        },
-        "minDuration": 2,
+        "request": {"endpoint":"video/generations","parameters":[{"key":"output_format","label":"输出格式","control":"select","options":["mp4","mov"],"requestPath":"metadata.output_format"}]},
+        "humanReview": true,
         "maxDuration": 30,
-        "ratioOptions": ["adaptive", "16:9", "4:3", "1:1", "3:4", "9:16"],
-        "resolutionOptions": ["480P", "720P", "1080P"],
-        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference", "video_edit"],
+        "minDuration": 4,
+        "pickerGuide": {
+          "en": {"tags":["Mixed references","Video editing"],"detail":"Guide appearance and camera movement with references, set the first and last frames, or edit and extend an existing clip.","summary":"Create videos up to 30 seconds long at up to 1080p using images, video and audio."},
+          "zh": {"tags":["全能参考","视频编辑"],"summary":"结合图片、视频和音频生成最长 30 秒的短片，最高支持 1080p。"}
+        },
+        "ratioOptions": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"],
+        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference", "video_edit", "video_extend"],
+        "referenceAudioMax": 5,
         "referenceImageMax": 10,
         "referenceVideoMax": 5,
-        "referenceAudioMax": 5,
-        "referenceVideoMinSeconds": 1,
-        "referenceVideoMaxSeconds": 15,
-        "referenceVideoTotalMaxSeconds": 15,
-        "referenceAudioMinSeconds": 1,
-        "referenceAudioMaxSeconds": 15,
-        "referenceAudioTotalMaxSeconds": 15,
-        "referenceFileMax": 1,
-        "referenceLinkMax": 1,
-        "referenceFileTypes": ["docx", "doc", "xlsx", "xls", "pptx", "ppt", "pdf", "txt", "key", "pages", "numbers", "md"],
-        "supportsGenerateAudio": true
+        "resolutionOptions": ["720p", "1080p"],
+        "referenceAudioMaxSeconds": 30,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 30,
+        "referenceVideoMinSeconds": 2,
+        "referenceAudioTotalMaxSeconds": 30,
+        "referenceAudioTotalMinSeconds": 2,
+        "referenceVideoTotalMaxSeconds": 30,
+        "referenceVideoTotalMinSeconds": 2
+      }
+    },
+    "kling-v4.5-preview": {
+      "provider": "newapi",
+      "upstreamModel": "kling-v4.5-preview",
+      "mediaType": "video",
+      "label": "Kling 4.5 Preview",
+      "enabled": true,
+      "sortOrder": 30,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[{"key":"watermark","label":"生成水印版视频","control":"switch","default":false,"requestPath":"metadata.watermark"}]},
+        "maxDuration": 45,
+        "minDuration": 3,
+        "pickerGuide": {
+          "zh": {"tags":["HOT","NEW"],"summary":"擅长复杂动作戏、大场面调度、动态运镜和长时序多镜头叙事"}
+        },
+        "ratioOptions": ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame"],
+        "referenceAudioMax": 0,
+        "referenceImageMax": 2,
+        "referenceVideoMax": 0,
+        "resolutionOptions": ["1080p", "480p"]
+      }
+    },
+    "happywan": {
+      "provider": "newapi",
+      "upstreamModel": "happywan",
+      "mediaType": "video",
+      "label": "HappyWan",
+      "enabled": true,
+      "sortOrder": 40,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[{"key":"watermark","label":"添加水印","control":"switch","default":false,"requestPath":"metadata.watermark"},{"key":"output_format","label":"输出格式","control":"select","default":"mp4","options":["mp4","mov"],"requestPath":"metadata.output_format"},{"key":"return_last_frame","label":"返回成片尾帧","control":"switch","default":false,"requestPath":"metadata.return_last_frame"}]},
+        "humanReview": false,
+        "maxDuration": 45,
+        "minDuration": 2,
+        "pickerGuide": {
+          "zh": {"tags":["标准版"],"summary":"45s超长视频直出，电影、连续剧情、广告或真人角色短剧"}
+        },
+        "ratioOptions": ["auto", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference", "video_edit", "video_extend"],
+        "referenceAudioMax": 10,
+        "referenceImageMax": 50,
+        "referenceVideoMax": 10,
+        "resolutionOptions": ["1080p", "720p", "480p"],
+        "referenceAudioMaxMB": 15,
+        "referenceImageMaxMB": 30,
+        "referenceVideoMaxMB": 200,
+        "referenceAudioFormats": ["wav", "mp3"],
+        "referenceVideoFormats": ["mp4", "mov"],
+        "supportsGenerateAudio": true,
+        "referenceImageMaxWidth": 8000,
+        "referenceImageMinWidth": 240,
+        "referenceImageMaxHeight": 8000,
+        "referenceImageMinHeight": 240,
+        "referenceAudioMaxSeconds": 45,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 45,
+        "referenceVideoMinSeconds": 2,
+        "referenceImageMaxAspectRatio": 8,
+        "referenceImageMinAspectRatio": 0.125,
+        "referenceAudioTotalMaxSeconds": 45,
+        "referenceVideoTotalMaxSeconds": 45
+      }
+    },
+    "happywan-prime": {
+      "provider": "newapi",
+      "upstreamModel": "happywan-prime",
+      "mediaType": "video",
+      "label": "HappyWan Prime",
+      "enabled": true,
+      "sortOrder": 50,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[{"key":"watermark","label":"添加水印","control":"switch","default":false,"requestPath":"metadata.watermark"},{"key":"output_format","label":"输出格式","control":"select","default":"mp4","options":["mp4","mov"],"requestPath":"metadata.output_format"},{"key":"return_last_frame","label":"返回成片尾帧","control":"switch","default":false,"requestPath":"metadata.return_last_frame"}]},
+        "humanReview": false,
+        "maxDuration": 45,
+        "minDuration": 2,
+        "pickerGuide": {
+          "zh": {"tags":["快速版"],"summary":"能力与标准版相同，生成更快，适合反复调 prompt"}
+        },
+        "ratioOptions": ["auto", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference", "video_edit", "video_extend"],
+        "referenceAudioMax": 10,
+        "referenceImageMax": 50,
+        "referenceVideoMax": 10,
+        "resolutionOptions": ["1080p", "720p", "480p"],
+        "referenceAudioMaxMB": 15,
+        "referenceImageMaxMB": 30,
+        "referenceVideoMaxMB": 200,
+        "referenceAudioFormats": ["wav", "mp3"],
+        "referenceVideoFormats": ["mp4", "mov"],
+        "supportsGenerateAudio": true,
+        "referenceImageMaxWidth": 8000,
+        "referenceImageMinWidth": 240,
+        "referenceImageMaxHeight": 8000,
+        "referenceImageMinHeight": 240,
+        "referenceAudioMaxSeconds": 45,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 45,
+        "referenceVideoMinSeconds": 2,
+        "referenceImageMaxAspectRatio": 8,
+        "referenceImageMinAspectRatio": 0.125,
+        "referenceAudioTotalMaxSeconds": 45,
+        "referenceVideoTotalMaxSeconds": 45
+      }
+    },
+    "magi-2": {
+      "provider": "newapi",
+      "upstreamModel": "magi-2",
+      "mediaType": "video",
+      "label": "MAGI-2",
+      "enabled": true,
+      "sortOrder": 60,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "humanReview": false,
+        "pickerGuide": {
+          "zh": {"summary":"视频短片、广告、MV、电影预演或连续叙事"}
+        },
+        "ratioOptions": ["16:9", "4:3", "1:1", "3:4", "9:16"],
+        "supportedModes": ["text_to_video", "image_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference"],
+        "referenceImageMax": 10,
+        "resolutionOptions": ["1080p"],
+        "referenceAudioMaxMB": 15,
+        "referenceVideoMaxMB": 200,
+        "supportsGenerateAudio": true,
+        "referenceAudioMaxSeconds": 30,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 30,
+        "referenceVideoMinSeconds": 2,
+        "referenceAudioTotalMaxSeconds": 30,
+        "referenceVideoTotalMaxSeconds": 30
       }
     },
     "seedance-2.5": {
@@ -222,62 +367,204 @@
       "mediaType": "video",
       "label": "Seedance 2.5",
       "enabled": true,
-      "sortOrder": 100,
+      "sortOrder": 70,
       "aliases": ["newapi_seedance-2.5"],
       "config": {
+        "request": {"endpoint":"video/generations","parameters":[{"key":"output_format","label":"输出格式","control":"select","options":["mp4","mov"],"requestPath":"metadata.output_format"}]},
+        "humanReview": true,
+        "maxDuration": 30,
+        "minDuration": 4,
         "pickerGuide": {
-          "zh": {"summary":"用多种参考素材编排最长 30 秒的多镜头短片。","detail":"可以用图片指定主体、用视频参考运镜，再描述各个镜头如何衔接。"},
+          "zh": {"summary":"最强视频模型，30s音画同步"},
           "en": {"summary":"Build a multi-shot sequence of up to 30 seconds from mixed references.","detail":"Use images to establish the subject and video to guide camera movement, then describe how the shots connect."},
           "pt": {"summary":"Crie uma sequência de até 30 segundos com vários planos e referências.","detail":"Use imagens para definir o tema e vídeos para orientar a câmera. Descreva como os planos se conectam."},
           "vi": {"summary":"Dựng phim ngắn nhiều cảnh dài tối đa 30 giây từ nhiều loại tư liệu.","detail":"Dùng ảnh để xác định chủ thể, video để tham chiếu chuyển động máy rồi mô tả cách nối các cảnh."}
         },
-        "request": {
-          "endpoint": "video/generations",
-          "parameters": [
-            {"key": "output_format", "label": "输出格式", "control": "select", "options": ["mp4", "mov"], "requestPath": "metadata.output_format"}
-          ]
-        },
-        "humanReview": true,
-        "minDuration": 4,
-        "maxDuration": 30,
         "ratioOptions": ["1:1", "16:9", "9:16", "4:3", "3:4", "21:9", "auto"],
-        "supportedModes": ["text_to_video", "image_reference", "all_reference", "video_edit", "first_last_frame"],
+        "supportedModes": ["text_to_video", "image_reference", "all_reference", "video_edit", "first_last_frame", "video_extend"],
         "referenceAudioMax": 10,
-        "referenceAudioMinSeconds": 2,
-        "referenceAudioMaxSeconds": 30,
-        "referenceAudioTotalMinSeconds": 2,
-        "referenceAudioTotalMaxSeconds": 30,
         "referenceImageMax": 30,
         "referenceVideoMax": 10,
-        "referenceVideoMinSeconds": 2,
+        "resolutionOptions": ["480p", "720p", "1080p", "4k"],
+        "referenceAudioMaxMB": 15,
+        "referenceImageMaxMB": 30,
+        "referenceVideoMaxMB": 200,
+        "referenceVideoMaxFPS": 60,
+        "referenceVideoMinFPS": 24,
+        "referenceAudioFormats": ["wav", "mp3"],
+        "referenceImageFormats": ["jpeg", "png", "webp", "bmp", "tiff", "gif", "heic", "heif"],
+        "referenceVideoFormats": ["mp4", "mov"],
+        "referenceImageMaxWidth": 6000,
+        "referenceImageMinWidth": 300,
+        "referenceImageMaxHeight": 6000,
+        "referenceImageMinHeight": 300,
+        "referenceAudioMaxSeconds": 30,
+        "referenceAudioMinSeconds": 2,
         "referenceVideoMaxSeconds": 30,
-        "referenceVideoTotalMinSeconds": 2,
+        "referenceVideoMinSeconds": 2,
+        "referenceImageMaxAspectRatio": 2.5,
+        "referenceImageMinAspectRatio": 0.4,
+        "referenceAudioTotalMaxSeconds": 30,
+        "referenceAudioTotalMinSeconds": 2,
         "referenceVideoTotalMaxSeconds": 30,
-        "resolutionOptions": ["480p", "720p", "1080p"]
+        "referenceVideoTotalMinSeconds": 2
       }
     },
-    "seedance-2.0-fast": {
+    "Bach-1.0-Pro": {
       "provider": "newapi",
-      "upstreamModel": "seedance-2.0-fast",
+      "upstreamModel": "Bach-1.0-Pro",
       "mediaType": "video",
-      "label": "Seedance2.0 Fast",
+      "label": "BC 1.0 Pro",
       "enabled": true,
-      "sortOrder": 10,
-      "aliases": ["newapi_seedance-2.0-fast"],
+      "sortOrder": 80,
+      "aliases": [],
       "config": {
-        "request": {"endpoint": "video/generations", "parameters": []},
-        "humanReview": true,
-        "minDuration": 4,
-        "maxDuration": 15,
-        "ratioOptions": ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"],
-        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "all_reference", "image_to_video", "image_reference"],
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "maxDuration": 16,
+        "minDuration": 5,
+        "pickerGuide": {
+          "zh": {"tags":["4K"],"summary":"通用内容、剧情短片、品牌故事，也可做广告"}
+        },
+        "ratioOptions": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "image_to_video", "image_reference", "all_reference"],
         "referenceAudioMax": 3,
-        "referenceAudioMinSeconds": 1.8,
-        "referenceAudioMaxSeconds": 15.2,
-        "referenceAudioTotalMaxSeconds": 15.2,
         "referenceImageMax": 9,
         "referenceVideoMax": 3,
-        "resolutionOptions": ["480p", "720p"]
+        "resolutionOptions": ["1080p", "4k"],
+        "referenceAudioMaxMB": 15,
+        "referenceImageMaxMB": 10,
+        "referenceVideoMaxMB": 30,
+        "referenceAudioFormats": ["wav", "mp3"],
+        "referenceImageFormats": ["jpeg", "png", "webp"],
+        "referenceVideoFormats": ["mp4", "mov"],
+        "supportsGenerateAudio": true,
+        "referenceImageMaxWidth": 6000,
+        "referenceImageMinWidth": 320,
+        "referenceImageMaxHeight": 6000,
+        "referenceImageMinHeight": 320,
+        "referenceAudioMaxSeconds": 15,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 15,
+        "referenceVideoMinSeconds": 2,
+        "referenceImageMaxAspectRatio": 4,
+        "referenceImageMinAspectRatio": 0.25,
+        "referenceAudioTotalMaxSeconds": 15,
+        "referenceVideoTotalMaxSeconds": 15
+      }
+    },
+    "Bach-1.0-Pro-Ads": {
+      "provider": "newapi",
+      "upstreamModel": "Bach-1.0-Pro-Ads",
+      "mediaType": "video",
+      "label": "BC 1.0 Pro Ads",
+      "enabled": true,
+      "sortOrder": 90,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "maxDuration": 16,
+        "minDuration": 5,
+        "pickerGuide": {
+          "zh": {"tags":["广告营销"],"summary":"电商产品展示、服饰美妆、品牌广告、买量素材"}
+        },
+        "ratioOptions": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "image_to_video", "image_reference", "all_reference"],
+        "referenceAudioMax": 3,
+        "referenceImageMax": 9,
+        "referenceVideoMax": 3,
+        "resolutionOptions": ["1080p", "4k"],
+        "referenceAudioMaxMB": 15,
+        "referenceImageMaxMB": 10,
+        "referenceVideoMaxMB": 30,
+        "referenceAudioFormats": ["wav", "mp3"],
+        "referenceImageFormats": ["jpeg", "png", "webp"],
+        "referenceVideoFormats": ["mp4", "mov"],
+        "supportsGenerateAudio": true,
+        "referenceImageMaxWidth": 6000,
+        "referenceImageMinWidth": 320,
+        "referenceImageMaxHeight": 6000,
+        "referenceImageMinHeight": 320,
+        "referenceAudioMaxSeconds": 15,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 15,
+        "referenceVideoMinSeconds": 2,
+        "referenceImageMaxAspectRatio": 4,
+        "referenceImageMinAspectRatio": 0.25,
+        "referenceAudioTotalMaxSeconds": 15,
+        "referenceVideoTotalMaxSeconds": 15
+      }
+    },
+    "Bach-1.0-Pro-Film": {
+      "provider": "newapi",
+      "upstreamModel": "Bach-1.0-Pro-Film",
+      "mediaType": "video",
+      "label": "BC 1.0 Pro Film",
+      "enabled": true,
+      "sortOrder": 100,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "maxDuration": 16,
+        "minDuration": 5,
+        "pickerGuide": {
+          "zh": {"tags":["影视"],"summary":"影视创作特调"}
+        },
+        "ratioOptions": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "image_to_video", "image_reference", "all_reference"],
+        "referenceAudioMax": 3,
+        "referenceImageMax": 9,
+        "referenceVideoMax": 3,
+        "resolutionOptions": ["1080p", "4k"],
+        "referenceAudioMaxMB": 15,
+        "referenceImageMaxMB": 10,
+        "referenceVideoMaxMB": 30,
+        "referenceAudioFormats": ["wav", "mp3"],
+        "referenceImageFormats": ["jpeg", "png", "webp"],
+        "referenceVideoFormats": ["mp4", "mov"],
+        "supportsGenerateAudio": true,
+        "referenceImageMaxWidth": 6000,
+        "referenceImageMinWidth": 320,
+        "referenceImageMaxHeight": 6000,
+        "referenceImageMinHeight": 320,
+        "referenceAudioMaxSeconds": 15,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 15,
+        "referenceVideoMinSeconds": 2,
+        "referenceImageMaxAspectRatio": 4,
+        "referenceImageMinAspectRatio": 0.25,
+        "referenceAudioTotalMaxSeconds": 15,
+        "referenceVideoTotalMaxSeconds": 15
+      }
+    },
+    "seedance-2.5-flash": {
+      "provider": "newapi",
+      "upstreamModel": "seedance-2.5-flash",
+      "mediaType": "video",
+      "label": "Seedance 2.5 Flash",
+      "enabled": true,
+      "sortOrder": 110,
+      "aliases": [],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "humanReview": false,
+        "maxDuration": 30,
+        "minDuration": 4,
+        "pickerGuide": {
+          "zh": {"tags":["快速生成"],"summary":"快速生成带声音的短片，适合试镜头和对比创意。"}
+        },
+        "ratioOptions": ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "image_reference", "all_reference"],
+        "referenceAudioMax": 5,
+        "referenceImageMax": 10,
+        "referenceVideoMax": 5,
+        "resolutionOptions": ["720p", "480p"],
+        "supportsGenerateAudio": true,
+        "referenceAudioMaxSeconds": 30,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 30,
+        "referenceVideoMinSeconds": 2,
+        "referenceAudioTotalMaxSeconds": 30,
+        "referenceVideoTotalMaxSeconds": 30
       }
     },
     "seedance-2.0": {
@@ -286,69 +573,33 @@
       "mediaType": "video",
       "label": "Seedance 2.0",
       "enabled": true,
-      "sortOrder": 20,
+      "sortOrder": 120,
       "aliases": ["newapi_seedance-2.0"],
       "config": {
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "humanReview": true,
+        "maxDuration": 15,
+        "minDuration": 4,
         "pickerGuide": {
-          "zh": {"summary":"指定首尾画面，输出高分辨率镜头。","detail":"用首尾帧约束转场，也可以仅用文字描述镜头。","tags":["4K"]},
+          "zh": {"summary":"15s音画同步"},
           "en": {"summary":"Set both end frames for a high-resolution shot.","detail":"Provide both endpoints to guide a transition, or start with text alone.","tags":["4K"]},
           "pt": {"summary":"Defina os quadros inicial e final para uma cena em alta resolução.","detail":"Use os dois quadros para guiar a transição ou comece apenas com texto.","tags":["4K"]},
           "vi": {"summary":"Chọn khung đầu và cuối cho cảnh có độ phân giải cao.","detail":"Dùng hai khung để định hướng chuyển cảnh hoặc chỉ nhập mô tả.","tags":["4K"]}
         },
-        "request": {"endpoint": "video/generations", "parameters": []},
-        "humanReview": true,
-        "minDuration": 4,
-        "maxDuration": 15,
-        "ratioOptions": ["1:1", "16:9", "4:3", "3:4", "9:16", "21:9"],
+        "ratioOptions": ["1:1", "16:9", "4:3", "3:4", "9:16", "21:9", "auto"],
         "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "all_reference", "image_to_video", "image_reference"],
         "referenceAudioMax": 3,
-        "referenceAudioMinSeconds": 1.8,
-        "referenceAudioMaxSeconds": 15.2,
-        "referenceAudioTotalMaxSeconds": 15.2,
         "referenceImageMax": 9,
         "referenceVideoMax": 3,
-        "resolutionOptions": ["480p", "720p", "1080p", "4K"]
-      }
-    },
-    "happyhorse-1.0": {
-      "provider": "newapi",
-      "upstreamModel": "happyhorse-1.0",
-      "mediaType": "video",
-      "label": "HappyHorse 1.0",
-      "enabled": true,
-      "sortOrder": 70,
-      "aliases": ["newapi_happyhorse-1.0"],
-      "config": {
-        "request": {"endpoint": "video/generations", "parameters": []},
-        "minDuration": 3,
-        "maxDuration": 15,
-        "ratioOptions": ["16:9", "9:16", "1:1"],
-        "supportedModes": ["text_to_video", "first_frame", "image_to_video", "image_reference", "video_edit"],
-        "referenceAudioMax": 0,
-        "referenceImageMax": 9,
-        "referenceVideoMax": 1,
-        "resolutionOptions": ["720p", "1080p"]
-      }
-    },
-    "happyhorse-1.1": {
-      "provider": "newapi",
-      "upstreamModel": "happyhorse-1.1",
-      "mediaType": "video",
-      "label": "HappyHorse 1.1",
-      "enabled": true,
-      "sortOrder": 71,
-      "aliases": ["newapi_happyhorse-1.1"],
-      "config": {
-        "request": {"endpoint": "video/generations", "parameters": []},
-        "minDuration": 3,
-        "maxDuration": 15,
-        "ratioOptions": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "9:21", "5:4", "4:5"],
-        "supportedModes": ["text_to_video", "first_frame", "image_to_video", "image_reference"],
-        "supportsGenerateAudio": false,
-        "referenceAudioMax": 0,
-        "referenceImageMax": 9,
-        "referenceVideoMax": 0,
-        "resolutionOptions": ["720p", "1080p"]
+        "resolutionOptions": ["480p", "720p", "1080p", "4k"],
+        "referenceAudioMaxSeconds": 15,
+        "referenceAudioMinSeconds": 2,
+        "referenceVideoMaxSeconds": 15,
+        "referenceVideoMinSeconds": 1,
+        "referenceAudioTotalMaxSeconds": 15,
+        "referenceAudioTotalMinSeconds": 2,
+        "referenceVideoTotalMaxSeconds": 15,
+        "referenceVideoTotalMinSeconds": 1
       }
     },
     "seedance-2.0-mini": {
@@ -357,10 +608,10 @@
       "mediaType": "video",
       "label": "Seedance 2.0 mini",
       "enabled": true,
-      "sortOrder": 100,
+      "sortOrder": 130,
       "aliases": [],
       "config": {
-        "request": {"endpoint": "video/generations", "parameters": []},
+        "request": {"endpoint":"video/generations","parameters":[]},
         "humanReview": true,
         "minDuration": 4,
         "maxDuration": 15,
@@ -375,13 +626,37 @@
         "resolutionOptions": ["480p", "720p"]
       }
     },
+    "seedance-2.0-fast": {
+      "provider": "newapi",
+      "upstreamModel": "seedance-2.0-fast",
+      "mediaType": "video",
+      "label": "Seedance 2.0 Fast",
+      "enabled": true,
+      "sortOrder": 140,
+      "aliases": ["newapi_seedance-2.0-fast"],
+      "config": {
+        "request": {"endpoint":"video/generations","parameters":[]},
+        "humanReview": true,
+        "minDuration": 4,
+        "maxDuration": 15,
+        "ratioOptions": ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"],
+        "supportedModes": ["text_to_video", "first_frame", "first_last_frame", "all_reference", "image_to_video", "image_reference"],
+        "referenceAudioMax": 3,
+        "referenceAudioMinSeconds": 1.8,
+        "referenceAudioMaxSeconds": 15.2,
+        "referenceAudioTotalMaxSeconds": 15.2,
+        "referenceImageMax": 9,
+        "referenceVideoMax": 3,
+        "resolutionOptions": ["480p", "720p"]
+      }
+    },
     "MiniMax-H3": {
       "provider": "newapi",
       "upstreamModel": "MiniMax-H3",
       "mediaType": "video",
-      "label": "MiniMax-H3",
+      "label": "MiniMax H3",
       "enabled": true,
-      "sortOrder": 110,
+      "sortOrder": 150,
       "aliases": [],
       "config": {
         "pickerGuide": {
@@ -390,7 +665,7 @@
           "pt": {"tags":["2K"]},
           "vi": {"tags":["2K"]}
         },
-        "request": {"endpoint": "video/generations", "parameters": []},
+        "request": {"endpoint":"video/generations","parameters":[]},
         "minDuration": 4,
         "maxDuration": 15,
         "ratioOptions": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],

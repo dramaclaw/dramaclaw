@@ -8,9 +8,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, AsyncIterator
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode, urlsplit
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, UploadFile, File, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import JSONResponse
 
 from novelvideo.knowledge_pipeline import LegacyProjectReimportRequired, is_cognee_legacy
@@ -20,6 +21,7 @@ from novelvideo.api.routes.voice_design import (
     VoiceSlot,
     VoiceDesignRoute,
     _required_candidate,
+    _error as voice_error,
 )
 from novelvideo.audio.voice_design_storage import (
     CandidateStorageError,
@@ -93,6 +95,7 @@ from novelvideo.seedance2_i2v.character_voice_storage import (
     clear_character_voice_file,
     decode_recorded_audio_data_url,
     persist_character_voice_file,
+    is_supported_voice_sample,
     run_voice_media_operation,
     trim_existing_character_voice_file,
     persistent_voice_lock,
@@ -1449,7 +1452,7 @@ async def save_generated_character_voice(
         content = path.read_bytes()
         if voice_content_sha256(content) != candidate["sha256"]:
             raise CandidateStorageError("candidate_persist_failed")
-        return content
+        return "candidate.mp3", content
 
     return await _save_character_voice_source(
         ctx=ctx, project_dir=project_dir, store=store, name=name, slot=slot,
@@ -1467,11 +1470,47 @@ async def apply_library_character_voice(
     from novelvideo.audio.voice_design_assets import load_library_voice_asset
 
     ctx, _, _, project_dir, _, store = await _resolve_character_project(project, user)
-    asset_id = str(body.asset_id)
+    # Preserve the receipt key of legacy UUID requests, including uppercase UUIDs.
+    try:
+        asset_id = str(UUID(body.asset_id))
+    except ValueError:
+        asset_id = body.asset_id
+
+    class UnsupportedVoiceSample(Exception):
+        pass
+
+    def read_content(_storage):
+        filename = ""
+
+        def validate_url(url: str) -> None:
+            nonlocal filename
+            filename = Path(unquote(urlsplit(url).path)).name
+            if not is_supported_voice_sample(filename):
+                raise UnsupportedVoiceSample
+
+        try:
+            _, content = load_library_voice_asset(project_dir, asset_id, validate_url=validate_url)
+        except UnsupportedVoiceSample:
+            return voice_error(
+                "invalid_input", body.save_request_id, "仅支持 mp3 / wav / m4a / aac / ogg"
+            )
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            return voice_error(
+                "candidate_audio_missing",
+                body.save_request_id,
+                "音频已撤回或删除，请重新选择",
+                status_code=409,
+            )
+        if not content:
+            return voice_error("invalid_input", body.save_request_id, "音频文件为空")
+        return filename, content
+
     return await _save_character_voice_source(
         ctx=ctx, project_dir=project_dir, store=store, name=name, slot=slot,
         body=body, source_id=f"library:{asset_id}",
-        read_content=lambda _storage: load_library_voice_asset(project_dir, asset_id)[1],
+        read_content=read_content,
     )
 
 
@@ -1514,7 +1553,10 @@ async def _save_character_voice_source(
                 raise CandidateStorageError("slot_changed")
             if current["path"] and not body.replace_existing:
                 raise CandidateStorageError("slot_occupied")
-            content = read_content(storage)
+            source = await run_voice_media_operation(read_content, storage)
+            if isinstance(source, JSONResponse):
+                return source
+            filename, content = source
 
             async def finalize(result):
                 rel_path, sha256, updated_at = result
@@ -1535,7 +1577,7 @@ async def _save_character_voice_source(
                 project_dir=project_dir,
                 character_name=character.name,
                 slot=slot,
-                filename="candidate.mp3",
+                filename=filename,
                 content=content,
                 character=character,
                 store=store,

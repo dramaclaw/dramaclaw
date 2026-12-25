@@ -880,6 +880,14 @@ def get_official_media_model_mappings() -> dict[str, dict[str, Any]]:
     }
 
 
+def _catalog_capabilities(item: dict[str, Any]) -> dict[str, Any]:
+    config = item.get("config") if isinstance(item.get("config"), dict) else {}
+    extra = item.get("extendedRatioOptions")
+    if item.get("mediaType") == "image" and extra:
+        return {**config, "ratioOptions": [*config.get("ratioOptions", []), *extra]}
+    return config
+
+
 def _media_model_catalog(
     mappings: dict[str, dict[str, Any]],
     media_type: str,
@@ -904,8 +912,7 @@ def _media_model_catalog(
         disabled = item.get("enabled") is False
         if item.get("mediaType") != wanted or (disabled and not include_disabled):
             continue
-        config = item.get("config") if isinstance(item.get("config"), dict) else {}
-        config = normalize_media_model_catalog_config(config)
+        config = normalize_media_model_catalog_config(_catalog_capabilities(item))
         config.setdefault("request", default_media_model_request(wanted))
         gateway_model = str(item.get("upstreamModel") or model)
         api_model = media_model_api_model(
@@ -965,7 +972,7 @@ def get_ce_media_model_catalog(
             if not base or base["mediaType"] != media_type or item.get("mediaType") != media_type:
                 continue
             capabilities = {
-                key: value for key, value in base["config"].items()
+                key: value for key, value in _catalog_capabilities(base).items()
                 if key in {
                     "minDuration", "maxDuration", "supportedModes", "minPixels",
                     "resolutionOptions", "ratioOptions", "qualityOptions", "humanReview",

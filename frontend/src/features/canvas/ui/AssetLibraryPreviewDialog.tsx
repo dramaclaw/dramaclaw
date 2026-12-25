@@ -12,6 +12,7 @@ interface AssetLibraryPreviewDialogProps {
   entry: LibraryItem;
   onClose: () => void;
   onDownload: () => void;
+  extraAction?: React.ReactNode;
   onSend?: () => void;
   onRename?: () => void;
   onShare?: () => void;
@@ -23,6 +24,7 @@ export function AssetLibraryPreviewDialog({
   entry,
   onClose,
   onDownload,
+  extraAction,
   onSend,
   onDelete,
   onRename,
@@ -118,6 +120,7 @@ export function AssetLibraryPreviewDialog({
               {t('common.delete')}
             </Button>
           )}
+          {extraAction}
           {onSend && (
             <Button size="sm" onClick={onSend}>
               <Send className="mr-1.5 h-3.5 w-3.5" />
