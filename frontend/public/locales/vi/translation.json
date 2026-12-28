@@ -512,6 +512,7 @@
       "open": "Mở menu tài khoản",
       "changeAvatar": "Đổi ảnh đại diện",
       "changePassword": "Đổi mật khẩu",
+      "languageImmediate": "Thay đổi có hiệu lực ngay.",
       "selectLanguage": "Chọn ngôn ngữ",
       "languageChinese": "中文",
       "languageEnglish": "English",
@@ -551,6 +552,8 @@
       "avatarDialog": {
         "title": "Đổi ảnh đại diện",
         "description": "Chọn một ảnh làm đại diện. Ảnh vuông và rõ nét sẽ đẹp nhất.",
+        "currentImage": "Ảnh đại diện hiện tại",
+        "pendingPreview": "Xem trước chưa lưu",
         "previewHint": "Đang dùng ảnh đại diện chữ cái mặc định",
         "choose": "Chọn ảnh",
         "replace": "Đổi ảnh khác",
@@ -592,6 +595,10 @@
     }
   },
   "notifications": {
+    "announcements": "Thông báo",
+    "highlights": "Điểm mới",
+    "currentVersion": "Phiên bản hiện tại {{version}}",
+    "noHighlights": "Không có điểm nổi bật của bản cập nhật",
     "title": "Trung tâm thông báo",
     "close": "Đóng trung tâm thông báo",
     "empty": "Không có thông báo",
@@ -882,6 +889,19 @@
     "placeholder": "Sau khi tải kịch bản lên, hãy nhờ Xia Director đẩy tiến độ tập phim, hình ảnh, âm thanh hoặc video hoàn chỉnh",
     "waiting": "Đang chờ dịch vụ chat...",
     "waitingResponse": "Đang chờ Xia Director",
+    "directorStatus": {
+      "welcome": "Hôm nay bạn muốn bắt đầu từ cảnh nào?",
+      "draft": "Sẵn sàng gửi",
+      "sending": "Đang gửi",
+      "confirming": "Đang chờ bạn xác nhận",
+      "dictating": "Đang chuyển lời nói thành văn bản",
+      "dragging": "Thả tệp để đính kèm",
+      "replying": "Đang trả lời",
+      "finalizingReply": "Đang chuẩn bị câu trả lời",
+      "success": "Đã trả lời",
+      "stopped": "Đã dừng",
+      "error": "Không thể trả lời. Vui lòng thử lại."
+    },
     "waitingResponses": [
       "Đang hiểu xem bạn muốn đẩy việc gì",
       "Đang xem lại bối cảnh cuộc trò chuyện",
@@ -1765,6 +1785,9 @@
     "promotionalPrice": "Giá khuyến mãi",
     "empty": "Chưa có hoạt động credits nào",
     "summaryLoadFailed": "Tạm thời không xem được tổng quan credits",
+    "transactionHistory": "Giao dịch điểm",
+    "clearFilters": "Xóa bộ lọc",
+    "promotionsLoadFailed": "Không thể tải ưu đãi",
     "transactionsLoadFailed": "Tạm thời không xem được lịch sử credits",
     "retry": "Thử lại",
     "filtering": "Đang lọc…",
@@ -1901,18 +1924,22 @@
       "packageTiers": {
         "choose": "Chọn tùy chọn mua {{tier}}",
         "starter": {
+          "title": "Gói khởi đầu",
           "description": "Dành cho những dự án sáng tạo AI đầu tiên",
           "note": "Mỗi tài khoản chỉ được mua một lần"
         },
         "pro": {
+          "title": "Gói nâng cao",
           "description": "Dành cho sáng tạo thường xuyên và dự án ngắn",
           "note": "Từ thử nghiệm đến sản xuất ổn định"
         },
         "plus": {
+          "title": "Gói cộng tác",
           "description": "Dành cho nhóm và quy trình cộng tác",
           "note": "Thiết kế cho sản xuất dự án theo nhóm"
         },
         "max": {
+          "title": "Gói cao cấp",
           "description": "Dành cho sản xuất và bàn giao khối lượng lớn",
           "note": "Thiết kế cho sản xuất nội dung nhiều tập quy mô lớn"
         }
@@ -1931,6 +1958,14 @@
         }
       },
       "chooseCredits": "Chọn số điểm",
+      "quickAmounts": "Mức nạp nhanh",
+      "amountRange": "{{min}}–{{max}} điểm, theo bước {{step}}",
+      "invalidAmount": "Nhập số điểm từ {{min}} đến {{max}} theo bước {{step}}.",
+      "checkoutNext": "Tiếp tục thanh toán",
+      "customLoadError": "Không tải được cấu hình nạp điểm.",
+      "accountLoadError": "Không xác minh được tài khoản nhận điểm.",
+      "packageLoadError": "Không tải được các gói điểm.",
+      "packageChanged": "Mức này không còn khả dụng. Hãy chọn lại.",
       "customCredits": "Số điểm",
       "orderSummary": "Tóm tắt nạp điểm",
       "exchangeRate": "Tỷ lệ quy đổi hiện tại",
@@ -8562,14 +8597,25 @@
     "checkUpdateUpToDate": "Bạn đang dùng phiên bản mới nhất.",
     "checkUpdateFailed": "Kiểm tra cập nhật thất bại. Vui lòng thử lại sau.",
     "freezoneCatalog": {
+      "viewRawJson": "Xem JSON gốc",
+      "projectRequiredHint": "Hãy mở một dự án trước",
+      "selectedItemsCount": "Đã chọn {{count}} mục",
+      "singleExportHint": "Mỗi lần xuất một Skill",
+      "selectedExportHint": "Xuất mục đã chọn",
+      "resultsExportHint": "Xuất kết quả hiện tại",
+      "noMatches": "Không có kết quả phù hợp",
+      "noMatchesHint": "Hãy thử từ khóa khác.",
+      "selectItem": "Chọn {{title}}",
+      "savingEditor": "Đang lưu…",
+      "requiredEditorFields": "Điền các trường bắt buộc.",
       "skills": {
         "description": "Quản lý các Skill mà tác nhân có thể sử dụng trực tiếp."
       },
       "recipes": {
         "description": "Quản lý các Recipe nền tảng mà Skill có thể gọi, thường dùng để gỡ lỗi hoặc quản lý các khả năng tích hợp sẵn."
       },
-      "searchSkills": "Tìm Skill (ID, mô tả, đầu vào/đầu ra)",
-      "searchRecipes": "Tìm Recipe (ID, tên, loại)",
+      "searchSkills": "Tìm Skill theo tên, ID, mô tả hoặc thẻ",
+      "searchRecipes": "Tìm Recipe theo tên, ID, mô tả hoặc thẻ",
       "emptySkills": "Chưa có Skill Freezone",
       "emptyRecipes": "Chưa có Recipe Freezone",
       "emptyDescription": "Chưa có mục cấu hình nào. Bạn có thể tạo, nhập và quản lý cấu hình Freezone tại đây.",
@@ -8588,7 +8634,7 @@
       "editItem": "Chỉnh sửa {{id}}",
       "deleteItem": "Xoá {{id}}",
       "refresh": "Làm mới",
-      "advancedManagement": "Nâng cao",
+      "advancedManagement": "Quản lý Recipes",
       "backToSkills": "Quay lại Skill",
       "import": "Nhập",
       "export": "Xuất",
@@ -8634,7 +8680,6 @@
       "customized": "Đã tuỳ chỉnh",
       "skillsCount": "{{count}} mục",
       "recipesCount": "{{count}} mục",
-      "selectionCount": "Đã chọn {{selectedCount}} / {{count}}",
       "deleteSkillDialog": {
         "title": "Xoá Skill",
         "description": "Xoá \"{{id}}\"?",
@@ -8649,9 +8694,11 @@
       "recipesPendingTitle": "Đã dành sẵn mục cài đặt Recipe",
       "recipesPendingDescription": "Máy chủ chưa cung cấp danh mục Recipe Freezone nên mục quản lý này được chuẩn bị sẵn. Sau khi kết nối, bạn có thể liệt kê, tìm kiếm, chỉnh sửa, nhập và xuất Recipe tại đây.",
       "newSkill": {
+        "idChangeHint": "Khi đổi ID, Skill sẽ được lưu theo ID mới.",
+        "checkField": "Kiểm tra {{field}}",
+        "basics": "Thông tin cơ bản",
         "title": "Tạo Skill mới",
         "editTitle": "Chỉnh sửa Skill",
-        "close": "Đóng cửa sổ tạo Skill",
         "cancel": "Huỷ",
         "save": "Lưu",
         "id": "ID",
@@ -8682,9 +8729,9 @@
         "inputParameterDefault": "Mặc định",
         "inputParameterOptions": "{{count}} lựa chọn",
         "inputParameterOptionList": "Các lựa chọn",
-        "addInputParameter": "Thêm tuỳ chọn",
+        "addInputParameter": "Thêm tham số trước khi chạy",
         "deleteInputParameter": "Xoá tuỳ chọn",
-        "addInputParameterOption": "Thêm mục",
+        "addInputParameterOption": "Thêm lựa chọn",
         "deleteInputParameterOption": "Xoá mục",
         "expandInputParameter": "Mở rộng tuỳ chọn",
         "collapseInputParameter": "Thu gọn tuỳ chọn",
@@ -8734,7 +8781,6 @@
         "ratingBandScorePlaceholder": "0",
         "ratingBandDescriptionPlaceholder": "Mô tả cho mức điểm này",
         "removeRatingBand": "Xoá mức đánh giá",
-        "rawJson": "Xem / chỉnh sửa JSON gốc (nâng cao)",
         "collapseRawJson": "Thu gọn JSON gốc",
         "rawJsonAria": "JSON gốc",
         "rawJsonSyncHint": "JSON được tạo từ các trường biểu mẫu ở trên",
@@ -8775,7 +8821,6 @@
         "sourceMediaRequiredHint": "Khi bật, Recipe này yêu cầu đầu vào là ảnh/video hoặc nội dung tương tự",
         "forceEnhancement": "Bỏ qua kiểm tra độ chi tiết",
         "forceEnhancementHint": "Buộc chạy quy trình cải thiện và bỏ qua bước kiểm tra “đã đủ chi tiết”",
-        "rawJson": "Xem / chỉnh sửa JSON gốc (nâng cao)",
         "collapseRawJson": "Thu gọn JSON gốc",
         "rawJsonAria": "JSON gốc của Recipe",
         "rawJsonSyncHint": "JSON được tạo từ các trường biểu mẫu ở trên",
@@ -9181,7 +9226,6 @@
     "amountDue": "Tổng số tiền cần trả",
     "orderSummary": "Tóm tắt đơn hàng",
     "customRecharge": "Nạp điểm tùy chọn",
-    "quantity": "Số lượng {{count}}",
     "rechargeSubject": "Tài khoản nhận điểm",
     "personalCredits": "Nạp điểm cá nhân",
     "orgCredits": "{{organization}} · Tài khoản điểm thành viên",
@@ -9195,7 +9239,6 @@
     "viewResult": "Xem kết quả thanh toán",
     "restart": "Chọn gói nạp khác",
     "creating": "Đang tạo phiên thanh toán…",
-    "footerSecurity": "Trạng thái thanh toán được xác định theo thông báo từ máy chủ",
     "customPending": "Nạp tùy chọn đang chờ hỗ trợ từ máy chủ",
     "leaveTitle": "Rời trang thanh toán hay tiếp tục?",
     "leaveDescription": "Bạn sẽ quay lại trung tâm điểm và lựa chọn hiện tại sẽ được giữ lại.",
@@ -9205,7 +9248,6 @@
     "retryQuote": "Làm mới báo giá"
   },
   "paymentReturn": {
-    "back": "Quay lại DramaClaw",
     "returnButton": "Quay lại DramaClaw",
     "orderNumber": "Mã đơn của người bán",
     "retry": "Kiểm tra lại",
@@ -9694,6 +9736,10 @@
     },
     "createUnconfirmed": "Chưa xác nhận được kết quả yêu cầu. Bạn có thể chọn phương thức thanh toán khác trong khi hệ thống tự động kiểm tra yêu cầu trước đó.",
     "periodPayment": "Số tiền thanh toán kỳ này: {{price}}",
+    "catalogIntroLabel": "Giá ưu đãi trong {{cycles}} kỳ đầu",
+    "catalogMonthly": "Gia hạn tương đương {{price}}/tháng",
+    "catalogReferencePrice": "Giá niêm yết. Xác nhận số tiền khi thanh toán.",
+    "catalogCheckout": "Xem và xác nhận đăng ký",
     "periodPaymentLabel": "Số tiền thanh toán kỳ này",
     "currentPlan": "Gói hiện tại",
     "previousPaymentUnconfirmed": "Kết quả thanh toán trước chưa được xác nhận. Vui lòng thử lại sau để tránh thanh toán trùng.",

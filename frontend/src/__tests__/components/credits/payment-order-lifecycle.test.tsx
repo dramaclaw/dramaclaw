@@ -3,10 +3,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CreditCenterDialog } from "@/components/credits/CreditCenterDialog";
+import { CreditDetailsDialog, CreditRechargeDialog } from "@/components/credits/CreditCenterDialog";
 import { PaymentReturnPage } from "@/routes/_app/payment-return";
 import {
   CHECKOUT_DRAFT_KEY,
+  consumeCreditCenterReturn,
   PAYMENT_RETURN_ORDER_ID_KEY,
   PAYMENT_RETURN_ORDER_KEY,
   paymentIdempotencyKey,
@@ -38,7 +39,8 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogDescription: ({ children }: React.PropsWithChildren) => <p>{children}</p>,
   DialogTitle: ({ children }: React.PropsWithChildren) => <h1>{children}</h1>,
 }));
-vi.mock("@/lib/queries/credits", () => ({
+vi.mock("@/lib/queries/credits", async (original) => ({
+  ...await original<typeof import("@/lib/queries/credits")>(),
   useCreditSummary: () => ({ data: undefined }),
   useCreditPromotions: () => ({ data: undefined, isPending: false }),
 }));
@@ -147,9 +149,21 @@ describe("closed order presentation and repurchase", () => {
     expect(invalidateQueries).toHaveBeenCalledOnce();
   });
 
+  it("returns to billing history with the displayed order number", () => {
+    vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
+    rememberPaymentOrder(closedOrder);
+    render(<PaymentReturnPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "credits.centerModal.tabs.orders" }));
+
+    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(consumeCreditCenterReturn()).toEqual({ kind: "details", tab: "orders", billNumber: "DC-CLOSED" });
+  });
+
   it("shows closed instead of credit failure in the billing history", () => {
-    render(<CreditCenterDialog open onOpenChange={vi.fn()} initialTab="orders" paymentAvailable />);
+    render(<CreditDetailsDialog open onOpenChange={vi.fn()} initialTab="orders" paymentAvailable billNumber="DC-CLOSED" />);
     expect(screen.getByText("credits.recharge.status.closed")).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /DC-CLOSED/ })).toHaveAttribute("aria-current", "true");
     expect(screen.queryByText("credits.recharge.status.creditFailed")).not.toBeInTheDocument();
   });
 
@@ -157,9 +171,9 @@ describe("closed order presentation and repurchase", () => {
     vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
     const oldKey = paymentIdempotencyKey("checkout", "package-a:alipay:org-aaa");
     rememberPaymentOrder(closedOrder);
-    render(<CreditCenterDialog open onOpenChange={vi.fn()} initialTab="packages" paymentAvailable />);
+    render(<CreditRechargeDialog open onOpenChange={vi.fn()} initialTab="packages" paymentAvailable />);
 
-    fireEvent.click(screen.getByRole("button", { name: "credits.centerModal.buyNow" }));
+    fireEvent.click(screen.getByRole("button", { name: "credits.centerModal.checkoutNext" }));
 
     expect(window.location.assign).toHaveBeenCalledWith("/checkout");
     expect(sessionStorage.getItem(PAYMENT_RETURN_ORDER_ID_KEY)).toBeNull();

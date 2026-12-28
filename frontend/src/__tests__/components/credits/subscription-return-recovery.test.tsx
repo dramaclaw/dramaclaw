@@ -6,8 +6,8 @@ import ky from "ky";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/__mocks__/msw/server";
 import { SubscriptionPaymentReturn } from "@/components/credits/SubscriptionPaymentReturn";
-import { SubscriptionPanel } from "@/components/credits/SubscriptionPanel";
 import { SubscriptionCheckout } from "@/components/credits/SubscriptionCheckout";
+import { consumeCreditCenterReturn } from "@/lib/payment-navigation";
 import { subscriptionResumeUrl } from "@/lib/subscription-checkout";
 import type { Subscription } from "@/lib/queries/subscriptions";
 import { useAuthStore } from "@/stores/auth-store";
@@ -69,9 +69,10 @@ afterEach(() => {
   client?.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   sessionStorage.clear();
 });
-function mount(kind: "return" | "list" | "details" | "checkout" = "return") {
+function mount(kind: "return" | "checkout" = "return") {
   if (kind === "checkout") {
     row.payment_method = "alipay";
     row.checkout_url = "https://openapi.alipay.com/authorize";
@@ -83,9 +84,9 @@ function mount(kind: "return" | "list" | "details" | "checkout" = "return") {
   }
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   view = render(<QueryClientProvider client={client}>
-    {kind === "checkout" ? <SubscriptionCheckout draft={{ kind: "subscription", planId: "dodo-plan", planVersion: 1, username: "recovery-user" }} /> :
-    kind === "return" ? <SubscriptionPaymentReturn id="pending-dodo" /> :
-      <SubscriptionPanel initialId={kind === "details" ? "pending-dodo" : null} />}
+    {kind === "checkout"
+      ? <SubscriptionCheckout draft={{ kind: "subscription", planId: "dodo-plan", planVersion: 1, username: "recovery-user" }} />
+      : <SubscriptionPaymentReturn id="pending-dodo" />}
   </QueryClientProvider>);
 }
 function verifiedPaid(): Subscription {
@@ -212,16 +213,39 @@ it("accepts only the current verified response's pending checkout for navigation
   ]) expect(subscriptionResumeUrl({ ...alipay, ...patch } as Subscription)).toBeNull();
 });
 
-it("shows the current paid bill number, not the subscription ID or next renewal bill", async () => {
-  row = verifiedPaid();
-  row.invoices![0].merchant_order_no = "DC_CURRENT_PAID_BILL";
-  row.invoices!.push({ ...row.invoices![0], invoice_id: "internal-next",
-    merchant_order_no: "DC_NEXT_RENEWAL", cycle_index: 1, status: "pending",
-    period_start: "2099-11-28T00:00:00Z", period_end: "2099-12-28T00:00:00Z" });
+it.each(["active", "review", "compensating"] as const)(
+  "shows and opens the current bill during %s even with a pending renewal",
+  async (state) => {
+    row = verifiedPaid();
+    if (state === "review") row.review_required = true;
+    if (state === "compensating") row.settlement_state = "compensating";
+    row.invoices![0].merchant_order_no = "DC_CURRENT_PAID_BILL";
+    row.invoices!.push({ ...row.invoices![0], invoice_id: "internal-next",
+      merchant_order_no: "DC_NEXT_RENEWAL", cycle_index: 1, status: "pending",
+      period_start: "2099-11-28T00:00:00Z", period_end: "2099-12-28T00:00:00Z" });
+    mount();
+    const billLabel = await screen.findByText("credits.recharge.columns.billId");
+    expect(billLabel.parentElement).toHaveTextContent("DC_CURRENT_PAID_BILL");
+    expect(screen.queryByText(/DC_NEXT_RENEWAL/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/subscriptionReturn.number:/)).not.toBeInTheDocument();
+    vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
+    fireEvent.click(screen.getByRole("button", { name: "subscriptionReturn.manage" }));
+    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(consumeCreditCenterReturn()).toEqual({
+      kind: "details", tab: "orders", billNumber: "DC_CURRENT_PAID_BILL",
+    });
+  },
+);
+
+it("does not link a future invoice when no current review bill is available", async () => {
+  row = { ...verifiedPaid(), review_required: true };
+  row.invoices![0].period_start = "2099-01-01T00:00:00Z";
   mount();
-  expect(await screen.findByText("credits.recharge.columns.billId: DC_CURRENT_PAID_BILL")).toBeInTheDocument();
-  expect(screen.queryByText(/DC_NEXT_RENEWAL/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/subscriptionReturn.number:/)).not.toBeInTheDocument();
+  await screen.findByRole("heading", { name: "subscriptionReturn.states.review.title" });
+  expect(screen.queryByText("credits.recharge.columns.billId")).not.toBeInTheDocument();
+  vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
+  fireEvent.click(screen.getByRole("button", { name: "subscriptionReturn.manage" }));
+  expect(consumeCreditCenterReturn()).toEqual({ kind: "details", tab: "orders", billNumber: null });
 });
 
 it("shows automatic duplicate payment handling instead of activated benefits", async () => {

@@ -10,6 +10,7 @@ import SplitText from "@/components/react-bits/split-text";
 import { useGithubStars } from "@/hooks/use-github-stars";
 import { PRODUCT_MANUAL_URL } from "@/lib/product-manual";
 import styles from "./login.module.css";
+import { BusinessWechatPanel } from "./BusinessWechatPanel";
 
 // 登录页右上角 GitHub 链接目标。如需指向具体仓库/主页，改这里即可。
 const GITHUB_URL = "https://github.com/dramaclaw/dramaclaw";
@@ -98,24 +99,7 @@ export function LoginStageContent({
                 aria-hidden={!businessOpen}
                 inert={!businessOpen}
               >
-                <div className={styles.businessWechatPanel}>
-                  <img
-                    src="https://nfg-web-assets.cdnfg.com/dramaclaw/contact/wechat.png"
-                    alt={t("auth.businessWechat.qrAlt")}
-                    draggable={false}
-                  />
-                  <div className={styles.businessWechatText}>
-                    <p className={styles.businessWechatTitle}>
-                      {t("auth.businessWechat.title")}
-                    </p>
-                    <p className={styles.businessWechatSubtitle}>
-                      {t("auth.businessWechat.subtitle")}
-                    </p>
-                    <p className={styles.businessWechatNote}>
-                      {t("auth.businessWechat.note")}
-                    </p>
-                  </div>
-                </div>
+                <BusinessWechatPanel showNote />
               </div>
             </div>
             <a

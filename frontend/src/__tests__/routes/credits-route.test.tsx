@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   ce: false,
   available: undefined as boolean | undefined,
+  pending: false,
   navigate: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
@@ -15,19 +16,20 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@/lib/runtime-config", () => ({ isCeRuntime: () => state.ce }));
 vi.mock("@/lib/queries/product-surfaces", () => ({
-  useProductSurfaces: () => ({ data: state.available }),
+  useProductSurfaces: () => ({ data: state.available, isPending: state.pending }),
   surfaceAccess: (available: boolean | undefined) => ({ available }),
 }));
-vi.mock("@/components/credits/CreditCenterDialog", () => ({
-  CreditCenterDialog: ({ open, initialTab, paymentAvailable, onOpenChange }: {
-    open: boolean; initialTab: string; paymentAvailable: boolean;
+vi.mock("@/components/credits/CreditCenterDialog", () => {
+  const Dialog = ({ open, initialTab, paymentAvailable, onOpenChange }: {
+    open: boolean; initialTab: string; paymentAvailable: boolean | undefined;
     onOpenChange: (open: boolean) => void;
   }) => (
-    <div role="dialog" data-open={open} data-tab={initialTab} data-payment={paymentAvailable}>
+    <div role="dialog" data-open={open} data-tab={initialTab} data-payment={String(paymentAvailable)}>
       <button onClick={() => onOpenChange(false)}>Close</button>
     </div>
-  ),
-}));
+  );
+  return { CreditRechargeDialog: Dialog, CreditDetailsDialog: Dialog };
+});
 
 import { CreditsPage, Route } from "@/routes/_app/credits";
 
@@ -39,6 +41,7 @@ describe("credits entry", () => {
   beforeEach(() => {
     state.ce = false;
     state.available = undefined;
+    state.pending = false;
     state.navigate.mockClear();
   });
 
@@ -61,12 +64,17 @@ describe("credits entry", () => {
       .toThrow(expect.objectContaining({ to: "/", replace: true }));
   });
 
-  it.each([true, false, undefined])("uses the shared dialog with payment availability %s", (available) => {
+  it.each([
+    { available: true, pending: false, tab: "subscriptions" },
+    { available: false, pending: false, tab: "usage" },
+    { available: undefined, pending: true, tab: "subscriptions" },
+  ])("opens $tab with payment availability $available", ({ available, pending, tab }) => {
     state.available = available;
+    state.pending = pending;
     render(<CreditsPage />);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog")).toHaveAttribute("data-tab", "subscriptions");
-    expect(screen.getByRole("dialog")).toHaveAttribute("data-payment", String(available ?? false));
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-tab", tab);
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-payment", String(available));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(state.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
   });

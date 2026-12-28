@@ -26,10 +26,12 @@ export function markCurrentReleaseSeen(tag: string | null | undefined): void {
   storage()?.setItem(key, "seen");
 }
 
-export function markUpgradeSeen(tag: string | null | undefined): void {
+export function markUpgradeSeen(tag: string | null | undefined): boolean {
   const key = releaseUpgradeKey(tag);
-  if (!key) return;
-  storage()?.setItem(key, "seen");
+  const local = storage();
+  if (!key || !local || local.getItem(key) !== null) return false;
+  local.setItem(key, "seen");
+  return true;
 }
 
 export function markUpgradeSkipped(tag: string | null | undefined): void {

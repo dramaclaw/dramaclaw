@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/auth-store";
-import { beginSubscriptionCheckout } from "@/lib/subscription-checkout";
+import { beginSubscriptionCheckout, type SubscriptionDraft } from "@/lib/subscription-checkout";
 import {
   groupSubscriptionPlans,
   subscriptionBlocksPurchase,
@@ -16,9 +16,12 @@ import { SubscriptionCatalog } from "./SubscriptionCatalog";
 
 export function SubscriptionPanel({
   enabled = true,
+  hidden = false,
+  resume,
 }: {
   enabled?: boolean;
-  initialId?: string | null;
+  hidden?: boolean;
+  resume?: SubscriptionDraft;
 }) {
   const { t } = useTranslation();
   const username = useAuthStore((state) => state.username);
@@ -33,13 +36,15 @@ export function SubscriptionPanel({
   const paymentUnavailable = plans.data?.data.items.some((plan) =>
     plan.offers.some((offer) => offer.unavailable_reason === "SUBSCRIPTION_PAYMENT_CONFIG_INVALID"),
   );
-  if (!enabled) return null;
+  if (!enabled && !hidden) return null;
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold">{t("subscriptions.title")}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{t("subscriptions.intro")}</p>
-      </div>
+    <div hidden={hidden} className="space-y-4">
+      {plans.isPending ? <p role="status" className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
+      {activeMembership?.name && activeMembership.valid_until ? (
+        <p role="status" className="text-sm text-white/80">
+          {t("subscriptions.membershipActive", { name: activeMembership.name, date: new Date(activeMembership.valid_until).toLocaleDateString() })}
+        </p>
+      ) : null}
       {(plans.isError || subscriptions.isError || membership.isError) && (
         <div role="alert" className="text-sm text-destructive">
           {t("subscriptions.loadError")} {" "}
@@ -58,7 +63,7 @@ export function SubscriptionPanel({
           </Button>
         </div>
       )}
-      {purchaseBlocked && (
+      {(purchaseBlocked || existingApplication) && (
         <p role="status" className="text-sm text-muted-foreground">
           {t("subscriptionCheckout.existing")}
         </p>
@@ -71,6 +76,7 @@ export function SubscriptionPanel({
           version: activeMembership.plan_version,
         } : null}
         loaded={plans.isSuccess}
+        resume={resume?.username === username ? resume : undefined}
         onSelect={(plan) => {
           if (existingApplication) {
             setPurchaseBlocked(true);

@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: Elastic-2.0 */
+.bot {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+  color: black;
+  --piko-eye: white;
+  --silk-blue: rgb(var(--accent-rgb));
+  --silk-violet: color-mix(in oklch, var(--silk-blue) 71%, var(--destructive));
+  --silk-lilac: color-mix(in oklab, var(--silk-violet) 64%, white);
+  --silk-pink: color-mix(in oklab, color-mix(in oklch, var(--silk-blue) 30%, var(--destructive)) 74%, white);
+  --silk-peach: color-mix(in oklab, var(--silk-pink) 60%, var(--warning));
+  --silk-aqua: color-mix(in oklab, var(--primary) 70%, white);
+  --silk-mint: color-mix(in oklab, var(--silk-aqua) 65%, var(--chart-5));
+}
+
+:global(.dark) .bot {
+  color: white;
+  --piko-eye: black;
+}

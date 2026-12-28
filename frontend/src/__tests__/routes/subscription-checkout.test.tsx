@@ -280,7 +280,7 @@ describe("subscription checkout", () => {
   });
   it("keeps channels, contact fields and consent off the plan cards", async () => {
     mount(<SubscriptionPanel />);
-    expect(await screen.findByRole("button", { name: /^订阅$/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "查看订阅并确认" })).toBeEnabled();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
@@ -997,7 +997,7 @@ it.each(["pending", "ready", "unknown", "failed"] as const)("lets an unpaid %s a
   const row = unpaidAttempt({ checkout_state: state });
   server.use(http.get(endpoint + "subscriptions", () => HttpResponse.json({ ok: true, data: { items: [row] } })));
   mount(<SubscriptionPanel />);
-  const subscribe = await screen.findByRole("button", { name: "订阅" });
+  const subscribe = await screen.findByRole("button", { name: "查看订阅并确认" });
   await waitFor(() => expect(subscribe).toBeEnabled());
   sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
   fireEvent.click(subscribe);
@@ -1016,7 +1016,7 @@ it("keeps active membership plans unavailable while upgrades are unsupported", a
   } })));
   mount(<SubscriptionPanel />);
   expect(await screen.findByRole("button", { name: "当前套餐" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "订阅" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "查看订阅并确认" })).toBeDisabled();
   expect(submitted).toHaveLength(0);
 });
 

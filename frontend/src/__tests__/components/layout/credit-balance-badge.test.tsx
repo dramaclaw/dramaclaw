@@ -102,14 +102,12 @@ vi.mock("@/components/ui/popover", () => ({
 }));
 
 vi.mock("@/components/credits/CreditCenterDialog", () => ({
-  CreditCenterDialog: ({
-    open,
-    initialTab,
-  }: {
-    open: boolean;
-    initialTab?: string;
-    paymentAvailable: boolean;
-  }) => (open ? <div role="dialog">积分中心弹窗:{initialTab}</div> : null),
+  CreditDetailsDialog: ({ open, initialTab, billNumber }: {
+    open: boolean; initialTab: string; billNumber?: string;
+  }) => (open ? <div role="dialog" data-bill={billNumber}>积分明细弹窗:{initialTab}</div> : null),
+  CreditRechargeDialog: ({ open, initialTab, draft }: {
+    open: boolean; initialTab: string; draft?: unknown;
+  }) => (open ? <div role="dialog" data-draft={JSON.stringify(draft)}>积分充值弹窗:{initialTab}</div> : null),
 }));
 
 // The real dictionary, not a hand-copied one: which wallet this popover claims
@@ -197,7 +195,7 @@ describe("CreditBalanceBadge", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "查看明细" }));
 
-    expect(screen.getByRole("dialog")).toHaveTextContent("积分中心弹窗:usage");
+    expect(screen.getByRole("dialog")).toHaveTextContent("积分明细弹窗:usage");
   });
 
   it("opens custom recharge from the recharge entry", () => {
@@ -206,7 +204,7 @@ describe("CreditBalanceBadge", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "充值积分" }));
 
-    expect(screen.getByRole("dialog")).toHaveTextContent("积分中心弹窗:custom");
+    expect(screen.getByRole("dialog")).toHaveTextContent("积分充值弹窗:custom");
   });
 
   it("opens billing history after returning from payment", () => {
@@ -216,9 +214,25 @@ describe("CreditBalanceBadge", () => {
 
     renderBadge();
 
-    expect(screen.getByRole("dialog")).toHaveTextContent("积分中心弹窗:orders");
+    expect(screen.getByRole("dialog")).toHaveTextContent("积分明细弹窗:orders");
     expect(sessionStorage.getItem("dramaclaw-open-credit-center")).toBeNull();
     expect(sessionStorage.getItem("dramaclaw-credit-center-tab")).toBeNull();
+  });
+
+  it.each([
+    ["custom", { kind: "custom", credits: 5000 }],
+    ["packages", { kind: "package", packageId: "starter" }],
+  ])("restores the %s purchase choice once after checkout", (tab, draft) => {
+    productSurfaceState.paymentAvailable = true;
+    sessionStorage.setItem("dramaclaw-open-credit-center", "1");
+    sessionStorage.setItem("dramaclaw-credit-center-tab", tab);
+    sessionStorage.setItem("dramaclaw-checkout-draft", JSON.stringify(draft));
+
+    renderBadge();
+
+    expect(screen.getByRole("dialog")).toHaveTextContent(`积分充值弹窗:${tab}`);
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-draft", JSON.stringify(draft));
+    expect(sessionStorage.getItem("dramaclaw-open-credit-center")).toBeNull();
   });
 
   it("uses the same available-balance title for an organization allocation", () => {

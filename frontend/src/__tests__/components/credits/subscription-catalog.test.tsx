@@ -61,6 +61,25 @@ function groups(): SubscriptionPlanGroup[] {
 }
 
 describe("subscription pricing cards", () => {
+  it.each([false, true])("labels the first charge according to channel pricing (%s)", (mixedChannels) => {
+    const quarterly = plan("quarterly", 3000, 3, 9000);
+    quarterly.offers[0].first_amount_minor = 7000;
+    if (mixedChannels) quarterly.offers.push({
+      currency: "CNY", payment_method: "dodo", amount_minor: 9000,
+      first_amount_minor: 6000, payment_currency: "USD", payment_amount_minor: 990,
+    });
+    render(<SubscriptionCatalog groups={groupSubscriptionPlans([quarterly])} disabled={false} onSelect={vi.fn()} />);
+
+    if (mixedChannels) {
+      expect(screen.getByText("subscriptions.catalogReferencePrice")).toBeInTheDocument();
+      expect(screen.queryByText("subscriptions.catalogIntroLabel")).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText("subscriptions.catalogIntroLabel")).toBeInTheDocument();
+      expect(screen.getByText("CN¥70")).toBeInTheDocument();
+      expect(screen.getByText(/subscriptions.billingTotal.3: CN¥90/)).toBeInTheDocument();
+    }
+  });
+
   it("provides independent sliders for each configured local demo group and selects the displayed price and plan", () => {
     const catalog: SubscriptionPlanGroup[] = [
       {
@@ -121,7 +140,7 @@ describe("subscription pricing cards", () => {
       ).toBeInTheDocument();
       expect(card.getByRole("slider")).toHaveValue(String(optionIndex));
       fireEvent.click(
-        card.getByRole("button", { name: "subscriptions.subscribe" }),
+        card.getByRole("button", { name: "subscriptions.catalogCheckout" }),
       );
       expect(select).toHaveBeenLastCalledWith(chosen);
     }
@@ -164,14 +183,14 @@ describe("subscription pricing cards", () => {
       screen.getByText("subscriptions.billingTotal.12: CN¥720"),
     ).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "subscriptions.subscribe" }),
+      screen.getByRole("button", { name: "subscriptions.catalogCheckout" }),
     );
     expect(select).toHaveBeenLastCalledWith(catalog[0].options[3]);
     fireEvent.click(
       screen.getByRole("tab", { name: "subscriptions.billingPeriodLabels.1" }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "subscriptions.subscribe" }),
+      screen.getByRole("button", { name: "subscriptions.catalogCheckout" }),
     );
     expect(select).toHaveBeenLastCalledWith(catalog[0].options[1]);
     expect(screen.queryByText(/OFF|renewAfterIntro/)).not.toBeInTheDocument();
@@ -313,7 +332,7 @@ describe("subscription pricing cards", () => {
       screen.getByText("subscriptions.billingTotal.12: CN¥720"),
     ).toBeInTheDocument();
     fireEvent.click(
-      screen.getAllByRole("button", { name: "subscriptions.subscribe" })[1],
+      screen.getAllByRole("button", { name: "subscriptions.catalogCheckout" })[1],
     );
     expect(select).toHaveBeenLastCalledWith(catalog[1].options[0]);
     fireEvent.click(
@@ -321,7 +340,7 @@ describe("subscription pricing cards", () => {
     );
     expect(screen.getAllByRole("article")).toHaveLength(1);
     fireEvent.click(
-      screen.getByRole("button", { name: "subscriptions.subscribe" }),
+      screen.getByRole("button", { name: "subscriptions.catalogCheckout" }),
     );
     expect(select).toHaveBeenLastCalledWith(catalog[2].options[0]);
   });

@@ -50,6 +50,10 @@ vi.mock("@/components/settings/settings-dialog", () => ({
   },
 }));
 
+vi.mock("@/components/settings/freezone-skill-recipe-settings", () => ({
+  FreezoneSkillsDialog: ({ initialKind }: { initialKind: string }) => <div role="dialog">Skill library {initialKind}</div>,
+}));
+
 vi.mock("@/lib/queries/auth", () => ({
   useAccountSecurity: () => securityState,
 }));
@@ -81,8 +85,12 @@ vi.mock("react-i18next", () => ({
       ({
         "app.logoHomeTooltip": "Home",
         "header.settings": "Feature Settings",
+        "settings.pages.freezoneSkills": "Skill library",
         "header.account.open": "Open account",
         "header.notifications": "Announcement Center",
+        "notifications.title": "Announcement Center",
+        "notifications.announcements": "Announcements",
+        "notifications.highlights": "Release highlights",
         "header.account.changeAvatar": "Change avatar",
         "header.account.changePassword": "Change password",
         "header.account.setPassword": "Set password",
@@ -309,15 +317,45 @@ describe("Header runtime gating", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens the requested settings page from a cross-region entry", async () => {
+  it("hands keyboard focus to the announcement tabs and returns it to the avatar", async () => {
+    const user = userEvent.setup();
+    renderHeader();
+
+    const avatar = screen.getByRole("button", { name: "Open account" });
+    avatar.focus();
+    await user.keyboard("{Enter}");
+
+    const entry = await screen.findByRole("button", { name: "Announcement Center" });
+    entry.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Announcement Center" })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Announcements" })).toHaveFocus());
+
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(screen.getByRole("tab", { name: "Release highlights" })).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(avatar).toHaveFocus());
+  });
+
+  it("opens the Skill library separately from Feature Settings in the avatar menu", async () => {
+    renderHeader();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open account" }));
+    expect(await screen.findByRole("button", { name: "Feature Settings" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skill library" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Skill library skills");
+  });
+
+  it("opens the standalone Skill library from a cross-region entry", async () => {
     renderHeader();
 
     window.dispatchEvent(new CustomEvent("dramaclaw-open-settings-dialog", {
       detail: { page: "freezone-skills" },
     }));
 
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(settingsPage.current).toBe("freezone-skills");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Skill library skills");
+    expect(settingsPage.current).toBeUndefined();
   });
 
   it("opens with the keyboard, lands focus inside the panel and closes on Escape", async () => {

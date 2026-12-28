@@ -88,6 +88,20 @@ describe("MessageBubble presentation", () => {
     expect(screen.getByText("I checked the available tools.")).toBeInTheDocument();
   });
 
+  it.each(["default", "freezone"] as const)("keeps the plan wave visible in the %s chat after streaming", (variant) => {
+    const message: ChatMessage = { ...baseMessage, parts: [{
+      id: "plan-1", type: "agent_plan", event: { entries: [{ content: "Draft a scene", status: "completed" }] },
+    }] };
+    const props = { ...sharedProps, message, variant };
+    const view = render(<MessageBubble {...props} streaming />);
+    const plan = screen.getByText("执行计划").closest("summary")!;
+    const bars = plan.querySelectorAll('[class*="wave_2.2s"]');
+    expect(bars).toHaveLength(3);
+    view.rerender(<MessageBubble {...props} />);
+    expect(plan.querySelectorAll('[class*="wave_2.2s"]')).toHaveLength(0);
+    bars.forEach((bar) => expect(bar).toBeInTheDocument());
+  });
+
   it("uses a low-contrast surface for the user bubble", () => {
     const { container } = render(
       <MessageBubble message={{ ...baseMessage, role: "user" }} {...sharedProps} />,

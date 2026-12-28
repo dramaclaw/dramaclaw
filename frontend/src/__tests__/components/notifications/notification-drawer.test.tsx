@@ -41,6 +41,9 @@ vi.mock("react-i18next", () => ({
         "notifications.title": "Announcement Center",
         "notifications.close": "Close announcement center",
         "notifications.empty": "No announcements",
+        "notifications.announcements": "Announcements",
+        "notifications.highlights": "Release highlights",
+        "notifications.currentVersion": `Current version ${vars?.version}`,
         "notifications.upgrade.title": `New version ${vars?.version} available`,
         "notifications.upgrade.body": "Open the release page to update.",
         "notifications.upgrade.open": "Update",
@@ -82,7 +85,7 @@ describe("NotificationDrawer release feed behavior", () => {
     expect(cardStyles).toContain("font-size: 10.5px");
   });
 
-  it("renders upgrade and current release rows and marks the upgrade seen on open", async () => {
+  it("opens on announcements and keeps the current version highlights in a separate tab", async () => {
     const onUpgradeStateChange = vi.fn();
 
     render(
@@ -94,13 +97,21 @@ describe("NotificationDrawer release feed behavior", () => {
     );
 
     expect(await screen.findByText("New version v1.0.5 available")).toBeInTheDocument();
-    expect(screen.getByText("Current highlight")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Announcements" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Current highlight")).not.toBeVisible();
     expect(localStorage.getItem("dramaclaw:release-upgrade:v1.0.5")).toBe("seen");
     expect(onUpgradeStateChange).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Release highlights" }));
+
+    expect(screen.getByText("Current version v1.0.2")).toBeVisible();
+    expect(screen.getByText("Current highlight")).toBeVisible();
+    expect(screen.getByText("New version v1.0.5 available")).not.toBeVisible();
+    expect(screen.getByText("Current highlight").closest("article")?.querySelector("time")).toBeNull();
   });
 
   it("can skip an upgrade version without hiding release history", async () => {
-    render(
+    const { rerender } = render(
       <NotificationDrawer open={true} onOpenChange={vi.fn()} onUpgradeStateChange={vi.fn()} />,
     );
 
@@ -109,7 +120,14 @@ describe("NotificationDrawer release feed behavior", () => {
     await waitFor(() => {
       expect(localStorage.getItem("dramaclaw:release-upgrade:v1.0.5")).toBe("skipped");
     });
-    expect(screen.getByText("Current highlight")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Release highlights" }));
+    expect(screen.getByText("Current highlight")).toBeVisible();
+
+    rerender(<NotificationDrawer open={false} onOpenChange={vi.fn()} />);
+    rerender(<NotificationDrawer open onOpenChange={vi.fn()} />);
+
+    expect(screen.getByRole("tab", { name: "Announcements" })).toHaveAttribute("aria-selected", "true");
+    expect(localStorage.getItem("dramaclaw:release-upgrade:v1.0.5")).toBe("skipped");
   });
 
   it("shows the same remote announcements as the login announcement center", async () => {
@@ -143,5 +161,37 @@ describe("NotificationDrawer release feed behavior", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("channel release").className).toMatch(/highlight/);
     expect(screen.getByText("18:00").className).toMatch(/highlightTime/);
+  });
+
+  it("dims messages only after 30 full days and keeps undated rows at full strength", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-07T12:00:00Z"));
+    const messages = [
+      ["Older message", "2026-11-07T11:59:59Z"],
+      ["Exactly 30 days old", "2026-11-07T12:00:00Z"],
+      ["Recent message", "2026-12-06T12:00:00Z"],
+    ] as const;
+
+    try {
+      render(
+        <NotificationDrawer
+          open
+          onOpenChange={vi.fn()}
+          announcements={messages.map(([title, publishedAt]) => ({
+            id: title,
+            publishedAt,
+            i18n: { en: { title, body: "Announcement body" } },
+          }))}
+        />,
+      );
+
+      expect(screen.getByText("Older message").closest("article")?.className).toMatch(/older/);
+      for (const title of ["Exactly 30 days old", "Recent message", "Current highlight"]) {
+        const card = screen.getByText(title).closest("article");
+        expect(card).toBeInTheDocument();
+        expect(card?.className).not.toMatch(/older/);
+      }
+    } finally {
+      now.mockRestore();
+    }
   });
 });

@@ -2,25 +2,29 @@
 // Copyright (c) 2026 ClaymoreLab
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 
-import { CreditCenterDialog } from "@/components/credits/CreditCenterDialog";
-import { paymentOrderNumberFromSearch } from "@/lib/payment-navigation";
+import { CreditDetailsDialog, CreditRechargeDialog } from "@/components/credits/CreditCenterDialog";
+import { paymentOrderNumberFromSearch, queueCreditCenterReturn } from "@/lib/payment-navigation";
 import { surfaceAccess, useProductSurfaces } from "@/lib/queries/product-surfaces";
 import { isCeRuntime } from "@/lib/runtime-config";
 
 export function CreditsPage() {
   const navigate = useNavigate();
   const surfaces = useProductSurfaces();
-  const paymentAvailable = surfaceAccess(surfaces.data, "payment")?.available ?? false;
+  const paymentAvailable = surfaces.isPending
+    ? undefined
+    : surfaceAccess(surfaces.data, "payment")?.available ?? false;
+  const onOpenChange = (open: boolean) => {
+    if (!open) void navigate({ to: "/", replace: true });
+  };
 
-  return (
-    <CreditCenterDialog
-      open
-      initialTab="subscriptions"
-      paymentAvailable={paymentAvailable}
-      onOpenChange={(open) => {
-        if (!open) void navigate({ to: "/", replace: true });
-      }}
-    />
+  return paymentAvailable === false ? (
+    <CreditDetailsDialog open initialTab="usage" paymentAvailable={false} onOpenChange={onOpenChange} />
+  ) : (
+    <CreditRechargeDialog open initialTab="subscriptions" paymentAvailable={paymentAvailable}
+      onOpenChange={onOpenChange} onViewOrders={() => {
+        queueCreditCenterReturn("orders");
+        window.location.assign("/");
+      }} />
   );
 }
 

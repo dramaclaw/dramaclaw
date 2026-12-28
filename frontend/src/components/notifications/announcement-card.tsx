@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
 import { Fragment, type ReactNode } from "react";
-import { Bell } from "lucide-react";
+import { Bell, type LucideIcon } from "lucide-react";
 import { NotificationDot } from "@/components/ui/notification-dot";
+import { cn } from "@/lib/utils";
 import styles from "./announcement-card.module.css";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ANNOUNCEMENT_AGE_THRESHOLD_MS = 30 * DAY_MS;
 
 export type AnnouncementCardBodyToken = {
   kind: "text" | "hl" | "time";
@@ -16,6 +20,7 @@ export function AnnouncementCard({
   bodyTokens,
   publishedAt,
   locale,
+  icon: Icon = Bell,
   unread = false,
   badge,
   actions,
@@ -25,16 +30,19 @@ export function AnnouncementCard({
   bodyTokens?: readonly AnnouncementCardBodyToken[];
   publishedAt?: string | null;
   locale: string;
+  icon?: LucideIcon;
   unread?: boolean;
   badge?: ReactNode;
   actions?: ReactNode;
 }) {
-  const publishedLabel = formatRelativeTime(publishedAt, locale);
+  const publishedOffset = publishedAt ? Date.parse(publishedAt) - Date.now() : NaN;
+  const publishedLabel = formatRelativeTime(publishedOffset, locale);
+  const isOlder = publishedOffset < -ANNOUNCEMENT_AGE_THRESHOLD_MS;
 
   return (
-    <article className={styles.card}>
+    <article className={cn(styles.card, isOlder && styles.older)}>
       <span className={styles.icon} aria-hidden="true">
-        <Bell />
+        <Icon />
         {unread ? <NotificationDot className={styles.unreadDot} /> : null}
       </span>
 
@@ -87,18 +95,15 @@ function relativeTimeFormat(locale: string): Intl.RelativeTimeFormat {
   }
 }
 
-function formatRelativeTime(value: string | null | undefined, locale: string): string | undefined {
-  if (!value) return undefined;
-  const published = new Date(value);
-  if (Number.isNaN(published.getTime())) return undefined;
-  const diffMs = published.getTime() - Date.now();
+function formatRelativeTime(diffMs: number, locale: string): string | undefined {
+  if (!Number.isFinite(diffMs)) return undefined;
   const absMs = Math.abs(diffMs);
   const rtf = relativeTimeFormat(locale);
   if (absMs < 60 * 60 * 1000) {
     return rtf.format(Math.round(diffMs / (60 * 1000)), "minute");
   }
-  if (absMs < 24 * 60 * 60 * 1000) {
+  if (absMs < DAY_MS) {
     return rtf.format(Math.round(diffMs / (60 * 60 * 1000)), "hour");
   }
-  return rtf.format(Math.round(diffMs / (24 * 60 * 60 * 1000)), "day");
+  return rtf.format(Math.round(diffMs / DAY_MS), "day");
 }

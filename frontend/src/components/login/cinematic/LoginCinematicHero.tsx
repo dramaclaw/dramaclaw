@@ -11,7 +11,7 @@ import { PRODUCT_MANUAL_URL } from "@/lib/product-manual";
 import { detectDesktopPlatform, type DesktopPlatform } from "@/lib/desktop-download";
 import styles from "@/components/login/login.module.css";
 import layout from "./hero-layout.module.css";
-import { businessWechatQrUrl } from "./media";
+import { BusinessWechatPanel } from "@/components/login/BusinessWechatPanel";
 import { AnnouncementEntry } from "./AnnouncementEntry";
 import { MoreInfoMenu } from "./MoreInfoMenu";
 
@@ -162,21 +162,7 @@ export function LoginCinematicHeader({
             aria-hidden={!businessOpen}
             inert={!businessOpen}
           >
-            <div className={styles.businessWechatPanel}>
-              <img
-                src={businessWechatQrUrl}
-                alt={t("auth.businessWechat.qrAlt")}
-                draggable={false}
-              />
-              <div className={styles.businessWechatText}>
-                <p className={styles.businessWechatTitle}>
-                  {t("auth.businessWechat.title")}
-                </p>
-                <p className={styles.businessWechatSubtitle}>
-                  {t("auth.businessWechat.subtitle")}
-                </p>
-              </div>
-            </div>
+            <BusinessWechatPanel />
           </div>
         </div>
         <MoreInfoMenu />

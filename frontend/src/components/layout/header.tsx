@@ -16,6 +16,7 @@ import {
   Users,
   LogOut,
   KeyRound,
+  Package,
   X,
 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -35,10 +36,12 @@ import {
 import { CreditBalanceBadge } from "@/components/layout/credit-balance-badge";
 import { BrandLockup } from "@/components/layout/brand-lockup";
 import { NotificationDrawer } from "@/components/notifications/notification-drawer";
-import { SettingsDialog, type SettingsPage } from "@/components/settings/settings-dialog";
+import { FreezoneSkillsDialog } from "@/components/settings/freezone-skill-recipe-settings";
+import { SettingsDialog } from "@/components/settings/settings-dialog";
 import {
   OPEN_SETTINGS_DIALOG_EVENT,
   type OpenSettingsDialogDetail,
+  type SettingsDestination,
 } from "@/components/settings/settings-dialog-events";
 import {
   PetGalleryDialog,
@@ -57,10 +60,7 @@ import {
   useAnnouncementReadState,
   useAnnouncements,
 } from "@/components/login/cinematic/announcements";
-import {
-  markUpgradeSeen,
-  shouldShowUpgradeNudge,
-} from "@/lib/release-notification-state";
+import { shouldShowUpgradeNudge } from "@/lib/release-notification-state";
 import {
   ProjectHeaderNavigation,
   ProjectSwitcher,
@@ -77,9 +77,10 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
   const params = useParams({ strict: false }) as { project?: string };
   const [companionOpen, setCompanionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialPage, setSettingsInitialPage] = useState<SettingsPage>();
+  const [settingsInitialPage, setSettingsInitialPage] = useState<SettingsDestination>();
+  const skillsRequested = settingsInitialPage === "freezone-skills" || settingsInitialPage === "freezone-recipes";
   const [notificationOpen, setNotificationOpen] = useState(false);
-  const [releaseNotificationStateVersion, setReleaseNotificationStateVersion] = useState(0);
+  const [, setReleaseNotificationStateVersion] = useState(0);
   const [phoneBindingOpen, setPhoneBindingOpen] = useState(false);
   const [accountPanelOpen, setAccountPanelOpen] = useState(false);
   const [accountPanelVisible, setAccountPanelVisible] = useState(false);
@@ -94,6 +95,7 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
   const accountOpenFrameRef = useRef<number | null>(null);
   const accountAnchorRef = useRef<HTMLDivElement | null>(null);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const settingsReturnFocusRef = useRef<HTMLElement | null>(null);
   const accountPanelRef = useRef<HTMLDivElement | null>(null);
   // 面板由点击/键盘打开时「钉住」：此时鼠标移开不再收走它。悬停打开的面板不钉。
   const accountPanelPinnedRef = useRef(false);
@@ -102,6 +104,8 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
   useEffect(() => {
     const handleOpenSettings = (event: Event) => {
       const page = (event as CustomEvent<OpenSettingsDialogDetail>).detail?.page;
+      const origin = document.activeElement;
+      settingsReturnFocusRef.current = origin instanceof HTMLElement && origin !== document.body ? origin : null;
       setSettingsInitialPage(page);
       setSettingsOpen(true);
     };
@@ -149,7 +153,6 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
   );
   const { markAllRead: markAllAnnouncementsRead, unreadCount: announcementUnreadCount } =
     useAnnouncementReadState();
-  void releaseNotificationStateVersion;
   const hasUnreadNotification =
     shouldShowUpgradeNudge(releaseFeed) || announcementUnreadCount(announcementIds) > 0;
   const gatewayConfig = modelGatewayConfig.data?.data;
@@ -161,7 +164,8 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
   );
   const settingsWarningBubble = useFloatingBubblePosition(
     accountAnchorRef,
-    hasSettingsWarning && !settingsOpen && !accountPanelOpen && !settingsWarningBubbleDismissed,
+    hasSettingsWarning && !settingsOpen && !notificationOpen && !accountPanelOpen
+      && !settingsWarningBubbleDismissed,
   );
   const project = params.project ?? null;
 
@@ -318,11 +322,25 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
       ?.focus();
   }, [accountPanelOpen]);
 
+  const openSettingsFromAccount = (destination?: SettingsDestination) => {
+    settingsReturnFocusRef.current = accountTriggerRef.current;
+    closeAccountPanelNow();
+    setSettingsInitialPage(destination);
+    setSettingsOpen(true);
+  };
+
+  const getSettingsReturnFocus = () => {
+    const origin = settingsReturnFocusRef.current;
+    return origin?.isConnected ? origin : (accountTriggerRef.current ?? true);
+  };
+
+  const handleSettingsOpenChange = (open: boolean) => {
+    setSettingsOpen(open);
+    if (!open) setSettingsInitialPage(undefined);
+  };
+
   const openNotifications = () => {
     closeAccountPanelNow();
-    markUpgradeSeen(releaseFeed?.latest_tag);
-    markAllAnnouncementsRead(announcementIds);
-    setReleaseNotificationStateVersion((version) => version + 1);
     setNotificationOpen(true);
   };
 
@@ -456,11 +474,8 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
               displayName={displayName}
               hasUnreadNotification={hasUnreadNotification}
               hasSettingsWarning={hasSettingsWarning}
-              onSettings={() => {
-                closeAccountPanelNow();
-                setSettingsInitialPage(undefined);
-                setSettingsOpen(true);
-              }}
+              onSettings={() => openSettingsFromAccount()}
+              onSkills={() => openSettingsFromAccount("freezone-skills")}
               onBindPhone={canBindPhone ? () => {
                 closeAccountPanelNow();
                 setPhoneBindingOpen(true);
@@ -488,6 +503,7 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
       <NotificationDrawer
         open={notificationOpen}
         onOpenChange={setNotificationOpen}
+        returnFocus={accountTriggerRef}
         onUpgradeStateChange={handleUpgradeStateChange}
         announcements={announcements}
       />
@@ -497,12 +513,10 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
         onBound={() => { void accountSecurity.refetch(); }}
       /> : null}
       <SettingsDialog
-        open={settingsOpen}
-        initialPage={settingsInitialPage}
-        onOpenChange={(open) => {
-          setSettingsOpen(open);
-          if (!open) setSettingsInitialPage(undefined);
-        }}
+        open={settingsOpen && !skillsRequested}
+        initialPage={skillsRequested ? undefined : settingsInitialPage}
+        onOpenChange={handleSettingsOpenChange}
+        returnFocus={getSettingsReturnFocus}
         account={{
           avatarInitial,
           displayName,
@@ -510,6 +524,14 @@ export function Header({ ambientBackground = false }: { ambientBackground?: bool
           onPasswordChanged: showLogout ? handlePasswordChanged : undefined,
         }}
       />
+      {settingsOpen && skillsRequested ? (
+        <FreezoneSkillsDialog
+          key={settingsInitialPage}
+          initialKind={settingsInitialPage === "freezone-recipes" ? "recipes" : "skills"}
+          onClose={() => handleSettingsOpenChange(false)}
+          returnFocus={getSettingsReturnFocus}
+        />
+      ) : null}
       {settingsWarningBubble
         ? createPortal(
             <div
@@ -592,6 +614,7 @@ function AccountPanel({
   hasUnreadNotification,
   hasSettingsWarning,
   onSettings,
+  onSkills,
   onBindPhone,
   onNotifications,
   onClose,
@@ -608,6 +631,7 @@ function AccountPanel({
   hasUnreadNotification: boolean;
   hasSettingsWarning: boolean;
   onSettings: () => void;
+  onSkills: () => void;
   onBindPhone?: () => void;
   onNotifications: () => void;
   onClose: () => void;
@@ -648,6 +672,11 @@ function AccountPanel({
             icon={hasSettingsWarning ? <AlertTriangle className="size-3.5 text-amber-400" /> : <Bolt className="size-3.5" />}
             label={t(hasSettingsWarning ? "header.settingsWithWarning" : "header.settings")}
             onClick={onSettings}
+          />
+          <HeaderMenuRow
+            icon={<Package className="size-3.5" />}
+            label={t("settings.pages.freezoneSkills")}
+            onClick={onSkills}
           />
           {onBindPhone ? <HeaderMenuRow
             icon={<KeyRound className="size-3.5" />}

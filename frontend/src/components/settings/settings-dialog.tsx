@@ -17,7 +17,6 @@ import {
   Loader2,
   Languages,
   KeyRound,
-  Package,
   Maximize2,
   Minimize2,
   Pencil,
@@ -29,7 +28,6 @@ import {
 
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -121,13 +119,16 @@ import { AvatarUploadForm } from "@/components/account/avatar-upload-form";
 import { PasswordChangeForm } from "@/components/account/password-change-form";
 import { normalize, SUPPORTED, type Supported } from "@/i18n/languages";
 import { useAppStore } from "@/stores/app-store";
-import { FreezoneSkillRecipeSettings } from "./freezone-skill-recipe-settings";
+import styles from "./settings-surface.module.css";
+import { SETTINGS_CONTROL_RADIUS } from "./settings-control-styles";
+import { SettingsDialogContent } from "./settings-dialog-content";
 import { AgentKeySettings } from "./agent-key-settings";
 
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialPage?: SettingsPage;
+  returnFocus?: () => HTMLElement | true;
   account?: {
     avatarInitial: string;
     displayName: string;
@@ -140,8 +141,6 @@ export type SettingsPage =
   | "org-library"
   | "models"
   | "storage"
-  | "freezone-skills"
-  | "freezone-recipes"
   | "avatar"
   | "password"
   | "language"
@@ -167,12 +166,14 @@ const MODEL_CONFIGURATION_GUIDE_URL =
   "https://github.com/dramaclaw/dramaclaw/blob/main/docs/en/getting-started/configuring-models.md";
 const COMFY_WORKFLOW_MANAGED_CONFIG_KEY = "_dcManagedByWorkflow";
 
-export function SettingsDialog({ open, onOpenChange, initialPage, account }: SettingsDialogProps) {
+export function SettingsDialog({ open, onOpenChange, initialPage, account, returnFocus }: SettingsDialogProps) {
   const { t, i18n } = useTranslation();
   const setLanguage = useAppStore((state) => state.setLanguage);
   const activeLanguage = normalize(i18n.resolvedLanguage ?? i18n.language);
   const [accountActionPending, setAccountActionPending] = useState(false);
   const ceRuntime = isCeRuntime();
+  const defaultPage: SettingsPage = ceRuntime ? "models" : account ? "avatar" : "agent-keys";
+  const [requestedPage, setPage] = useState<SettingsPage>(() => initialPage ?? defaultPage);
   const [libraryAdmin, setLibraryAdmin] = useState(false);
   useEffect(() => {
     let active = true;
@@ -184,9 +185,6 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
     }
     return () => { active = false; };
   }, [open, ceRuntime]);
-  const [page, setPage] = useState<SettingsPage>(
-    () => initialPage ?? (ceRuntime ? "models" : "freezone-skills"),
-  );
   const statusQuery = useModelGatewayConfig(open && ceRuntime);
   const settingsStatus = statusQuery.data?.data;
   const modelConfigured = Boolean(settingsStatus?.effective.configured);
@@ -197,14 +195,6 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
   useEffect(() => {
     if (open && initialPage) setPage(initialPage);
   }, [initialPage, open]);
-
-  useEffect(() => {
-    if (ceRuntime && (page === "avatar" || page === "agent-keys")) {
-      setPage("models");
-    } else if (!ceRuntime && (page === "models" || page === "storage")) {
-      setPage("freezone-skills");
-    }
-  }, [ceRuntime, page]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!accountActionPending) onOpenChange(nextOpen);
@@ -227,14 +217,15 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
       { page: "agent-keys" as const, icon: Plug, label: "settings.pages.agentKeys" },
     ] : []),
     ...(libraryAdmin ? [{ page: "org-library" as const, icon: HardDrive, label: "canvas.assetLibrary.shared.manage" }] : []),
-    { page: "freezone-skills" as const, icon: Package, label: "settings.pages.freezoneSkills" },
   ];
+
+  const page = navigationPages.some(({ page }) => page === requestedPage) ? requestedPage : defaultPage;
 
   const pageStatus = (configured: boolean, label: string) => {
     if (statusQuery.isLoading) {
       return (
         <Loader2
-          className="absolute top-1 right-1 size-3 animate-spin text-muted-foreground sm:static sm:ml-auto sm:size-3.5"
+          className="ml-auto size-3.5 shrink-0 animate-spin text-muted-foreground"
           aria-hidden
         />
       );
@@ -242,7 +233,7 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
     if (configured) {
       return (
         <span
-          className="absolute top-1 right-1 size-2 shrink-0 rounded-full bg-emerald-400 sm:static sm:ml-auto"
+          className="ml-auto size-2 shrink-0 rounded-full bg-emerald-400"
           aria-label={t("settings.statusConfigured", { page: label })}
           title={t("settings.statusConfigured", { page: label })}
         />
@@ -250,7 +241,7 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
     }
     return (
       <AlertTriangle
-        className="absolute top-1 right-1 size-3.5 shrink-0 text-amber-400 sm:static sm:ml-auto sm:size-4"
+        className="ml-auto size-3.5 shrink-0 text-amber-400 sm:size-4"
         aria-label={t("settings.statusNotConfigured", { page: label })}
       />
     );
@@ -258,18 +249,16 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        showCloseButton={!accountActionPending}
-        className="flex h-[min(82vh,760px)] max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-lg border border-border bg-black p-0 ring-0 sm:max-w-[1120px]"
+      <SettingsDialogContent
+        title={t("settings.title")}
+        busy={accountActionPending}
+        finalFocus={returnFocus}
+        className="h-[min(86dvh,680px)] sm:max-w-[880px]"
       >
-        <DialogHeader className="border-b border-border px-5 py-4">
-          <DialogTitle>{t("settings.title")}</DialogTitle>
-        </DialogHeader>
-
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <nav
             aria-label={t("settings.navigationLabel")}
-            className="flex w-14 shrink-0 flex-col gap-1 border-r border-border px-2 py-4 sm:w-52 sm:px-3"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-border p-2 sm:w-44 sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0 sm:px-3 sm:py-4 lg:w-48"
           >
             {navigationPages.map(({ page: target, icon: Icon, label }) => (
               <button
@@ -277,99 +266,82 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account }: Set
                 type="button"
                 title={t(label)}
                 aria-label={t(label)}
-                aria-current={page === target || (target === "freezone-skills" && page === "freezone-recipes") ? "page" : undefined}
+                aria-current={page === target ? "page" : undefined}
                 disabled={accountActionPending}
                 onClick={() => setPage(target)}
                 className={cn(
-                  "relative flex h-10 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 sm:justify-start sm:px-3",
-                  (page === target || (target === "freezone-skills" && page === "freezone-recipes")) ? "bg-white/[0.09] text-foreground" : "text-muted-foreground hover:bg-white/[0.05] hover:text-foreground",
+                  SETTINGS_CONTROL_RADIUS,
+                  "relative flex min-h-9 shrink-0 items-center gap-2 whitespace-nowrap px-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 sm:px-3",
+                  page === target ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 <Icon className="size-4" aria-hidden />
-                <span className="hidden min-w-0 flex-1 truncate text-left sm:inline">{t(label)}</span>
+                <span className="min-w-0 flex-1 truncate text-left">{t(label)}</span>
                 {target === "models" ? pageStatus(modelConfigured, t(label)) : target === "storage" ? pageStatus(mediaStorageConfigured, t(label)) : null}
               </button>
             ))}
           </nav>
 
-          {account && ((!ceRuntime && page === "avatar") || page === "password") ? (
-            <ScrollArea className="min-w-0 flex-1">
-              <div className="mx-auto max-w-[480px] py-3">
-                {page === "avatar" ? <AvatarUploadForm
+          {libraryAdmin && page === "org-library" ? (
+            <SharedAssetLibrary />
+          ) : (
+            <ScrollArea key={page} className="min-h-0 min-w-0 flex-1">
+              {page === "avatar" && account ? (
+                <AvatarUploadForm
                   avatarInitial={account.avatarInitial}
                   displayName={account.displayName}
                   onOpenChange={onOpenChange}
                   onBusyChange={setAccountActionPending}
-                /> : account.onPasswordChanged ? <PasswordChangeForm
+                />
+              ) : page === "password" && account?.onPasswordChanged ? (
+                <PasswordChangeForm
                   passwordConfigured={account.passwordConfigured}
                   onOpenChange={onOpenChange}
                   onPasswordChanged={account.onPasswordChanged}
                   onBusyChange={setAccountActionPending}
-                /> : null}
-              </div>
-            </ScrollArea>
-          ) : page === "language" ? (
-            <section className="min-w-0 flex-1 px-5 py-5">
-              <h2 className="font-heading text-sm font-medium">{t("header.account.selectLanguage")}</h2>
-              <div className="mt-4 grid max-w-[380px] gap-2" role="group" aria-label={t("header.account.selectLanguage")}>
-                {SUPPORTED.map((language) => (
-                  <Button
-                    key={language}
-                    variant="outline"
-                    aria-pressed={activeLanguage === language}
-                    className="justify-between"
-                    onClick={() => {
-                      void i18n.changeLanguage(language);
-                      setLanguage(language);
-                    }}
-                  >
-                    {t(LANGUAGE_LABEL_KEYS[language])}
-                    {activeLanguage === language ? <Check className="size-4" aria-hidden /> : null}
-                  </Button>
-                ))}
-              </div>
-            </section>
-          ) : page === "models" ? (
-            <div className="min-w-0 flex-1">
-              <ScrollArea className="h-full [&_[data-slot=scroll-area-scrollbar]]:!w-1 [&_[data-slot=scroll-area-scrollbar]]:!border-l-0 [&_[data-slot=scroll-area-scrollbar]]:!p-0">
-                <ModelConfigSection open={open && page === "models"} />
-                {SHOW_CODEX_BRIDGE && <CodexBridgeSection />}
-              </ScrollArea>
-            </div>
-          ) : libraryAdmin && page === "org-library" ? (
-            <SharedAssetLibrary />
-          ) : !ceRuntime && page === "agent-keys" ? (
-            <div className="min-w-0 flex-1">
-              <ScrollArea className="h-full [&_[data-slot=scroll-area-scrollbar]]:!w-1 [&_[data-slot=scroll-area-scrollbar]]:!border-l-0 [&_[data-slot=scroll-area-scrollbar]]:!p-0">
-                <AgentKeySettings open={open} />
-              </ScrollArea>
-            </div>
-          ) : page === "storage" ? (
-            <div className="min-w-0 flex-1">
-              <ScrollArea className="h-full [&_[data-slot=scroll-area-scrollbar]]:!w-1 [&_[data-slot=scroll-area-scrollbar]]:!border-l-0 [&_[data-slot=scroll-area-scrollbar]]:!p-0">
-                <MediaStorageSection />
-              </ScrollArea>
-            </div>
-          ) : (
-            <div className="min-w-0 flex-1">
-              <ScrollArea className="h-full [&_[data-slot=scroll-area-scrollbar]]:!w-1 [&_[data-slot=scroll-area-scrollbar]]:!border-l-0 [&_[data-slot=scroll-area-scrollbar]]:!p-0">
-                <FreezoneSkillRecipeSettings
-                  kind={page === "freezone-skills" ? "skills" : "recipes"}
-                  onBackToSkills={() => setPage("freezone-skills")}
-                  onOpenRecipes={() => setPage("freezone-recipes")}
-                  open={open && (page === "freezone-skills" || page === "freezone-recipes")}
                 />
-              </ScrollArea>
-            </div>
+              ) : page === "language" ? (
+                <section className="px-5 py-5">
+                  <h2 className="font-heading text-sm font-medium">{t("header.account.selectLanguage")}</h2>
+                  <p className="mt-2 text-xs text-muted-foreground">{t("header.account.languageImmediate")}</p>
+                  <div className="mt-4 grid gap-2" role="group" aria-label={t("header.account.selectLanguage")}>
+                    {SUPPORTED.map((language) => (
+                      <Button
+                        key={language}
+                        variant="outline"
+                        aria-pressed={activeLanguage === language}
+                        className={cn(
+                          SETTINGS_CONTROL_RADIUS,
+                          "justify-between",
+                          activeLanguage === language
+                            ? "border-primary/60 bg-primary/15 font-semibold text-foreground hover:bg-primary/20 dark:border-primary/60 dark:bg-primary/15 dark:hover:bg-primary/20"
+                            : "text-muted-foreground",
+                        )}
+                        onClick={() => {
+                          void i18n.changeLanguage(language);
+                          setLanguage(language);
+                        }}
+                      >
+                        {t(LANGUAGE_LABEL_KEYS[language])}
+                        {activeLanguage === language ? <Check className="size-4 text-primary" aria-hidden /> : null}
+                      </Button>
+                    ))}
+                  </div>
+                </section>
+              ) : page === "models" ? (
+                <>
+                  <ModelConfigSection open={open} />
+                  {SHOW_CODEX_BRIDGE && <CodexBridgeSection />}
+                </>
+              ) : !ceRuntime && page === "agent-keys" ? (
+                <AgentKeySettings open={open} />
+              ) : page === "storage" ? (
+                <MediaStorageSection />
+              ) : null}
+            </ScrollArea>
           )}
         </div>
-
-        <div className="flex justify-end border-t border-border px-5 py-3.5">
-          <DialogClose render={<Button variant="outline" size="sm" disabled={accountActionPending} />}>
-            {t("settings.close")}
-          </DialogClose>
-        </div>
-      </DialogContent>
+      </SettingsDialogContent>
     </Dialog>
   );
 }
@@ -3557,7 +3529,7 @@ function EmbeddingModelBlock({
                 {(provider: string) => featureProviderLabel(provider)}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
+            <SelectContent className={styles.surface} alignItemWithTrigger={false}>
               {configuredProviders.map((provider) => (
                 <SelectItem key={provider} value={provider}>
                   {featureProviderLabel(provider)}
@@ -4111,7 +4083,7 @@ function MediaModelsBlock({
                       {(provider: string) => featureProviderLabel(provider)}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
+                  <SelectContent className={styles.surface} alignItemWithTrigger={false}>
                     {configuredProviders.map((provider) => (
                       <SelectItem key={provider} value={provider}>
                         {featureProviderLabel(provider)}
@@ -4203,7 +4175,7 @@ function MediaModelsBlock({
           }
         }}
       >
-        <DialogContent className="max-h-[88vh] w-[calc(100vw-2rem)] max-w-[900px] overflow-hidden p-0 sm:max-w-[900px]">
+        <DialogContent className={cn(styles.surface, "max-h-[88vh] w-[calc(100vw-2rem)] max-w-[900px] overflow-hidden p-0 sm:max-w-[900px]")}>
           <DialogHeader className="sr-only">
             <DialogTitle>
               {t(
@@ -4486,7 +4458,7 @@ export function LocalMediaModelEditor({
             <SelectTrigger size="sm" aria-label={t("settings.modelConfig.mediaModels.mediaType")}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
+            <SelectContent className={styles.surface} alignItemWithTrigger={false}>
               <SelectItem value="image">
                 {t("settings.modelConfig.mediaModels.types.image")}
               </SelectItem>
@@ -4516,7 +4488,7 @@ export function LocalMediaModelEditor({
             <SelectTrigger size="sm">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
+            <SelectContent className={styles.surface} alignItemWithTrigger={false}>
               {configuredProviders.map((item) => (
                 <SelectItem key={item} value={item}>
                   {featureProviderLabel(item)}
@@ -4573,7 +4545,7 @@ export function LocalMediaModelEditor({
                   audioPurpose === "audio/voice-designs" ? "voiceDesign" : "speech"
                 }`)}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={styles.surface}>
                 <SelectItem value="audio/speech">{t("settings.modelConfig.mediaModels.speech")}</SelectItem>
                 <SelectItem value="audio/tasks">{t("settings.modelConfig.mediaModels.audioTasks")}</SelectItem>
                 <SelectItem value="prompted_speech">{t("settings.modelConfig.mediaModels.promptedSpeech")}</SelectItem>
@@ -4598,7 +4570,7 @@ export function LocalMediaModelEditor({
             <Label>{t("settings.modelConfig.mediaModels.audioTarget")}</Label>
             <Select value={String(parsedConfig?.targetModel ?? "")} onValueChange={(id) => setCapability("targetModel", id)}>
               <SelectTrigger aria-label={t("settings.modelConfig.mediaModels.audioTarget")}><SelectValue /></SelectTrigger>
-              <SelectContent>{speechTargets.map(([id, item]) => (
+              <SelectContent className={styles.surface}>{speechTargets.map(([id, item]) => (
                 <SelectItem key={id} value={id}>{item.label || id}</SelectItem>
               ))}</SelectContent>
             </Select>
@@ -5150,7 +5122,7 @@ function ProviderChannelsBlock({
                 }
               </SelectValue>
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
+            <SelectContent className={styles.surface} alignItemWithTrigger={false}>
               {availableProviders.map((item) => (
                 <SelectItem key={item.provider} value={item.provider}>
                   {item.name}
@@ -5893,7 +5865,7 @@ function FeatureModelCapabilitySection({
               {(value: string) => featureProviderLabel(value)}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent alignItemWithTrigger={false}>
+          <SelectContent className={styles.surface} alignItemWithTrigger={false}>
             {configuredProviders.map((provider) => (
               <SelectItem key={provider} value={provider}>
                 {featureProviderLabel(provider)}
@@ -6126,7 +6098,7 @@ function FeatureModelRow({
             {(value: string) => featureProviderLabel(value)}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
+        <SelectContent className={styles.surface} alignItemWithTrigger={false}>
           {configuredProviders.map((p) => (
             <SelectItem key={p} value={p}>
               {featureProviderLabel(p)}
