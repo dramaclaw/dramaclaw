@@ -29,31 +29,40 @@ export interface DirectorStatusProps {
 
 type Feedback = "success" | "error" | "stopped";
 
+const sendOpeningCues = {
+  sending: "lift",
+  curious: "glance",
+  listening: "nod",
+  shy: "tilt",
+  happy: "wink",
+} as const satisfies Partial<Record<PikoBotState, PikoBotCue>>;
+type SendOpening = keyof typeof sendOpeningCues;
+
 interface TurnMotion {
+  send: SendOpening;
   thinking: PikoBotState;
   longWait: PikoBotState;
   working: PikoBotState;
   reply: PikoBotState;
   done: PikoBotState;
-  sendCue: PikoBotCue;
   replyCue: PikoBotCue;
   doneCue: PikoBotCue;
 }
 
 const phasePools: { [K in keyof TurnMotion]: readonly TurnMotion[K][] } = {
+  send: Object.keys(sendOpeningCues) as SendOpening[],
   thinking: ["thinking", "curious", "searching", "shy", "listening"],
   longWait: ["humming", "orbit", "radar"],
   working: ["working", "progress", "radar", "orbit"],
   reply: ["writing", "receiving", "working", "humming", "radar", "orbit"],
   done: ["happy", "proud", "playful", "excited", "notifying", "surprised"],
-  sendCue: ["lift", "tilt", "glance", "nod", "wink"],
   replyCue: ["nod", "wink", "tilt", "glance", "lift"],
   doneCue: ["glance", "nod", "wink", "lift", "tilt"],
 };
 
 const defaultMotion: TurnMotion = {
-  thinking: "thinking", longWait: "humming", working: "working", reply: "writing", done: "happy",
-  sendCue: "lift", replyCue: "nod", doneCue: "glance",
+  send: "sending", thinking: "thinking", longWait: "humming", working: "working", reply: "writing", done: "happy",
+  replyCue: "nod", doneCue: "glance",
 };
 
 function pick<T>(options: readonly T[], previous: T | undefined): T {
@@ -79,12 +88,12 @@ function useTurnMotion(turnId: string | null) {
       return next;
     }
     const next = {
+      send: draw("send"),
       thinking: draw("thinking"),
       longWait: draw("longWait"),
       working: draw("working"),
       reply: draw("reply"),
       done: draw("done"),
-      sendCue: draw("sendCue"),
       replyCue: draw("replyCue"),
       doneCue: draw("doneCue"),
     };
@@ -127,9 +136,18 @@ function useComposerAccent(phase: ComposerPhase | null, draftText: string) {
   useLayoutEffect(() => {
     setEntry(null);
     if (!phase) return;
-    const start = window.setTimeout(() => { if (!document.hidden) setEntry(play(phase)); }, 120);
-    const end = window.setTimeout(() => setEntry(null), 1800);
-    return () => { window.clearTimeout(start); window.clearTimeout(end); };
+    // Start with the fade, after same-commit reply feedback has settled.
+    const start = window.requestAnimationFrame(() => {
+      if (!document.hidden) setEntry(play(phase));
+    });
+    const end = window.setTimeout(() => {
+      window.cancelAnimationFrame(start);
+      setEntry(null);
+    }, 1800);
+    return () => {
+      window.cancelAnimationFrame(start);
+      window.clearTimeout(end);
+    };
   }, [phase, play]);
 
   useLayoutEffect(() => {
@@ -199,9 +217,15 @@ export default function DirectorStatus(props: DirectorStatusProps) {
   const reduced = useReducedMotion();
   const drawn = useTurnMotion(reduced ? null : turnId);
   const turn = reduced ? defaultMotion : drawn;
-  const { sendCue, replyCue, doneCue } = turn;
+  const { replyCue, doneCue } = turn;
   const sending = busy && !reduced ? turnId : null;
   const sent = useStageDelay(sending, 960);
+  const canShowSend = connected && !confirming && !replying && !activity;
+  const [interruptedSend, setInterruptedSend] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    // A fast reply or an activity update can finish the opening early.
+    if (sending && !canShowSend) setInterruptedSend(sending);
+  }, [sending, canShowSend]);
   const quiet = busy && connected && !replying && !confirming && (!activity || activity.kind === "thought");
   const waiting = useStageDelay(quiet && !reduced ? turnId : null, 10_000);
   const canShowAccent = !reduced && focused && connected && !busy && !confirming && !recording && !dragging && !feedback;
@@ -210,6 +234,7 @@ export default function DirectorStatus(props: DirectorStatusProps) {
 
   let state: PikoBotState | null = null;
   let cue: PikoBotCue | undefined;
+  let restartKey: string | undefined;
   let speed = 1;
   let directLabel: string | undefined;
   let activityLabel: string | undefined;
@@ -230,10 +255,11 @@ export default function DirectorStatus(props: DirectorStatusProps) {
   } else if (busy && activity?.kind === "plan") {
     state = turn.working;
     activityLabel = activity.label;
-  } else if (busy && sending && !sent && !activity) {
-    state = "sending";
-    cue = sendCue;
-    speed = 1.55;
+  } else if (sending && canShowSend && !sent && interruptedSend !== sending) {
+    state = turn.send;
+    cue = sendOpeningCues[turn.send];
+    restartKey = sending;
+    speed = 1.35;
     directLabel = t("aiAssistant.directorStatus.sending");
   } else if (busy) {
     state = waiting ? turn.longWait : turn.thinking;
@@ -274,7 +300,7 @@ export default function DirectorStatus(props: DirectorStatusProps) {
             variant={variant}
             indicator={
               <span className="shrink-0" data-piko-state={state} data-piko-cue={reduced ? undefined : cue}>
-                <PikoBot state={state} size={28} sustain={busy} speed={reduced ? 1 : speed} openingCue={reduced ? undefined : cue} />
+                <PikoBot state={state} size={28} sustain={busy} speed={reduced ? 1 : speed} openingCue={reduced ? undefined : cue} restartKey={restartKey} />
               </span>
             }
           />

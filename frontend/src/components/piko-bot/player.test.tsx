@@ -77,6 +77,22 @@ it("completes only the latest one-shot clip, once", () => {
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it("restarts the same clip and cue from the visible pose at a new send", () => {
+  const onComplete = vi.fn()
+  const { container, rerender } = render(<PikoBot state="listening" openingCue="nod" loop={false} onComplete={onComplete} />)
+  advance(650)
+  const head = container.querySelector("[data-head]")!
+  const previousPose = head.getAttribute("transform")
+  rerender(<PikoBot state="listening" openingCue="nod" restartKey="turn-1" loop={false} onComplete={onComplete} />)
+  expect(head.getAttribute("transform")).toBe(previousPose)
+  advance(170)
+  expect(head.getAttribute("transform")).not.toBe(previousPose)
+  advance(7700)
+  expect(onComplete).not.toHaveBeenCalled()
+  advance(250)
+  expect(onComplete).toHaveBeenCalledTimes(1)
+})
+
 it("respects reduced motion without scheduling a clock", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   const { rerender } = render(<PikoBot state="searching" />)

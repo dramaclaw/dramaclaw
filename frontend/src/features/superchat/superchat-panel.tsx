@@ -10692,14 +10692,6 @@ export function shouldShowComposerWaitingIndicator(input: ComposerWaitingIndicat
   );
 }
 
-export function shouldShowComposerWaitingStatus(
-  showWaitingIndicator: boolean,
-  variant: SuperChatPanelVariant,
-): boolean {
-  void variant;
-  return showWaitingIndicator;
-}
-
 export function serializeFreezoneSkillEditor(root: HTMLElement): string {
   const readNode = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";

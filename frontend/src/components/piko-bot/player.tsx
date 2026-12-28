@@ -18,6 +18,8 @@ export type PikoBotProps = {
   sustain?: boolean
   speed?: number
   openingCue?: PikoBotCue
+  /** Start a new playback from the visible pose, even if the clip and cue match. */
+  restartKey?: string
   /** Called once when a non-looping clip finishes. */
   onComplete?: () => void
 }
@@ -41,14 +43,14 @@ type PlayerProps = PikoBotProps & {
 export function PikoBotPlayer({
   state = "idle", size = 32, className, "aria-label": label,
   playing = true, loop = true, sustain = false, onComplete,
-  ref, frameId, initialEntry = null, speed = 1, openingCue, getGaze, onProgress,
+  ref, frameId, initialEntry = null, speed = 1, openingCue, restartKey, getGaze, onProgress,
 }: PlayerProps) {
   const svg = useRef<SVGSVGElement>(null)
   const reduced = useReducedMotion()
   const seconds = states.find(clip => clip.id === state)!.seconds
   const sustainedLoop = loop && sustain ? sustainedLoops[state] : undefined
   const playback = useRef({
-    state, openingCue, firstCycle: true, elapsed: 0, finished: false, entry: initialEntry, pose: rest as Pose, gaze: { x: 0, y: 0 },
+    state, openingCue, restartKey, firstCycle: true, elapsed: 0, finished: false, entry: initialEntry, pose: rest as Pose, gaze: { x: 0, y: 0 },
     draw: (_pose: Pose) => {}, onComplete, getGaze, onProgress,
   })
 
@@ -89,10 +91,11 @@ export function PikoBotPlayer({
 
   useLayoutEffect(() => {
     const p = playback.current
-    if (p.state !== state || p.openingCue !== openingCue) {
+    if (p.state !== state || p.openingCue !== openingCue || p.restartKey !== restartKey) {
       p.entry = playing && !reduced ? enter(p.pose, p.state, state, p.entry, p.elapsed) : null
       p.state = state
       p.openingCue = openingCue
+      p.restartKey = restartKey
       p.firstCycle = true
       p.elapsed = 0
       p.finished = false
@@ -145,7 +148,7 @@ export function PikoBotPlayer({
       cancelAnimationFrame(raf)
       document.removeEventListener("visibilitychange", sync)
     }
-  }, [state, seconds, playing, loop, sustainedLoop, reduced, speed, openingCue, initialEntry])
+  }, [state, seconds, playing, loop, sustainedLoop, reduced, speed, openingCue, restartKey, initialEntry])
 
   return <svg ref={svg} viewBox="0 0 150 150" width={size} height={size}
     className={[styles.bot, className].filter(Boolean).join(" ")}
