@@ -336,7 +336,6 @@ function PackageTab({
       id: string;
       name: string;
       description: string;
-      badge: string;
       validity: string;
       purchaseNote: string;
       sortOrder: number;
@@ -353,7 +352,6 @@ function PackageTab({
         id: groupId,
         name: item.name,
         description: item.description ?? "",
-        badge: item.badge ?? "",
         validity: item.validity_label ?? "",
         purchaseNote: item.purchase_note ?? "",
         sortOrder: item.sort_order,
@@ -388,7 +386,8 @@ function PackageTab({
           const total = option.base_credits + option.gift_credits;
           const tier = creditPackageTier(group.id, group.name, option.name);
           const name = tier ? t(`credits.centerModal.packageTiers.${tier}.title`) : option.name;
-          const badge = option.badge ?? group.badge;
+          // A sparse catalog may repeat the card badge on only one variant.
+          const badge = option.badge?.trim() || group.options.find((item) => item.badge?.trim())?.badge?.trim();
           const tone = badge && tier === "pro" ? "primary" : badge && tier === "max" ? "warm" : undefined;
           return (
             <PricingCard key={group.id} name={name} description={option.description ?? group.description}

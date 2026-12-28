@@ -4,10 +4,15 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CreditDetailsDialog, CreditRechargeDialog } from "@/components/credits/CreditCenterDialog";
+import type { RechargePackage } from "@/lib/queries/payments";
 
 const rechargeOrdersQuery = vi.hoisted(() => vi.fn());
 const subscriptionPanel = vi.hoisted(() => vi.fn());
-const creditState = vi.hoisted(() => ({ summary: undefined as Record<string, unknown> | undefined, transactions: [] as Record<string, unknown>[] }));
+const creditState = vi.hoisted(() => ({
+  summary: undefined as Record<string, unknown> | undefined,
+  transactions: [] as Record<string, unknown>[],
+  packages: [] as RechargePackage[],
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -37,7 +42,7 @@ vi.mock("@/lib/queries/credits", async (original) => ({
 }));
 
 vi.mock("@/lib/queries/payments", () => ({
-  useRechargePackages: () => ({ data: undefined, isPending: false }),
+  useRechargePackages: () => ({ data: { data: { items: creditState.packages } }, isPending: false }),
   useCustomRechargeConfig: () => ({ data: { data: {
     enabled: true, credits_per_cny: 100, min_credits: 100, max_credits: 50_000, quick_credits: [1000, 3000, 5000],
   } }, isPending: false }),
@@ -69,6 +74,7 @@ describe("credit dialogs", () => {
   beforeEach(() => {
     creditState.summary = undefined;
     creditState.transactions = [];
+    creditState.packages = [];
     rechargeOrdersQuery.mockReset();
     rechargeOrdersQuery.mockReturnValue({ data: undefined, isPending: false });
     subscriptionPanel.mockClear();
@@ -144,6 +150,39 @@ describe("credit dialogs", () => {
     expect(input).not.toHaveAttribute("aria-invalid");
     expect(screen.getAllByText(/^[¥￥]50$/)).toHaveLength(2);
     actions.forEach((button) => expect(button).toBeEnabled());
+  });
+
+  it.each([
+    ["pro", "Most popular", "border-primary/35"],
+    ["max", "Highest benefits", "border-warning/35"],
+  ])("keeps the %s card highlighted when only one variant has a badge", (tier, badge, border) => {
+    const variant = (index: number, optionBadge?: string): RechargePackage => ({
+      package_id: `${tier}-${index}`,
+      package_group_id: tier,
+      name: tier,
+      order_type: "personal_recharge",
+      effective_org_id: null,
+      payment_methods: ["alipay"],
+      amount_cents: index * 1_000,
+      base_credits: index * 1_000,
+      gift_credits: 0,
+      org_credit_cost: 0,
+      currency: "CNY",
+      sort_order: 0,
+      variant_sort_order: index,
+      badge: optionBadge,
+    });
+    creditState.packages = [variant(1), variant(2, badge), variant(3, " ")];
+    render(<CreditRechargeDialog open onOpenChange={vi.fn()} initialTab="packages" paymentAvailable />);
+
+    const card = screen.getByRole("article", { name: `credits.centerModal.packageTiers.${tier}.title` });
+    expect(card).toHaveClass(border);
+    expect(card).toHaveTextContent(badge);
+    fireEvent.click(screen.getByRole("button", { name: "3,000" }));
+
+    expect(screen.getByRole("button", { name: "3,000" })).toHaveAttribute("aria-pressed", "true");
+    expect(card).toHaveClass(border);
+    expect(card).toHaveTextContent(badge);
   });
 
   it.each(["personal", "org_member"])("shows the current %s account balance, not a dormant wallet", (scope) => {
