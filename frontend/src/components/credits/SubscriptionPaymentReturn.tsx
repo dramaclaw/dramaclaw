@@ -44,7 +44,8 @@ export function SubscriptionPaymentReturn({ id }: { id: string }) {
     subscriptionResultShouldPoll(value), pollExpired ? 15_000 : 5_000);
   const refresh = useRefreshSubscription();
   const subscription = query.data?.data;
-  const resultState = subscriptionResultState(subscription, query.isError);
+  const now = Date.now();
+  const resultState = subscriptionResultState(subscription, query.isError, now);
   const state = pollExpired &&
     ["confirming", "awaitingPayment", "checkoutUnavailable"].includes(resultState)
     ? "unconfirmed" : resultState;
@@ -90,12 +91,20 @@ export function SubscriptionPaymentReturn({ id }: { id: string }) {
       safePaymentReturnPath(sessionStorage.getItem(CHECKOUT_RETURN_KEY)),
     );
   };
-  // A subscription spans multiple bills. Show the bill for the displayed paid
-  // period, not an upcoming renewal or the internal subscription identity.
-  const now = Date.now();
-  const invoice = [...(subscription?.invoices ?? [])]
-    .filter((item) => !paid || (item.status === "paid" && item.period_start &&
-      item.period_end && Date.parse(item.period_start) <= now && Date.parse(item.period_end) > now))
+  // Review and compensation can override the paid result while a renewal is pending.
+  const invoice = (subscription?.invoices ?? [])
+    .filter((item) => {
+      if (paid) {
+        return item.status === "paid" && item.period_start && item.period_end &&
+          Date.parse(item.period_start) <= now && Date.parse(item.period_end) > now;
+      }
+      if (state === "review" || state === "compensating") {
+        return (item.status === "paid" || item.status === "processing") &&
+          (!item.period_start || Date.parse(item.period_start) <= now) &&
+          (!item.period_end || Date.parse(item.period_end) > now);
+      }
+      return true;
+    })
     .sort((a, b) => b.cycle_index - a.cycle_index)[0];
   const billNumber = invoice?.merchant_order_no || invoice?.invoice_id;
   const priceAmount = invoice?.provider_total_minor ?? invoice?.payment_amount_minor;
