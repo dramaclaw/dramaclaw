@@ -534,6 +534,7 @@
       "changeAvatar": "프로필 이미지 변경",
       "changePassword": "비밀번호 변경",
       "setPassword": "비밀번호 설정",
+      "languageImmediate": "선택하면 즉시 적용됩니다.",
       "selectLanguage": "언어 선택",
       "languageChinese": "中文",
       "languageEnglish": "English",
@@ -550,6 +551,8 @@
       "avatarDialog": {
         "title": "프로필 사진 변경",
         "description": "프로필 사진으로 사용할 이미지를 선택하세요. 선명한 정사각형 이미지를 권장합니다.",
+        "currentImage": "현재 프로필 사진",
+        "pendingPreview": "저장되지 않은 미리보기",
         "previewHint": "현재 계정 이름의 첫 글자를 프로필 사진으로 사용 중입니다",
         "choose": "이미지 선택",
         "replace": "이미지 변경",
@@ -613,6 +616,10 @@
     }
   },
   "notifications": {
+    "announcements": "공지사항",
+    "highlights": "업데이트 주요 내용",
+    "currentVersion": "현재 버전 {{version}}",
+    "noHighlights": "업데이트 주요 내용이 없습니다",
     "title": "공지사항",
     "close": "공지사항 닫기",
     "empty": "공지사항이 없습니다",
@@ -904,6 +911,19 @@
     "freezonePlaceholder": "Xia Draw에 그리고 싶은 내용이나 수정할 부분을 알려 주세요",
     "waiting": "채팅 서비스 연결 대기 중...",
     "waitingResponse": "Xia Director의 응답 대기 중",
+    "directorStatus": {
+      "welcome": "오늘은 어떤 장면부터 시작할까요?",
+      "draft": "전송 대기 중",
+      "sending": "전송 중",
+      "confirming": "확인 대기 중",
+      "dictating": "음성을 텍스트로 변환 중",
+      "dragging": "파일을 놓아 첨부하세요",
+      "replying": "응답 작성 중",
+      "finalizingReply": "응답 준비 중",
+      "success": "응답 완료",
+      "stopped": "중지됨",
+      "error": "응답하지 못했습니다. 다시 시도해 주세요."
+    },
     "waitingResponses": [
       "진행하려는 작업 파악 중",
       "현재 대화의 맥락 확인 중",
@@ -1785,6 +1805,9 @@
     "promotionalPrice": "프로모션 가격",
     "empty": "크레딧 내역이 없습니다",
     "summaryLoadFailed": "지금은 크레딧 요약을 불러올 수 없습니다",
+    "transactionHistory": "크레딧 내역",
+    "clearFilters": "필터 지우기",
+    "promotionsLoadFailed": "프로모션을 불러올 수 없습니다",
     "transactionsLoadFailed": "지금은 크레딧 내역을 불러올 수 없습니다",
     "retry": "다시 시도",
     "filtering": "필터링 중…",
@@ -1922,18 +1945,22 @@
       "packageTiers": {
         "choose": "{{tier}} 구매 옵션 선택",
         "starter": {
+          "title": "입문 패키지",
           "description": "AI 창작을 처음 시작하는 분을 위한 옵션",
           "note": "계정당 1회 구매 가능"
         },
         "pro": {
+          "title": "고급 패키지",
           "description": "꾸준히 창작하거나 숏폼 프로젝트를 진행하는 분을 위한 옵션",
           "note": "실험적인 시도부터 정기적인 제작까지"
         },
         "plus": {
+          "title": "협업 패키지",
           "description": "팀 단위 창작과 협업 워크플로를 위한 옵션",
           "note": "여러 사람이 함께 제작하는 프로젝트에 적합"
         },
         "max": {
+          "title": "플래그십 패키지",
           "description": "대량 제작과 납품을 위한 옵션",
           "note": "숏폼 드라마와 만화 시리즈의 대규모 제작에 적합"
         }
@@ -1952,6 +1979,14 @@
         }
       },
       "chooseCredits": "충전할 크레딧 수량 선택",
+      "quickAmounts": "빠른 선택",
+      "amountRange": "{{min}}~{{max}} 크레딧, {{step}} 단위",
+      "invalidAmount": "{{min}}~{{max}} 사이에서 {{step}} 단위로 입력하세요.",
+      "checkoutNext": "결제로 이동",
+      "customLoadError": "충전 설정을 불러오지 못했습니다.",
+      "accountLoadError": "크레딧을 받을 계정을 확인할 수 없습니다.",
+      "packageLoadError": "크레딧 패키지를 불러오지 못했습니다.",
+      "packageChanged": "이 옵션은 더 이상 사용할 수 없습니다. 다시 선택하세요.",
       "customCredits": "충전할 크레딧 수량",
       "orderSummary": "충전 요약",
       "exchangeRate": "현재 크레딧 환산 비율",
@@ -2002,7 +2037,6 @@
     "amountDue": "총 결제 금액",
     "orderSummary": "주문 요약",
     "customRecharge": "크레딧 직접 충전",
-    "quantity": "수량 {{count}}개",
     "rechargeSubject": "크레딧을 받을 계정",
     "personalCredits": "개인 계정에 크레딧 충전",
     "orgCredits": "{{organization}} · 멤버 크레딧 계정",
@@ -2016,7 +2050,6 @@
     "viewResult": "결제 결과 보기",
     "restart": "충전 상품 다시 선택",
     "creating": "결제 세션 생성 중…",
-    "footerSecurity": "최종 결제 상태는 서버에서 받은 알림을 기준으로 표시됩니다",
     "customPending": "크레딧 직접 충전은 서버 연동을 준비 중입니다",
     "leaveTitle": "결제 화면을 나갈까요?",
     "leaveDescription": "크레딧 센터로 돌아가며 현재 선택한 항목은 그대로 유지됩니다.",
@@ -2026,7 +2059,6 @@
     "retryQuote": "결제 금액 새로고침"
   },
   "paymentReturn": {
-    "back": "DramaClaw로 돌아가기",
     "returnButton": "DramaClaw로 돌아가기",
     "orderNumber": "가맹점 주문 번호",
     "retry": "다시 확인",
@@ -8162,14 +8194,25 @@
       }
     },
     "freezoneCatalog": {
+      "viewRawJson": "원본 JSON 보기",
+      "projectRequiredHint": "프로젝트를 먼저 열어 주세요",
+      "selectedItemsCount": "{{count}}개 선택됨",
+      "singleExportHint": "한 번에 Skill 하나만 내보내기",
+      "selectedExportHint": "선택 항목 내보내기",
+      "resultsExportHint": "현재 결과 내보내기",
+      "noMatches": "일치하는 결과 없음",
+      "noMatchesHint": "다른 검색어를 입력해 보세요.",
+      "selectItem": "{{title}} 선택",
+      "savingEditor": "저장 중…",
+      "requiredEditorFields": "필수 항목을 입력하세요.",
       "skills": {
         "description": "에이전트가 직접 사용할 수 있는 스킬을 관리합니다."
       },
       "recipes": {
         "description": "스킬이 호출할 수 있는 레시피를 관리합니다. 주로 디버깅하거나 기본 제공 기능을 관리할 때 사용합니다."
       },
-      "searchSkills": "스킬 검색(ID, 설명, 입출력)",
-      "searchRecipes": "레시피 검색(ID, 이름, 유형)",
+      "searchSkills": "이름, ID, 설명 또는 태그로 Skill 검색",
+      "searchRecipes": "이름, ID, 설명 또는 태그로 Recipe 검색",
       "emptySkills": "아직 Freezone 스킬이 없습니다",
       "emptyRecipes": "아직 Freezone 레시피가 없습니다",
       "emptyDescription": "아직 설정 항목이 없습니다. 여기에서 Freezone 설정을 만들고 가져오거나 관리할 수 있습니다.",
@@ -8188,7 +8231,7 @@
       "editItem": "{{id}} 편집",
       "deleteItem": "{{id}} 삭제",
       "refresh": "새로고침",
-      "advancedManagement": "고급",
+      "advancedManagement": "Recipes 관리",
       "backToSkills": "스킬로 돌아가기",
       "import": "가져오기",
       "export": "내보내기",
@@ -8234,7 +8277,6 @@
       "customized": "사용자 지정",
       "skillsCount": "항목 {{count}}개",
       "recipesCount": "항목 {{count}}개",
-      "selectionCount": "전체 {{count}}개 중 {{selectedCount}}개 선택",
       "deleteSkillDialog": {
         "title": "스킬 삭제",
         "description": "‘{{id}}’ 스킬을 삭제할까요?",
@@ -8249,9 +8291,11 @@
       "recipesPendingTitle": "레시피 설정 준비 중",
       "recipesPendingDescription": "서버에서 아직 Freezone 레시피 목록을 제공하지 않아 관리 메뉴만 마련되어 있습니다. 연결되면 여기에서 레시피를 조회하고 검색, 편집, 가져오기, 내보내기를 할 수 있습니다.",
       "newSkill": {
+        "idChangeHint": "ID를 변경하면 새 ID로 저장됩니다.",
+        "checkField": "{{field}} 확인",
+        "basics": "기본 정보",
         "title": "새 스킬",
         "editTitle": "스킬 편집",
-        "close": "새 스킬 창 닫기",
         "cancel": "취소",
         "save": "저장",
         "id": "ID",
@@ -8282,9 +8326,9 @@
         "inputParameterDefault": "기본값",
         "inputParameterOptions": "옵션 {{count}}개",
         "inputParameterOptionList": "선택 항목",
-        "addInputParameter": "옵션 추가",
+        "addInputParameter": "실행 전 매개변수 추가",
         "deleteInputParameter": "옵션 삭제",
-        "addInputParameterOption": "항목 추가",
+        "addInputParameterOption": "선택지 추가",
         "deleteInputParameterOption": "항목 삭제",
         "expandInputParameter": "옵션 펼치기",
         "collapseInputParameter": "옵션 접기",
@@ -8334,7 +8378,6 @@
         "ratingBandScorePlaceholder": "0",
         "ratingBandDescriptionPlaceholder": "이 점수 구간에 대한 설명",
         "removeRatingBand": "점수 구간 삭제",
-        "rawJson": "원본 JSON 보기 및 편집(고급)",
         "collapseRawJson": "원본 JSON 접기",
         "rawJsonAria": "원본 JSON",
         "rawJsonSyncHint": "위에 입력한 내용으로 JSON이 생성됩니다",
@@ -8375,7 +8418,6 @@
         "sourceMediaRequiredHint": "활성화하면 이 레시피에 이미지나 동영상 등의 입력이 필요합니다",
         "forceEnhancement": "세부 정보 확인 건너뛰기",
         "forceEnhancementHint": "프롬프트가 이미 충분히 구체적인지 확인하지 않고 항상 개선 단계를 실행합니다",
-        "rawJson": "원본 JSON 보기 및 편집(고급)",
         "collapseRawJson": "원본 JSON 접기",
         "rawJsonAria": "레시피 원본 JSON",
         "rawJsonSyncHint": "위에 입력한 내용으로 JSON이 생성됩니다",
@@ -9459,6 +9501,10 @@
       "compensating": "중복 결제 처리 중"
     },
     "periodPayment": "이번 회차 결제 금액: {{price}}",
+    "catalogIntroLabel": "첫 {{cycles}}회 결제 할인 가격",
+    "catalogMonthly": "갱신 요금 월 환산 {{price}}",
+    "catalogReferencePrice": "카탈로그 가격입니다. 결제 단계에서 금액을 확인하세요.",
+    "catalogCheckout": "구독 확인",
     "periodPaymentLabel": "이번 회차 결제 금액",
     "currentPlan": "현재 요금제",
     "previousPaymentUnconfirmed": "이전 결제 결과를 아직 확인하지 못했습니다. 중복 결제를 방지하려면 잠시 후 다시 시도하세요.",

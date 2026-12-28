@@ -22,7 +22,19 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-import { ComposerWaitingStatus } from "@/features/superchat/composer-waiting-status";
+import { ActivityWave, ComposerWaitingStatus } from "@/features/superchat/composer-waiting-status";
+
+it("keeps all three plan bars in place and stops their animation when the reply ends", () => {
+  const { container, rerender } = render(<ActivityWave variant="plan" active />);
+  const bars = container.querySelectorAll('[class*="wave_2.2s"]');
+  expect(bars).toHaveLength(3);
+  rerender(<ActivityWave variant="plan" active={false} />);
+  expect(container.querySelectorAll('[class*="wave_2.2s"]')).toHaveLength(0);
+  bars.forEach((bar) => {
+    expect(bar).toBeInTheDocument();
+    expect(bar).toHaveClass("first:h-1", "even:h-[6.5px]", "last:h-[9px]", "first:opacity-45", "even:opacity-65", "last:opacity-80");
+  });
+});
 
 describe("ComposerWaitingStatus", () => {
   beforeEach(() => {

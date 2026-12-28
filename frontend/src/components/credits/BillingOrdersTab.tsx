@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { resolveRechargeOrderStatus } from "@/lib/payment-return";
@@ -10,6 +11,17 @@ import {
   useSubscriptionBilling,
 } from "@/lib/queries/subscriptions";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { CREDIT_PANEL_CLASS, creditPackageTier } from "./credit-visual";
+import { CREDIT_RECORD_ROW_CLASS, CreditDetailsState, CreditRecordCell, CreditRecordStatus, CreditRecordTable } from "./CreditDetailsUI";
+
+const billFilters = [
+  { kind: "all", label: "credits.category.all" },
+  { kind: "recharge", label: "credits.centerModal.tabs.custom" },
+  { kind: "subscription", label: "subscriptions.title" },
+] as const;
+
+type BillFilter = (typeof billFilters)[number]["kind"];
 
 type Invoice = SubscriptionInvoice & { created_at?: string };
 type Bill =
@@ -33,17 +45,23 @@ function money(cents: number, language: string, currency: string): string {
 
 /** Display confirmed subscription invoices alongside existing one-time bills. */
 export function BillingOrdersTab({
-  orders, loading, language, enabled,
+  orders, loading, language, enabled, billNumber, onRetryOrders,
 }: {
   orders: RechargeOrder[];
   loading: boolean;
   language: string;
   enabled: boolean;
+  billNumber?: string | null;
+  onRetryOrders?: () => void;
 }) {
   const { t } = useTranslation();
   const subscriptions = useSubscriptionBilling(enabled);
+  const [filter, setFilter] = useState<BillFilter>("all");
+  const scrollToBill = useCallback((row: HTMLTableRowElement | null) => {
+    row?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, []);
   if (loading || (enabled && subscriptions.isPending)) {
-    return <div className="py-12 text-center text-sm text-white/40">{t("credits.recharge.loadingOrders")}</div>;
+    return <CreditDetailsState text={t("credits.recharge.loadingOrders")} loading />;
   }
   const invoiceIds = new Set<string>();
   const invoices: Bill[] = [];
@@ -61,68 +79,104 @@ export function BillingOrdersTab({
     ...invoices,
   ].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 
-  if (!bills.length) return <div className="py-12 text-center text-sm text-white/40">{subscriptions.isError ? t("subscriptions.loadError") : t("subscriptions.bill.empty")}</div>;
+  const visibleBills = filter === "all" ? bills : bills.filter((bill) => bill.kind === filter);
+  const columns = ["billId", "transactionTime", "content", "amount", "status"].map((key) => ({
+    label: t(`credits.recharge.columns.${key}`), numeric: key === "amount",
+  }));
+  const title = t("credits.centerModal.tabs.orders");
+
   return (
-    <>
-    {subscriptions.isError && <p className="mb-3 text-sm text-white/50">{t("subscriptions.loadError")}</p>}
-    <div className="overflow-x-auto rounded-lg border border-white/10">
-      <table className="w-full min-w-[900px] text-left text-sm">
-        <thead className="bg-white/[0.045] text-xs text-white/40">
-          <tr>{["billId", "transactionTime", "content", "amount", "status"].map((column) => (
-            <th key={column} className="px-4 py-3 font-medium">{t(`credits.recharge.columns.${column}`)}</th>
-          ))}</tr>
-        </thead>
-        <tbody>
-          {bills.map((bill) => {
-            if (bill.kind === "subscription") {
-              const { invoice, subscription } = bill;
-              // Creating a checkout session is not a debit. The server reports
-              // processing only for payment evidence; an unknown create still
-              // needs reconciliation without blocking another checkout.
-              const status = subscription.settlement_state === "compensating" && invoice.status === "paid"
-                ? "compensating" : invoice.status === "processing" ||
-                (invoice.status === "pending" && ["creating", "unknown"].includes(subscription.checkout_state))
-                ? "unconfirmed" : invoice.status;
+    <div className="@container space-y-3">
+      {onRetryOrders && (
+        <div className={CREDIT_PANEL_CLASS}>
+          <CreditDetailsState text={t("credits.transactionsLoadFailed")} onRetry={onRetryOrders} />
+        </div>
+      )}
+      {subscriptions.isError && (
+        <div className={CREDIT_PANEL_CLASS}>
+          <CreditDetailsState text={t("subscriptions.loadError")} onRetry={() => void subscriptions.refetch()} />
+        </div>
+      )}
+      <section className={cn(CREDIT_PANEL_CLASS, "overflow-hidden")} aria-label={title}>
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 sm:px-4">
+          <div className="flex flex-wrap gap-1" role="group" aria-label={title}>
+            {billFilters.map(({ kind, label }) => (
+              <Button key={kind} variant="ghost" size="sm" aria-pressed={filter === kind}
+                onClick={() => setFilter(kind)}
+                className={cn("rounded-full px-3 text-xs text-muted-foreground", filter === kind && "bg-primary/15 text-primary")}>
+                {t(label)}
+              </Button>
+            ))}
+          </div>
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            {t("credits.centerModal.usage.recordCount", { count: visibleBills.length })}
+          </span>
+        </div>
+        {visibleBills.length ? (
+          <CreditRecordTable columns={columns} label={title}>
+            {visibleBills.map((bill) => {
+              let id: string;
+              let number: string;
+              let label: string;
+              let amount: string;
+              let statusLabel: string;
+              let status: string;
+              let credits: number | undefined;
+              if (bill.kind === "subscription") {
+                const { invoice, subscription } = bill;
+                id = invoice.invoice_id;
+                number = invoice.merchant_order_no || id;
+                label = t("subscriptions.bill.content", { name: subscription.offer.name });
+                amount = money(invoice.provider_total_minor ?? invoice.payment_amount_minor, language, invoice.payment_currency);
+                status = subscription.settlement_state === "compensating" && invoice.status === "paid"
+                  ? "compensating" : invoice.status === "processing" ||
+                  (invoice.status === "pending" && ["creating", "unknown"].includes(subscription.checkout_state))
+                    ? "unconfirmed" : invoice.status;
+                statusLabel = t(`subscriptions.bill.${status}`);
+              } else {
+                const { order } = bill;
+                id = order.order_id;
+                number = order.merchant_order_no || id;
+                const tier = creditPackageTier(order.package_name);
+                label = tier ? t(`credits.centerModal.packageTiers.${tier}.title`) : order.package_name;
+                amount = money(order.provider_total_cents ?? order.amount_cents, language, order.currency);
+                status = resolveRechargeOrderStatus(order);
+                statusLabel = t(`credits.recharge.status.${status}`);
+                credits = order.base_credits + order.gift_credits;
+              }
+              const current = Boolean(billNumber && (billNumber === id || billNumber === number));
+              const tone = status === "credited" || (bill.kind === "subscription" && status === "paid")
+                ? "success" : status === "failed" ? "failed"
+                  : ["pending", "paid", "unconfirmed", "compensating", "creditFailed", "manualReview"].includes(status)
+                    ? "warning" : "neutral";
               return (
-                <tr key={`subscription:${invoice.invoice_id}`} className="border-t border-white/8">
-                  <td className="px-4 py-3 font-mono text-xs font-medium text-white/82">{invoice.merchant_order_no || invoice.invoice_id}</td>
-                  <td className="px-4 py-3 text-xs tabular-nums text-white/48">{dateTime(bill.at, language)}</td>
-                  <td className="max-w-80 px-4 py-3 font-medium">{t("subscriptions.bill.content", { name: subscription.offer.name })}</td>
-                  <td className="px-4 py-3 font-medium tabular-nums">{money(invoice.provider_total_minor ?? invoice.payment_amount_minor, language, invoice.payment_currency)}</td>
-                  <td className="px-4 py-3"><span className={cn(
-                    "inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium",
-                    status === "paid" && "bg-emerald-500/12 text-emerald-400",
-                    (status === "pending" || status === "unconfirmed" || status === "compensating") && "bg-amber-400/12 text-amber-300",
-                    status === "failed" && "bg-red-500/12 text-red-400",
-                    status === "closed" && "bg-white/8 text-white/45",
-                    status === "refunded" && "bg-sky-500/12 text-sky-300",
-                  )}>{t(`subscriptions.bill.${status}`)}</span></td>
+                <tr role="row" key={`${bill.kind}:${id}`} aria-current={current || undefined}
+                  ref={current ? scrollToBill : undefined}
+                  className={cn(CREDIT_RECORD_ROW_CLASS, current && "bg-primary/10 hover:bg-primary/10")}>
+                  <CreditRecordCell label={columns[0].label} className="font-mono text-xs">{number}</CreditRecordCell>
+                  <CreditRecordCell label={columns[1].label} className="text-xs tabular-nums text-muted-foreground">
+                    {dateTime(bill.at, language)}
+                  </CreditRecordCell>
+                  <CreditRecordCell label={columns[2].label} wide className="font-medium">
+                    {label}
+                    {credits !== undefined && (
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {new Intl.NumberFormat(language).format(credits)} {t("credits.short")}
+                      </div>
+                    )}
+                  </CreditRecordCell>
+                  <CreditRecordCell label={columns[3].label} numeric className="font-medium">{amount}</CreditRecordCell>
+                  <CreditRecordCell label={columns[4].label}>
+                    <CreditRecordStatus tone={tone}>{statusLabel}</CreditRecordStatus>
+                  </CreditRecordCell>
                 </tr>
               );
-            }
-            const { order } = bill;
-            const status = resolveRechargeOrderStatus(order);
-            return (
-              <tr key={`recharge:${order.order_id}`} className="border-t border-white/8">
-                <td className="px-4 py-3 font-mono text-xs font-medium text-white/82">{order.merchant_order_no}</td>
-                <td className="px-4 py-3 text-xs tabular-nums text-white/48">{dateTime(order.created_at, language)}</td>
-                <td className="max-w-80 px-4 py-3"><div className="truncate font-medium">{order.package_name}</div>
-                  <div className="mt-1 text-xs text-white/38">{new Intl.NumberFormat(language).format(order.base_credits + order.gift_credits)} {t("credits.short")}</div></td>
-                <td className="px-4 py-3 font-medium tabular-nums">{money(order.provider_total_cents ?? order.amount_cents, language, order.currency)}</td>
-                <td className="px-4 py-3"><span className={cn(
-                  "inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium",
-                  status === "credited" && "bg-emerald-500/12 text-emerald-400",
-                  (status === "pending" || status === "paid") && "bg-amber-400/12 text-amber-300",
-                  (status === "failed" || status === "creditFailed" || status === "manualReview") && "bg-red-500/12 text-red-400",
-                  (status === "expired" || status === "closed") && "bg-white/8 text-white/45",
-                  status === "refunded" && "bg-sky-500/12 text-sky-300",
-                )}>{t(`credits.recharge.status.${status}`)}</span></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            })}
+          </CreditRecordTable>
+        ) : (
+          <CreditDetailsState text={t("subscriptions.bill.empty")} />
+        )}
+      </section>
     </div>
-    </>
   );
 }

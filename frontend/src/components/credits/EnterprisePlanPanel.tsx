@@ -1,62 +1,30 @@
 // SPDX-License-Identifier: Elastic-2.0
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check } from "lucide-react";
-import { businessWechatQrUrl } from "@/components/login/cinematic/media";
+import { BusinessWechatPanel } from "@/components/login/BusinessWechatPanel";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { CREDIT_SECONDARY_ACTION_CLASS } from "./credit-visual";
 
 export function EnterprisePlanPanel() {
   const { t } = useTranslation();
-  const [showBusinessContact, setShowBusinessContact] = useState(false);
   return (
-    <section className="grid min-h-[430px] overflow-hidden rounded-lg border border-white/10 bg-white/[0.035] lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.6fr)]">
-      <div className="flex flex-col justify-between p-7 lg:p-10">
+    <section className="rounded-lg bg-white/5 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="max-w-xl text-lg font-semibold leading-8">
-            {t("credits.centerModal.enterprise.headline")}
-          </p>
-          <div className="mt-16 text-4xl font-semibold">Custom</div>
-          <p className="mt-2 text-sm text-white/40">
-            {t("credits.centerModal.enterprise.subtitle")}
-          </p>
+          <h3 className="text-base font-semibold">{t("credits.centerModal.packageViews.enterprise")}</h3>
+          <p className="mt-1 text-sm text-white/65">{t("credits.centerModal.enterprise.subtitle")}</p>
         </div>
-        <div className="text-xs text-white/28">DramaClaw Enterprise</div>
-      </div>
-      <div className="border-t border-white/10 bg-black/10 p-7 lg:border-l lg:border-t-0 lg:p-10">
-        <h3 className="text-sm font-semibold text-white/55">
-          {t("credits.centerModal.enterprise.benefitsTitle")}
-        </h3>
-        <ul className="mt-6 space-y-4">
-          {["quota", "priority", "templates", "security", "support"].map(
-            (benefit) => (
-              <li
-                key={benefit}
-                className="flex items-start gap-2 text-sm text-white/68"
-              >
-                <Check className="mt-0.5 size-4 shrink-0 text-primary" />
-                {t(`credits.centerModal.enterprise.benefits.${benefit}`)}
-              </li>
-            ),
-          )}
-        </ul>
-        <button
-          type="button"
-          onClick={() => setShowBusinessContact((current) => !current)}
-          className="mt-8 inline-flex h-10 w-full items-center justify-center rounded-md bg-white text-sm font-semibold text-black hover:bg-white/88"
-        >
-          {t("credits.centerModal.enterprise.contact")}
-        </button>
-        {showBusinessContact && (
-          <div className="mt-4 rounded-md border border-white/10 bg-white p-3 text-center">
-            <img
-              src={businessWechatQrUrl}
-              alt={t("auth.businessWechat.qrAlt")}
-              className="mx-auto size-40 object-contain"
-            />
-            <p className="mt-2 text-xs text-black/60">
-              {t("auth.businessWechat.note")}
-            </p>
-          </div>
-        )}
+        <Popover>
+          <PopoverTrigger openOnHover delay={120} closeDelay={140}
+            render={<Button type="button" className={CREDIT_SECONDARY_ACTION_CLASS} />}>
+            {t("credits.centerModal.enterprise.contact")}
+          </PopoverTrigger>
+          <PopoverContent align="end" side="top" sideOffset={6}
+            aria-label={t("auth.businessWechat.qrAlt")}
+            className="w-[min(232px,calc(100vw-32px))] bg-transparent p-0 ring-0">
+            <BusinessWechatPanel />
+          </PopoverContent>
+        </Popover>
       </div>
     </section>
   );

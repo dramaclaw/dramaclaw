@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { SETTINGS_ACTION_CLASS, SETTINGS_CONTROL_RADIUS } from "@/components/settings/settings-control-styles";
 import { Button } from "@/components/ui/button";
 import {
   DialogFooter,
@@ -30,6 +31,11 @@ export function PasswordChangeForm({
   passwordConfigured?: boolean;
 }) {
   const { t } = useTranslation();
+  const requirementsId = useId();
+  const confirmationErrorId = useId();
+  const passwordRequirement = t(passwordConfigured
+    ? "header.account.passwordDialog.requirement"
+    : "header.account.passwordDialog.initializeRequirement");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -142,7 +148,7 @@ export function PasswordChangeForm({
   return (
     <>
       <DialogHeader className="px-5 pb-3 pt-5">
-        <h2 className="font-heading text-base leading-none font-medium">
+        <h2 className="font-heading text-sm font-medium">
           {t(
             passwordConfigured
               ? "header.account.passwordDialog.title"
@@ -159,7 +165,7 @@ export function PasswordChangeForm({
       </DialogHeader>
 
       <form onSubmit={handleSubmit}>
-        <div className="space-y-3 px-5 pb-5">
+        <div className="grid gap-5 px-5 pt-1 pb-6">
           {passwordConfigured ? (
             <PasswordField
               autoComplete="current-password"
@@ -171,49 +177,49 @@ export function PasswordChangeForm({
           <PasswordField
             autoComplete="new-password"
             label={t("header.account.passwordDialog.new")}
+            describedBy={requirementsId}
+            placeholder={passwordRequirement}
             value={newPassword}
             onChange={setNewPassword}
           />
+          <p id={requirementsId} className="sr-only">{passwordRequirement}</p>
+          {unchanged && !mismatch ? (
+            <p className="text-xs text-destructive" role="alert">
+              {t("header.account.passwordDialog.unchanged")}
+            </p>
+          ) : null}
           <PasswordField
             autoComplete="new-password"
             label={t("header.account.passwordDialog.confirm")}
+            describedBy={mismatch ? confirmationErrorId : undefined}
+            invalid={mismatch}
             value={confirmPassword}
             onChange={setConfirmPassword}
           />
 
           {mismatch ? (
-            <p className="text-xs text-destructive" role="alert">
+            <p id={confirmationErrorId} className="text-xs text-destructive" role="alert">
               {t("header.account.passwordDialog.mismatch")}
             </p>
-          ) : unchanged ? (
-            <p className="text-xs text-destructive" role="alert">
-              {t("header.account.passwordDialog.unchanged")}
-            </p>
-          ) : error ? (
+          ) : error && !unchanged ? (
             <p className="text-xs text-destructive" role="alert">
               {error}
             </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {t(
-                passwordConfigured
-                  ? "header.account.passwordDialog.requirement"
-                  : "header.account.passwordDialog.initializeRequirement",
-              )}
-            </p>
-          )}
+          ) : null}
         </div>
 
-        <DialogFooter className="p-4 pt-0">
+        <DialogFooter className="px-5 pb-4 pt-0">
           <Button
             type="button"
             variant="outline"
+            size="lg"
+            className={SETTINGS_ACTION_CLASS}
             onClick={() => handleOpenChange(false)}
             disabled={saving}
           >
             {t("common.cancel")}
           </Button>
-          <Button type="submit" disabled={submitDisabled}>
+          <Button type="submit" size="lg" className={SETTINGS_ACTION_CLASS} disabled={submitDisabled}>
             {saving ? <Loader2 className="size-4 animate-spin" /> : null}
             {saving
               ? t("header.account.passwordDialog.saving")
@@ -231,22 +237,32 @@ export function PasswordChangeForm({
 
 function PasswordField({
   autoComplete,
+  describedBy,
+  invalid,
   label,
   onChange,
+  placeholder,
   value,
 }: {
   autoComplete: "current-password" | "new-password";
+  describedBy?: string;
+  invalid?: boolean;
   label: string;
+  placeholder?: string;
   onChange: (value: string) => void;
   value: string;
 }) {
   return (
-    <label className="block space-y-1.5 text-sm">
+    <label className="grid gap-2 text-sm">
       <span>{label}</span>
       <Input
         type="password"
+        className={SETTINGS_CONTROL_RADIUS}
         autoComplete={autoComplete}
         aria-label={label}
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
+        placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
       />

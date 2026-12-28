@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: Elastic-2.0 */
+/* Copyright (c) 2026 ClaymoreLab */
+
+.card {
+  --artwork: url("../../assets/credits/promotion-video.avif");
+  --discount-color: color-mix(in oklch, var(--primary) 60%, white);
+  background-color: #0a0c12;
+  background-image:
+    linear-gradient(90deg, rgb(0 0 0 / 48%), rgb(0 0 0 / 25%) 48%, transparent 72%),
+    var(--artwork);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.card[data-target-type="model"] {
+  --artwork: url("../../assets/credits/promotion-image.avif");
+  --discount-color: color-mix(in oklch, var(--chart-4) 55%, white);
+}
+
+.entryCard {
+  background: #0a0c12 url("../../assets/credits/promotion-entry.avif") center / cover no-repeat;
+}
+
+.discount {
+  color: var(--discount-color);
+}

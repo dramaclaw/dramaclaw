@@ -54,7 +54,6 @@ import {
   canvasCommandCandidateValues,
   canvasCommandFeedbackKeyForTest,
   resolveCanvasCommandApprovalMessageIdForTest,
-  shouldShowComposerWaitingStatus,
   shouldShowComposerWaitingIndicator,
   shouldSubmitComposerEnter,
 } from "@/features/superchat/superchat-panel";
@@ -379,12 +378,6 @@ describe("canvas chat commands", () => {
         hasThinkingCanvasContextActivity: false,
       }),
     ).toBe(true);
-  });
-
-  it("renders the composer waiting status in Freezone", () => {
-    expect(shouldShowComposerWaitingStatus(true, "freezone")).toBe(true);
-    expect(shouldShowComposerWaitingStatus(true, "default")).toBe(true);
-    expect(shouldShowComposerWaitingStatus(false, "default")).toBe(false);
   });
 
   it("creates, chains, connects, and updates nodes from assistant command envelopes", () => {

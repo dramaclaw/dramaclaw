@@ -534,6 +534,7 @@
       "changeAvatar": "ပရိုဖိုင်ပုံ ပြောင်းရန်",
       "changePassword": "စကားဝှက် ပြောင်းရန်",
       "setPassword": "စကားဝှက် သတ်မှတ်ရန်",
+      "languageImmediate": "ရွေးချယ်မှု ချက်ချင်း အကျိုးသက်ရောက်သည်။",
       "selectLanguage": "ဘာသာစကား ရွေးရန်",
       "languageChinese": "中文",
       "languageEnglish": "English",
@@ -550,6 +551,8 @@
       "avatarDialog": {
         "title": "ပရိုဖိုင်ပုံ ပြောင်းရန်",
         "description": "ပရိုဖိုင်ပုံအတွက် ပုံတစ်ပုံ ရွေးပါ။ ရှင်းလင်းသော စတုရန်းပုံက အကောင်းဆုံးဖြစ်သည်။",
+        "currentImage": "လက်ရှိ ပရိုဖိုင်ပုံ",
+        "pendingPreview": "မသိမ်းရသေးသော အစမ်းမြင်ကွင်း",
         "previewHint": "လက်ရှိ အကောင့်အက္ခရာ ပရိုဖိုင်ပုံကို သုံးနေသည်",
         "choose": "ပုံရွေးရန်",
         "replace": "ပုံ အစားထိုးရန်",
@@ -613,6 +616,10 @@
     }
   },
   "notifications": {
+    "announcements": "ကြေညာချက်များ",
+    "highlights": "အပ်ဒိတ် အထူးချက်များ",
+    "currentVersion": "လက်ရှိဗားရှင်း {{version}}",
+    "noHighlights": "အပ်ဒိတ် အထူးချက်များ မရှိပါ",
     "title": "ကြေညာချက် စင်တာ",
     "close": "ကြေညာချက် စင်တာကို ပိတ်ရန်",
     "empty": "ကြေညာချက် မရှိပါ",
@@ -904,6 +911,19 @@
     "freezonePlaceholder": "ဘာဖန်တီးရမလဲ သို့မဟုတ် ဘယ်နေရာကို ပြင်ဆင်ရမလဲ Xia Draw ကို ပြောပါ",
     "waiting": "စကားဝိုင်းဝန်ဆောင်မှုကို စောင့်နေသည်...",
     "waitingResponse": "Xia Director ကို စောင့်နေသည်",
+    "directorStatus": {
+      "welcome": "ဒီနေ့ ဘယ်ဇာတ်ဝင်ခန်းကနေ စရမလဲ။",
+      "draft": "ပေးပို့ရန် အသင့်ဖြစ်ပါပြီ",
+      "sending": "ပေးပို့နေသည်",
+      "confirming": "သင်၏ အတည်ပြုချက်ကို စောင့်နေသည်",
+      "dictating": "အသံကို စာသားအဖြစ် ပြောင်းနေသည်",
+      "dragging": "ပူးတွဲရန် ဖိုင်ကို ဤနေရာတွင် ချပါ",
+      "replying": "ပြန်လည်ဖြေကြားနေသည်",
+      "finalizingReply": "အဖြေကို ပြင်ဆင်နေသည်",
+      "success": "ဖြေကြားပြီးပါပြီ",
+      "stopped": "ရပ်တန့်ပြီးပါပြီ",
+      "error": "ဖြေကြား၍ မရပါ။ ထပ်စမ်းကြည့်ပါ။"
+    },
     "waitingResponses": [
       "ဆက်လုပ်လိုသည်ကို နားလည်နေသည်",
       "လက်ရှိစကားဝိုင်း အကြောင်းအရာကို စစ်ဆေးနေသည်",
@@ -1785,6 +1805,9 @@
     "promotionalPrice": "ပရိုမိုးရှင်းဈေးနှုန်း",
     "empty": "credits လှုပ်ရှားမှု မရှိပါ",
     "summaryLoadFailed": "credits အကျဉ်းချုပ်ကို ယာယီ မရရှိနိုင်ပါ",
+    "transactionHistory": "Sejarah transaksi kredit",
+    "clearFilters": "Kosongkan penapis",
+    "promotionsLoadFailed": "Promosi tidak dapat dimuatkan",
     "transactionsLoadFailed": "credits လှုပ်ရှားမှုကို ယာယီ မရရှိနိုင်ပါ",
     "retry": "ထပ်စမ်းရန်",
     "filtering": "စစ်ထုတ်နေသည်…",
@@ -1922,18 +1945,22 @@
       "packageTiers": {
         "choose": "{{tier}} ဝယ်ယူမှု ရွေးချယ်စရာကို ရွေးပါ",
         "starter": {
+          "title": "အစပြု ပက်ကေ့ဂျ်",
           "description": "သင့်ပထမဆုံး AI ဖန်တီးမှုစီမံကိန်းများအတွက်",
           "note": "အကောင့်တစ်ခုလျှင် ဝယ်ယူမှု တစ်ကြိမ်သာ ကန့်သတ်ထားသည်"
         },
         "pro": {
+          "title": "အဆင့်မြင့် ပက်ကေ့ဂျ်",
           "description": "ဆက်လက်ဖန်တီးမှုနှင့် တိုသော ဗီဒီယိုစီမံကိန်းများအတွက်",
           "note": "စမ်းသပ်မှုမှ တသမတ်တည်း ထုတ်လုပ်မှုအထိ"
         },
         "plus": {
+          "title": "အဖွဲ့ ပက်ကေ့ဂျ်",
           "description": "အဖွဲ့များနှင့် ပူးပေါင်းလုပ်ငန်းစဉ်များအတွက်",
           "note": "အဖွဲ့လိုက် စီမံကိန်း ထုတ်လုပ်မှုအတွက် ဖန်တီးထားသည်"
         },
         "max": {
+          "title": "အထူး ပက်ကေ့ဂျ်",
           "description": "ပမာဏများသော ထုတ်လုပ်မှုနှင့် ပေးပို့မှုအတွက်",
           "note": "အကြီးစား စီးရီးထုတ်လုပ်မှုအတွက် ဖန်တီးထားသည်"
         }
@@ -1952,6 +1979,14 @@
         }
       },
       "chooseCredits": "ခရက်ဒစ်ပမာဏ ရွေးပါ",
+      "quickAmounts": "အမြန်ရွေးချယ်ရန်",
+      "amountRange": "ခရက်ဒစ် {{min}}–{{max}}၊ {{step}} စီ တိုးနိုင်သည်",
+      "invalidAmount": "{{min}} မှ {{max}} အတွင်း {{step}} စီ တိုး၍ ထည့်ပါ။",
+      "checkoutNext": "ငွေရှင်းရန် ဆက်လုပ်ပါ",
+      "customLoadError": "ငွေဖြည့်သတ်မှတ်ချက်များ မတင်နိုင်ပါ။",
+      "accountLoadError": "လက်ခံမည့် အကောင့်ကို အတည်မပြုနိုင်ပါ။",
+      "packageLoadError": "ခရက်ဒစ် ပက်ကေ့ဂျ်များကို မတင်နိုင်ပါ။",
+      "packageChanged": "ဤရွေးချယ်မှု မရတော့ပါ။ ပြန်ရွေးပါ။",
       "customCredits": "ခရက်ဒစ်ပမာဏ",
       "orderSummary": "ငွေဖြည့်သွင်းမှု အနှစ်ချုပ်",
       "exchangeRate": "လက်ရှိ ငွေလဲနှုန်း",
@@ -2002,7 +2037,6 @@
     "amountDue": "စုစုပေါင်း ပေးရန်",
     "orderSummary": "အော်ဒါ အနှစ်ချုပ်",
     "customRecharge": "စိတ်ကြိုက် ခရက်ဒစ် ငွေဖြည့်သွင်းမှု",
-    "quantity": "အရေအတွက် {{count}}",
     "rechargeSubject": "ခရက်ဒစ် ပို့ရမည့်နေရာ",
     "personalCredits": "ကိုယ်ပိုင် ခရက်ဒစ် ငွေဖြည့်ရန်",
     "orgCredits": "{{organization}} · အဖွဲ့ဝင် ခရက်ဒစ်အကောင့်",
@@ -2016,7 +2050,6 @@
     "viewResult": "ငွေပေးချေမှု ရလဒ်ကို ကြည့်ရန်",
     "restart": "အခြား ငွေဖြည့်သွင်းမှုကို ရွေးရန်",
     "creating": "ငွေပေးချေမှု session ဖန်တီးနေသည်…",
-    "footerSecurity": "ငွေပေးချေမှုအခြေအနေအတွက် ဆာဗာအကြောင်းကြားချက်များသည် အမှန်တရားဖြစ်သည်",
     "customPending": "စိတ်ကြိုက် ခရက်ဒစ် ငွေဖြည့်သွင်းမှုသည် နောက်ခံစနစ် ပံ့ပိုးမှုကို စောင့်ဆိုင်းနေသည်",
     "leaveTitle": "ငွေပေးချေမှုမှ ထွက်မလား၊ ဆက်လုပ်မလား?",
     "leaveDescription": "ခရက်ဒစ်စင်တာသို့ ပြန်သွားမည်ဖြစ်ပြီး လက်ရှိရွေးချယ်မှုကို သိမ်းထားပေးမည်။",
@@ -2026,7 +2059,6 @@
     "retryQuote": "ဈေးနှုန်းကို ပြန်တင်မည်"
   },
   "paymentReturn": {
-    "back": "DramaClaw သို့ ပြန်သွားရန်",
     "returnButton": "DramaClaw သို့ ပြန်သွားရန်",
     "orderNumber": "ကုန်သည်အမှာစာနံပါတ်",
     "retry": "ထပ်စစ်ရန်",
@@ -8162,14 +8194,25 @@
       }
     },
     "freezoneCatalog": {
+      "viewRawJson": "မူရင်း JSON ကြည့်ရန်",
+      "projectRequiredHint": "ပရောဂျက်တစ်ခု အရင်ဖွင့်ပါ",
+      "selectedItemsCount": "{{count}} ခု ရွေးထားသည်",
+      "singleExportHint": "တစ်ကြိမ်လျှင် Skill တစ်ခု ထုတ်ယူနိုင်သည်",
+      "selectedExportHint": "ရွေးထားသည်များ ထုတ်ယူရန်",
+      "resultsExportHint": "လက်ရှိရလဒ်များ ထုတ်ယူရန်",
+      "noMatches": "ကိုက်ညီသည့် ရလဒ်မရှိပါ",
+      "noMatchesHint": "အခြား ရှာဖွေစကားလုံးဖြင့် စမ်းကြည့်ပါ။",
+      "selectItem": "{{title}} ကို ရွေးပါ",
+      "savingEditor": "သိမ်းဆည်းနေသည်…",
+      "requiredEditorFields": "လိုအပ်သော အကွက်များ ဖြည့်ပါ။",
       "skills": {
         "description": "Agent က တိုက်ရိုက်အသုံးပြုနိုင်သော skills များကို စီမံပါ။"
       },
       "recipes": {
         "description": "Skills များက ခေါ်ဆိုနိုင်သော အခြေခံ Recipes များကို ထိန်းသိမ်းပါ၊ များသောအားဖြင့် debugging သို့မဟုတ် built-in စွမ်းရည် စီမံခန့်ခွဲမှုအတွက်။"
       },
-      "searchSkills": "Skill ရှာရန် (ID၊ ဖော်ပြချက်၊ input/output)",
-      "searchRecipes": "Recipe ရှာရန် (ID၊ အမည်၊ အမျိုးအစား)",
+      "searchSkills": "အမည်၊ ID၊ ဖော်ပြချက် သို့မဟုတ် တဂ်ဖြင့် Skill ရှာပါ",
+      "searchRecipes": "အမည်၊ ID၊ ဖော်ပြချက် သို့မဟုတ် တဂ်ဖြင့် Recipe ရှာပါ",
       "emptySkills": "Freezone Skills မရှိသေးပါ",
       "emptyRecipes": "Freezone Recipes မရှိသေးပါ",
       "emptyDescription": "ပြင်ဆင်ချိန်ညှိချက်များ မရှိသေးပါ။ Freezone configs များကို ဤနေရာတွင် ဖန်တီး၊ သွင်းကုန်ယူ၊ စီမံနိုင်ပါသည်။",
@@ -8188,7 +8231,7 @@
       "editItem": "{{id}} ပြင်ရန်",
       "deleteItem": "{{id}} ဖျက်ရန်",
       "refresh": "ပြန်လည်တင်ရန်",
-      "advancedManagement": "အဆင့်မြင့်",
+      "advancedManagement": "Recipes စီမံရန်",
       "backToSkills": "Skills သို့ ပြန်သွားရန်",
       "import": "တင်သွင်းရန်",
       "export": "ထုတ်ယူရန်",
@@ -8234,7 +8277,6 @@
       "customized": "ပြင်ဆင်ထား",
       "skillsCount": "{{count}} ခု",
       "recipesCount": "{{count}} ခု",
-      "selectionCount": "{{count}} ခုအနက် {{selectedCount}} ခု ရွေးထား",
       "deleteSkillDialog": {
         "title": "Skill ဖျက်ရန်",
         "description": "\"{{id}}\" ကို ဖျက်မလား။",
@@ -8249,9 +8291,11 @@
       "recipesPendingTitle": "Recipe ဆက်တင် အဝင်အပေါက် ထားရှိပြီး",
       "recipesPendingDescription": "backend တွင် Freezone Recipe catalog မရှိသေးသဖြင့် ဤနေရာတွင် စီမံခန့်ခွဲမှု အဝင်အပေါက်ကို ကြိုတင်ပြင်ထားသည်။ ချိတ်ဆက်ပြီးသည်နှင့် Recipe များကို ဤနေရာတွင် စာရင်းပြုစုခြင်း၊ ရှာဖွေခြင်း၊ တည်းဖြတ်ခြင်း၊ သွင်းယူခြင်းနှင့် ထုတ်ယူခြင်း ပြုလုပ်နိုင်မည်။",
       "newSkill": {
+        "idChangeHint": "ID ပြောင်းလျှင် ID အသစ်ဖြင့် သိမ်းဆည်းမည်။",
+        "checkField": "{{field}} ကို စစ်ဆေးပါ",
+        "basics": "အခြေခံအချက်အလက်",
         "title": "Skill အသစ်",
         "editTitle": "Skill ကို တည်းဖြတ်ရန်",
-        "close": "Skill အသစ်ကို ပိတ်ရန်",
         "cancel": "မလုပ်တော့",
         "save": "သိမ်းရန်",
         "id": "ID",
@@ -8282,9 +8326,9 @@
         "inputParameterDefault": "မူရင်း",
         "inputParameterOptions": "ရွေးချယ်စရာ {{count}} ခု",
         "inputParameterOptionList": "ရွေးချယ်စရာများ",
-        "addInputParameter": "ရွေးချယ်စရာ ထည့်ရန်",
+        "addInputParameter": "မစတင်မီ ပါရာမီတာ ထည့်ရန်",
         "deleteInputParameter": "ရွေးချယ်စရာ ဖျက်ရန်",
-        "addInputParameterOption": "အကြောင်းအရာ ထည့်ရန်",
+        "addInputParameterOption": "ရွေးချယ်စရာ ထည့်ရန်",
         "deleteInputParameterOption": "အကြောင်းအရာ ဖျက်ရန်",
         "expandInputParameter": "ရွေးချယ်စရာ ချဲ့ရန်",
         "collapseInputParameter": "ရွေးချယ်စရာ ချုံ့ရန်",
@@ -8334,7 +8378,6 @@
         "ratingBandScorePlaceholder": "0",
         "ratingBandDescriptionPlaceholder": "ဤရမှတ် အကွာအဝေး၏ ဖော်ပြချက်",
         "removeRatingBand": "ရမှတ် အကွာအဝေး ဖယ်ရှားရန်",
-        "rawJson": "raw JSON ကြည့်ရန် / တည်းဖြတ်ရန် (အဆင့်မြင့်)",
         "collapseRawJson": "raw JSON ချုံ့ရန်",
         "rawJsonAria": "မူရင်း JSON",
         "rawJsonSyncHint": "JSON ကို အပေါ်ရှိ ဖောင်ဖြည့်အကွက်များမှ ဖန်တီးထားသည်",
@@ -8375,7 +8418,6 @@
         "sourceMediaRequiredHint": "ဖွင့်ထားပါက ဤ Recipe သည် ပုံ/ဗီဒီယို သို့မဟုတ် ဆင်တူ input လိုအပ်မည်",
         "forceEnhancement": "အသေးစိတ် စစ်ဆေးမှု ကျော်ရန်",
         "forceEnhancementHint": "မြှင့်တင်ခြင်း အလုပ်စဉ်ကို အတင်းအကျပ် လုပ်ဆောင်ပြီး “အသေးစိတ်လုံလောက်ပြီ” စစ်ဆေးမှုကို လျစ်လျူရှုမည်",
-        "rawJson": "raw JSON ကြည့်ရန် / တည်းဖြတ်ရန် (အဆင့်မြင့်)",
         "collapseRawJson": "raw JSON ချုံ့ရန်",
         "rawJsonAria": "Recipe raw JSON",
         "rawJsonSyncHint": "JSON ကို အပေါ်ရှိ ဖောင်ဖြည့်အကွက်များမှ ဖန်တီးထားသည်",
@@ -9459,6 +9501,10 @@
       "compensating": "ထပ်နေသော ငွေပေးချေမှုကို ဖြေရှင်းနေသည်"
     },
     "periodPayment": "ဤကာလအတွက် ငွေပေးချေမှု- {{price}}",
+    "catalogIntroLabel": "ပထမ {{cycles}} ကြိမ်အတွက် လျှော့ဈေး",
+    "catalogMonthly": "သက်တမ်းတိုးခ တစ်လ {{price}} နှင့် ညီမျှသည်",
+    "catalogReferencePrice": "စာရင်းဈေးနှုန်း။ ငွေရှင်းချိန်တွင် ပမာဏကို အတည်ပြုပါ။",
+    "catalogCheckout": "စာရင်းသွင်းမှုကို စစ်ဆေးပါ",
     "periodPaymentLabel": "ဤကာလအတွက် ငွေပေးချေမှု",
     "currentPlan": "လက်ရှိအစီအစဉ်",
     "previousPaymentUnconfirmed": "သင်၏ယခင် ငွေပေးချေမှု ရလဒ် အတည်မပြုရသေးပါ။ နှစ်ကြိမ်ပေးမိခြင်းမှ ရှောင်ရှားရန် နောက်မှ ထပ်ကြိုးစားပါ။",

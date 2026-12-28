@@ -2,17 +2,15 @@
 // Copyright (c) 2026 ClaymoreLab
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  CreditCard,
-  LockKeyhole,
-  QrCode,
-  ShieldCheck,
-  UserRound,
-  WalletCards,
-} from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { HTTPError } from "ky";
-import { CheckoutShell } from "@/components/credits/CheckoutShell";
+import {
+  CheckoutAccount, CheckoutPaymentMethods, CheckoutSecurity, CheckoutShell, CheckoutSummary,
+} from "@/components/credits/CheckoutShell";
+import {
+  CREDIT_PANEL_CLASS, CREDIT_PRIMARY_ACTION_CLASS, CREDIT_SECONDARY_ACTION_CLASS, CreditDetailRow,
+} from "@/components/credits/credit-visual";
+import { Button } from "@/components/ui/button";
 import { SubscriptionAgreementDialog } from "@/components/credits/SubscriptionAgreementDialog";
 import {
   creditOrgOf,
@@ -21,8 +19,7 @@ import {
 } from "@/lib/queries/credits";
 import {
   CHECKOUT_RETURN_KEY,
-  CREDIT_CENTER_TAB_KEY,
-  OPEN_CREDIT_CENTER_KEY,
+  queueCreditCenterReturn,
   safePaymentReturnPath,
 } from "@/lib/payment-navigation";
 import {
@@ -196,8 +193,7 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
     setConsent(null);
   }, [fingerprint]);
   const leave = () => {
-    sessionStorage.setItem(OPEN_CREDIT_CENTER_KEY, "1");
-    sessionStorage.setItem(CREDIT_CENTER_TAB_KEY, "subscriptions");
+    queueCreditCenterReturn("subscriptions");
     window.location.assign(
       safePaymentReturnPath(sessionStorage.getItem(CHECKOUT_RETURN_KEY)),
     );
@@ -516,7 +512,7 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
   if (plans.isError || summary.isError || subscriptions.isError)
     return (
       <main className="flex min-h-dvh items-center justify-center bg-background px-6 text-foreground">
-        <section className="max-w-md space-y-4 text-center">
+        <section className={cn(CREDIT_PANEL_CLASS, "w-full max-w-md space-y-4 p-6 text-center")}>
           <p role="alert">{t("subscriptions.loadError")}</p>
           <button
             type="button"
@@ -542,7 +538,7 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
   if (!plan || !offer || !subjectMatches || !versionMatches)
     return (
       <main className="flex min-h-dvh items-center justify-center bg-background px-6 text-foreground">
-        <section className="max-w-md space-y-4 text-center">
+        <section className={cn(CREDIT_PANEL_CLASS, "w-full max-w-md space-y-4 p-6 text-center")}>
           <h1 className="text-lg font-semibold">
             {t("checkout.invalidTitle")}
           </h1>
@@ -568,223 +564,120 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
       ? offer.payment_amount_minor
       : (offer.first_amount_minor ?? offer.amount_minor);
   const currency = selectedMethod === "dodo" ? "USD" : "CNY";
+  const hasIntroPrice = offer.first_amount_minor != null && offer.first_amount_minor !== offer.amount_minor;
+  const grantLabel = t(
+    plan.grant_mode === "monthly" ? "subscriptionCheckout.monthlyGrants" : "subscriptionCheckout.upfrontGrants",
+    {
+      credits: (
+        plan.credits_per_month * (plan.grant_mode === "monthly" ? 1 : plan.billing_months)
+      ).toLocaleString(language),
+      count: plan.billing_months,
+    },
+  );
   return (
     <CheckoutShell
       onLeave={leave}
       summary={
-        <>
-          <p className="text-xs text-white/45">
-            {t("subscriptionCheckout.amountDue")}
-          </p>
-          <p className="mt-2 text-4xl font-semibold tabular-nums">
-            {amount == null ? "—" : money(amount, currency)}
-          </p>
-          <p className="mt-3 text-sm text-white/65">
-            {t(
-              offer.first_amount_minor != null &&
-                offer.first_amount_minor !== offer.amount_minor
-                ? "subscriptions.renewAfterIntro"
-                : "subscriptionCheckout.renewal",
-              {
-                price:
-                  selectedMethod === "dodo"
-                    ? amount == null
-                      ? "—"
-                      : money(amount, currency)
+        <CheckoutSummary name={plan.name} amountLabel={t("subscriptionCheckout.amountDue")}
+          amount={amount == null ? "—" : money(amount, currency)}
+          notes={
+            <>
+              <p className="font-medium text-foreground">
+                {t(hasIntroPrice ? "subscriptions.renewAfterIntro" : "subscriptionCheckout.renewal", {
+                  price: selectedMethod === "dodo"
+                    ? amount == null ? "—" : money(amount, currency)
                     : money(offer.amount_minor),
-                months: plan.billing_months,
-                cycles: plan.intro_cycles ?? 1,
-              },
-            )}
-          </p>
-          {selectedMethod === "dodo" && (
-            <p className="mt-2 text-sm text-white/55">
-              {t("subscriptions.taxNote")}
-            </p>
-          )}
-          {offer.first_amount_minor != null &&
-            offer.first_amount_minor !== offer.amount_minor && (
-              <p className="mt-2 text-sm text-white/65">
-                {t("subscriptions.introCycles", {
+                  months: plan.billing_months,
                   cycles: plan.intro_cycles ?? 1,
-                  price: money(offer.first_amount_minor),
                 })}
               </p>
-            )}
-          <p className="mt-2 text-xs text-white/45">
-            {t("subscriptionCheckout.renewalTiming")}
-          </p>
-          <h1 className="mt-10 text-base font-semibold">
-            {t("checkout.orderSummary")}
-          </h1>
-          <div className="mt-4 space-y-4 rounded-lg border border-white/10 bg-black/15 p-5">
-            <div className="flex justify-between gap-4">
-              <span className="font-medium">{plan.name}</span>
-              <span className="shrink-0 tabular-nums">
-                {amount == null ? "—" : money(amount, currency)}
-                {t(`subscriptions.cycle.${plan.billing_months}`)}
-              </span>
-            </div>
-            <p className="text-sm text-white/55">{plan.description}</p>
-            <dl className="space-y-3 border-t border-white/8 pt-4 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-white/45">
-                  {t("subscriptionCheckout.membership")}
-                </dt>
-                <dd>
-                  {t("subscriptionCheckout.months", {
-                    months: plan.billing_months,
-                  })}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-white/45">
-                  {t("subscriptionCheckout.periodCredits")}
-                </dt>
-                <dd>
-                  {(
-                    plan.credits_per_month * plan.billing_months
-                  ).toLocaleString(language)}
-                </dd>
-              </div>
-            </dl>
-            <p className="text-sm text-primary">
-              {t(
-                plan.grant_mode === "monthly"
-                  ? "subscriptionCheckout.monthlyGrants"
-                  : "subscriptionCheckout.upfrontGrants",
-                {
-                  credits: (
-                    plan.credits_per_month *
-                    (plan.grant_mode === "monthly" ? 1 : plan.billing_months)
-                  ).toLocaleString(language),
-                  count: plan.billing_months,
-                },
+              {hasIntroPrice && offer.first_amount_minor != null && (
+                <p>{t("subscriptions.introCycles", {
+                  cycles: plan.intro_cycles ?? 1,
+                  price: money(offer.first_amount_minor),
+                })}</p>
               )}
-            </p>
-            {plan.billing_months > 1 && (
-              <p className="text-xs text-white/45">
-                {t("subscriptions.monthlyEquivalent", {
+              <p>{t("subscriptionCheckout.renewalTiming")}</p>
+              {selectedMethod === "dodo" && <p>{t("subscriptions.taxNote")}</p>}
+              {plan.billing_months > 1 && (
+                <p>{t("subscriptions.monthlyEquivalent", {
                   price: money(offer.amount_minor / plan.billing_months),
-                })}{" "}
-                {t("subscriptionCheckout.fullPeriod")}
-              </p>
-            )}
+                })} {t("subscriptionCheckout.fullPeriod")}</p>
+              )}
+            </>
+          }>
+          <CreditDetailRow label={t("subscriptionCheckout.membership")}>
+            {t("subscriptionCheckout.months", { months: plan.billing_months })}
+          </CreditDetailRow>
+          <CreditDetailRow label={t("subscriptionCheckout.periodCredits")}>
+            {(plan.credits_per_month * plan.billing_months).toLocaleString(language)}
+          </CreditDetailRow>
+          <div className="text-muted-foreground">
+            <dt className="sr-only">{t("credits.centerModal.totalCredits")}</dt>
+            <dd>{grantLabel}</dd>
           </div>
-        </>
+        </CheckoutSummary>
       }
     >
-      <p className="text-xs text-white/45">
-        {t("subscriptionCheckout.account")}
-      </p>
-      <div className="mt-2 flex items-center gap-3 rounded-lg border border-white/10 bg-white/[0.035] p-4">
-        <UserRound className="size-5 text-white/70" />
-        <div>
-          <p className="text-sm font-medium">{username}</p>
-          <p className="mt-1 text-xs text-white/45">
-            {org
-              ? t("checkout.orgCredits", { organization: org.name })
-              : t("checkout.personalCredits")}
-          </p>
-        </div>
-        <Check className="ml-auto size-4 text-success" />
-      </div>
-      <h2 className="mt-8 text-base font-semibold">
-        {t("checkout.paymentMethod")}
-      </h2>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {offers.map((item) => (
-          <button
-            key={item.payment_method}
-            type="button"
-            disabled={redirecting || create.isPending || attemptLocksMethod}
-            aria-pressed={selectedMethod === item.payment_method}
-            onClick={() => {
-              selectMethod(item.payment_method);
-            }}
-            className={cn(
-              "flex h-16 items-center gap-3 rounded-lg border px-4 text-sm disabled:opacity-55",
-              selectedMethod === item.payment_method
-                ? "border-primary/65 bg-primary/[0.08]"
-                : "border-white/10 bg-white/[0.025]",
-            )}
-          >
-            {item.payment_method === "alipay" ? (
-              <WalletCards className="size-5 text-[#1677ff]" />
-            ) : item.payment_method === "wxpay" ? (
-              <QrCode className="size-5 text-[#07c160]" />
-            ) : (
-              <CreditCard className="size-5" />
-            )}
-            {t(`subscriptions.methods.${item.payment_method}`)}
-          </button>
-        ))}
-      </div>
+      <CheckoutAccount title={t("subscriptionCheckout.account")} name={username ?? t("checkout.account")}
+        description={org
+          ? t("checkout.orgCredits", { organization: org.name })
+          : t("credits.personalAccount")} />
+      <CheckoutPaymentMethods methods={offers.map((item) => item.payment_method)} selected={selectedMethod}
+        disabled={redirecting || create.isPending || attemptLocksMethod} onSelect={selectMethod}
+        label={(method) => t(`subscriptions.methods.${method}`)} />
       {needsPhone && (
         <div
           role="alert"
-          className="mt-4 rounded-lg border border-white/10 bg-white/[0.035] p-4 text-sm leading-6"
+          className="mt-4 rounded-md bg-warning/10 p-3 text-sm leading-6"
         >
           <p className="font-medium">
             {t("subscriptionCheckout.phoneRequiredTitle")}
           </p>
-          <p className="mt-1 text-white/70">
+          <p className="mt-1 text-muted-foreground">
             {t("subscriptionCheckout.phoneRequired")}
           </p>
-          <button
-            type="button"
-            disabled={
-              plans.isFetching || create.isPending || attemptLocksMethod
-            }
+          <Button variant="ghost"
+            disabled={plans.isFetching || create.isPending || attemptLocksMethod}
             onClick={() => void recheckChannel()}
-            className="mt-3 rounded-md border border-white/15 px-3 py-2 disabled:opacity-55"
+            className={cn(CREDIT_SECONDARY_ACTION_CLASS, "mt-3")}
           >
             {t(
               plans.isFetching
                 ? "subscriptionCheckout.checking"
                 : "subscriptionCheckout.recheck",
             )}
-          </button>
+          </Button>
         </div>
       )}
       {selectedMethod === "dodo" && (
-        <p className="mt-4 text-sm leading-6 text-white/70">
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
           {t("subscriptionCheckout.dodoDetails")}
         </p>
       )}
-      <p className="mt-5 text-sm leading-6 text-white/60">
-        {t("subscriptionCheckout.cancelPolicy")}
-      </p>
-      <div className="mt-5 flex items-start gap-3 text-sm leading-6">
-        <input
-          id="subscription-renewal-consent"
-          type="checkbox"
-          aria-label={`${t("subscriptions.consent")} ${t("subscriptions.terms")}`}
-          checked={accepted}
-          disabled={create.isPending || attemptLocksMethod}
-          onChange={(event) =>
-            setConsent(event.target.checked ? fingerprint : null)
-          }
-          className="mt-1 accent-primary"
-        />
-        <span>
-          <label htmlFor="subscription-renewal-consent">
-            {t("subscriptions.consent")}{" "}
-          </label>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => setAgreementOpen(true)}
-            className="text-primary underline"
-          >
-            {t("subscriptions.terms")}
-          </button>
-          {plan.terms_agreement_version && (
-            <span className="ml-1 text-xs text-muted-foreground">
-              v{plan.terms_agreement_version}
-            </span>
-          )}
-        </span>
+      <div className="mt-5 space-y-3 rounded-md bg-foreground/5 p-3.5">
+        <div className="flex items-start gap-2.5 text-sm leading-6">
+          <input
+            id="subscription-renewal-consent"
+            type="checkbox"
+            aria-label={`${t("subscriptions.consent")} ${t("subscriptions.terms")}`}
+            checked={accepted}
+            disabled={create.isPending || attemptLocksMethod}
+            onChange={(event) => setConsent(event.target.checked ? fingerprint : null)}
+            className="mt-1 size-4 shrink-0 accent-primary"
+          />
+          <span>
+            <label htmlFor="subscription-renewal-consent">{t("subscriptions.consent")} </label>
+            <button type="button" aria-haspopup="dialog" onClick={() => setAgreementOpen(true)}
+              className="rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-primary">
+              {t("subscriptions.terms")}
+            </button>
+            {plan.terms_agreement_version && (
+              <span className="ml-1 text-xs text-muted-foreground">v{plan.terms_agreement_version}</span>
+            )}
+          </span>
+        </div>
+        <p className="text-sm leading-6 text-muted-foreground">{t("subscriptionCheckout.cancelPolicy")}</p>
       </div>
       {!plan.terms_agreement_id && (
         <p role="alert" className="mt-3 text-sm text-muted-foreground">
@@ -811,8 +704,7 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
           {t("subscriptions.loadError")}
         </p>
       )}
-      <button
-        type="button"
+      <Button
         disabled={redirecting || restoring || create.isPending || refresh.isPending ||
           (!resumeExisting && (!ready || !accepted))}
         onClick={() => {
@@ -821,7 +713,7 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
             ? void recoverAttempt()
             : void purchase(Boolean(createdId));
         }}
-        className="mt-8 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-55"
+        className={cn(CREDIT_PRIMARY_ACTION_CLASS, "mt-6 w-full")}
       >
         <LockKeyhole className="size-4" />
         {t(
@@ -833,11 +725,8 @@ export function SubscriptionCheckout({ draft }: { draft: SubscriptionDraft }) {
               ? "subscriptionCheckout.recover"
               : "subscriptionCheckout.confirm",
         )}
-      </button>
-      <p className="mt-5 flex items-center justify-center gap-2 text-xs text-white/40">
-        <ShieldCheck className="size-3.5" />
-        {t("checkout.footerSecurity")}
-      </p>
+      </Button>
+      <CheckoutSecurity />
       {agreementOpen && (
         <SubscriptionAgreementDialog
           agreementId={plan.terms_agreement_id}
