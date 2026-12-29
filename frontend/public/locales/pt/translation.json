@@ -5187,6 +5187,7 @@
     "assetLibrary": {
       "personal": "Os meus recursos",
       "org": "Recursos da organização",
+      "personalCopyHint": "Este projeto não pode usar diretamente os recursos da organização. Transfira o ficheiro e carregue-o em «Os meus recursos».",
       "otherCanvases": "Outras telas",
       "save": "Adicionar à biblioteca",
       "saved": "Adicionado à biblioteca",

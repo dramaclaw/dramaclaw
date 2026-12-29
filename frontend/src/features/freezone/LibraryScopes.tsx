@@ -3,7 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { fetchCatalog, type AssetDestination } from '@/api/library';
+import { canImportFromCatalog, fetchCatalog, type AssetDestination } from '@/api/library';
 import { queryKeys } from '@/lib/query-keys';
 import { CANVAS_ASSET_DRAG_MIME } from '../canvas/domain/assetDrag';
 import { AssetLibraryItemMedia } from '../canvas/ui/AssetLibraryItemMedia';
@@ -48,6 +48,7 @@ export function LibrarySidebar({ project }: { project: string }) {
     queryFn: () => fetchCatalog(project, { scope, page, size: 20, ...(category && { category }) }),
     enabled: !other,
   });
+  const canImport = canImportFromCatalog(query.data);
   const items = query.isError ? [] : normalizeLibraryList(query.data?.items);
   return <>
     <LibraryScopes value={other ? 'otherCanvases' : scope} organization={scope === 'org' || query.data?.organization}
@@ -63,12 +64,16 @@ export function LibrarySidebar({ project }: { project: string }) {
             className="rounded px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
             onClick={() => { setCategory(tag.key); setPage(1); }}>{t(tag.labelKey)}</button>)}
       </div>
+      {scope === 'org' && query.data?.editable && !canImport && (
+        <p className="px-3 pb-2 text-xs text-muted-foreground">{t('canvas.assetLibrary.personalCopyHint')}</p>
+      )}
       <div className="ui-scrollbar min-h-0 flex-1 overflow-y-auto px-2" onScroll={() => setPreview(null)}>
         {!items.length && <p className="p-3 text-center text-xs text-muted-foreground">{query.isError
           ? t('freezone.assetBrowser.loadFailed', { detail: query.error.message })
           : t(query.isPending ? 'freezone.assetBrowser.loading' : 'canvas.assetLibrary.emptyAllTitle')}</p>}
-        {items.map(item => <div key={item.url} draggable={query.data?.editable}
+        {items.map(item => <div key={item.url} draggable={canImport}
           onDragStart={event => {
+            if (!canImport) return event.preventDefault();
             setPreview(null);
             event.dataTransfer.effectAllowed = 'copy';
             event.dataTransfer.setData(CANVAS_ASSET_DRAG_MIME, JSON.stringify({
@@ -81,7 +86,7 @@ export function LibrarySidebar({ project }: { project: string }) {
               placement: 'side', [item.media + 'Url']: resolveImageDisplayUrl(item.url) });
           }}
           onMouseLeave={() => setPreview(null)}
-          className="flex cursor-grab items-center gap-2 rounded-lg p-1.5 hover:bg-accent">
+          className={`flex items-center gap-2 rounded-lg p-1.5 hover:bg-accent ${canImport ? 'cursor-grab' : ''}`}>
           <div className="size-14 shrink-0 overflow-hidden rounded-md bg-muted/30"><AssetLibraryItemMedia entry={item} /></div>
           <div className="min-w-0 text-xs"><div className="truncate" title={item.name}>{item.name}</div>
             <div className="mt-1 text-muted-foreground">{t(`canvas.assetLibrary.category.${item.category}`)} · {t(`canvas.assetLibrary.media.${item.media}`)}</div>

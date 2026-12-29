@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -514,6 +515,55 @@ async def test_same_project_snapshot_is_opt_in_and_restricted_to_local_media(
             user=USER,
         )
     assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("change", ["replace_while_queued", "rewrite_during_copy"])
+async def test_snapshot_rejects_changed_source_and_removes_partial_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.setattr(oss_client, "get_bucket", lambda: None)
+    ctx = _ctx(tmp_path, "proj", owner="bob", name="film", role="editor")
+    _patch_projects(monkeypatch, {"proj": ctx})
+
+    async def get_project(_project):
+        return SimpleNamespace(status="active")
+
+    monkeypatch.setattr(
+        freezone_routes, "get_project_registry", lambda: SimpleNamespace(get_project=get_project)
+    )
+    url = _source_asset(ctx, "scenes/one.png", b"v1")
+    source = ctx.output_dir / "scenes/one.png"
+    mtime = source.stat().st_mtime_ns
+    versioned = f"{url}?v={mtime}"
+    if change == "replace_while_queued":
+        def replace_after_validation(target_dir, name):
+            target = asset_copy.allocate_target_path(target_dir, name)
+            replacement = source.with_suffix(".new")
+            replacement.write_bytes(b"v2")
+            os.utime(replacement, ns=(mtime, mtime))
+            replacement.replace(source)
+            return target
+
+        monkeypatch.setattr(freezone_routes, "allocate_target_path", replace_after_validation)
+    else:
+        copy = asset_copy.shutil.copyfileobj
+
+        def rewrite_after_open(src, dst):
+            source.write_bytes(b"v2")
+            os.utime(source, ns=(mtime, mtime + 1_000_000_000))
+            copy(src, dst)
+
+        monkeypatch.setattr(asset_copy.shutil, "copyfileobj", rewrite_after_open)
+
+    result = await freezone_routes.freezone_copy_assets_from_project(
+        project="proj",
+        body=FreezoneAssetCopyRequest(sources=[versioned], freeze_same_project=True),
+        user=USER,
+    )
+
+    assert result["data"]["mapping"] == {}
+    assert result["data"]["failed"] == [{"source": versioned, "reason": "unavailable"}]
+    assert not list((ctx.output_dir / "freezone/_uploads").iterdir())
 
 
 async def test_copy_route_reports_per_source_failures_without_failing_the_batch(

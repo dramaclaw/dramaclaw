@@ -16,10 +16,15 @@ export interface Catalog {
   mine: string[];
   admin?: boolean;
   can_manage?: boolean;
+  can_import?: boolean;
   total?: number;
   counts?: Record<string,number>;
   folders?: {id:string; name:string}[];
   permissions?: Record<string,{mine:boolean;can_manage:boolean;can_publish:boolean}>;
+}
+
+export function canImportFromCatalog(catalog?: Catalog | null): boolean {
+  return catalog?.can_import ?? (catalog?.editable === true);
 }
 
 const root = (project: string) => `projects/${encodeURIComponent(project)}/library`;

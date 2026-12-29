@@ -5187,6 +5187,7 @@
     "assetLibrary": {
       "personal": "내 에셋",
       "org": "조직 에셋",
+      "personalCopyHint": "이 프로젝트에서는 조직 에셋을 바로 사용할 수 없습니다. 파일을 다운로드한 후 내 에셋에 업로드하세요.",
       "otherCanvases": "다른 캔버스",
       "save": "라이브러리에 추가",
       "saved": "라이브러리에 추가됨",

@@ -30,7 +30,7 @@ import { readUrl } from '@/lib/url-params';
 import { libraryOssEnabled } from '@/lib/runtime-config';
 import { ApiError, BackendStatusError } from '@/features/canvas/domain/backendErrors';
 import {
-  fetchCatalog, orgFolder, forProject, publishAsset, removeLibraryAsset, updateLibraryAsset, uploadLibraryAsset,
+  canImportFromCatalog, fetchCatalog, orgFolder, forProject, publishAsset, removeLibraryAsset, updateLibraryAsset, uploadLibraryAsset,
   type AssetDestination, type Catalog, type LibraryScope,
 } from '@/api/library';
 
@@ -920,8 +920,11 @@ export function AssetLibraryModal({
       label: t(category.labelKey),
     })),
   ];
+  const canImportEntry = (entry: LibraryItem) =>
+    (entry.raw.scope !== 'org' && entry.raw.scope !== 'personal') || canImportFromCatalog(catalog);
+  const needsPersonalCopy = scope === 'org' && catalog?.editable && !canImportFromCatalog(catalog);
   const voiceAction = (entry: LibraryItem) => {
-    if (!onSelectVoiceAsset || entry.media !== 'audio') return null;
+    if (!onSelectVoiceAsset || entry.media !== 'audio' || !canImportEntry(entry)) return null;
     const { id, name } = entry;
     // Shared preview URLs may omit the extension.
     const extension = entry.url.split(/[?#]/)[0]?.match(/\.([^./]+)$/)?.[1]
@@ -1099,7 +1102,12 @@ export function AssetLibraryModal({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h3 className="truncate font-heading text-sm font-medium">{activeScopeLabel}</h3>
-                    {(!accountLibrary || scope === 'org') && <p className="mt-1.5 text-xs text-muted-foreground">{t(scope === 'org' ? 'canvas.assetLibrary.shared.notice' : 'canvas.assetLibrary.subtitle')}</p>}
+                    {(!accountLibrary || scope === 'org') && (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        {t(needsPersonalCopy ? 'canvas.assetLibrary.personalCopyHint'
+                          : scope === 'org' ? 'canvas.assetLibrary.shared.notice' : 'canvas.assetLibrary.subtitle')}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {!accountLibrary && scope !== 'org' && (
@@ -1329,8 +1337,9 @@ export function AssetLibraryModal({
                     const selected = pickMode
                       ? isSelected(key)
                       : Boolean(bulkEligible && entry.id && bulkIds.includes(entry.id));
+                    const blocked = pickMode && !canImportEntry(entry);
                     const disabledPick =
-                      pickMode && !selected && selectedCountOf(entry.media) >= maxSelectable;
+                      pickMode && !selected && (blocked || selectedCountOf(entry.media) >= maxSelectable);
                     const openDetails = () => setPreviewEntry(entry);
                     const activateCard = () => {
                       if (pickMode) {
@@ -1373,6 +1382,7 @@ export function AssetLibraryModal({
                                       ? 'canvas.assetLibrary.deselect'
                                       : 'canvas.assetLibrary.markForDelete',
                                   )
+                                : blocked ? undefined
                                 : disabledPick
                                   ? t('canvas.assetLibrary.maxSelectable', {
                                       count: maxSelectable,
@@ -1546,7 +1556,7 @@ export function AssetLibraryModal({
           onRename={(accountLibrary || previewEntry.raw.scope === 'org') && canManage(previewEntry)
             ? () => { setRenameEntry(previewEntry); setPreviewEntry(null); } : undefined}
           onShare={!accountLibrary && catalog?.organization && previewEntry.id && (previewEntry.raw.scope === 'org'
-            ? catalog.editable : previewEntry.raw.can_publish === true) ? async () => {
+            ? canImportEntry(previewEntry) : previewEntry.raw.can_publish === true) ? async () => {
             if (!project || !previewEntry.id) return;
             const shared = previewEntry.raw.scope === 'org';
             if (!shared && !await confirmDialog({
@@ -1569,7 +1579,7 @@ export function AssetLibraryModal({
           onClose={() => setPreviewEntry(null)}
           onDownload={() => void handleDownloadEntry(previewEntry)}
           onSend={
-            onSendItemToCanvas
+            onSendItemToCanvas && canImportEntry(previewEntry)
               ? async () => {
                   if (!project) return;
                   try {

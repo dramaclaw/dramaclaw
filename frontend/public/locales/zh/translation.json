@@ -5187,6 +5187,7 @@
     "assetLibrary": {
       "personal": "我的资产",
       "org": "组织资产",
+      "personalCopyHint": "此项目不能直接使用组织资产。请先下载，再上传到「我的资产」。",
       "otherCanvases": "其他画布",
       "save": "添加到资产库",
       "saved": "已添加到资产库",

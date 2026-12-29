@@ -214,6 +214,51 @@ describe("AssetLibraryModal 类目与文件夹", () => {
     }
   });
 
+  it.each([false, true])("组织资产可预览下载，发送和选材服从 can_import %s", async canImport => {
+    const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
+    const attach = vi.spyOn(libraryApi, "forProject").mockImplementation(async (_, item) => item);
+    fetchCatalog.mockImplementation(async (_, { scope }) => ({
+      organization: true, editable: true, total: 1, mine: [], can_import: scope === "personal" || canImport,
+      items: [{ id: scope + ":a", name: scope === "org" ? "组织图" : "个人图", scope, image_urls: ["/a.png"] }],
+    }));
+    try {
+      const onSendItemToCanvas = vi.fn();
+      const manage = renderModal({ onSendItemToCanvas });
+      fireEvent.click(await screen.findByRole("button", { name: "组织资产" }));
+      fireEvent.click(await screen.findByAltText("组织图"));
+      const details = within(screen.getByRole("dialog", { name: "资产详情" }));
+      expect(details.getByRole("button", { name: "下载" })).toBeEnabled();
+      const send = details.queryByRole("button", { name: "发送到画布" });
+      expect(Boolean(send)).toBe(canImport);
+      if (send) {
+        fireEvent.click(send);
+        await waitFor(() => expect(onSendItemToCanvas).toHaveBeenCalledOnce());
+      }
+      manage.unmount();
+      const onConfirm = vi.fn();
+      renderModal({ mode: "pick", onConfirm });
+      fireEvent.click(await screen.findByRole("button", { name: "组织资产" }));
+      fireEvent.click(await screen.findByAltText("组织图"));
+      const confirm = screen.getByRole("button", { name: "确定" });
+      if (!canImport) {
+        expect(confirm).toBeDisabled();
+        expect(attach).not.toHaveBeenCalled();
+        expect(screen.getByText(/请先下载.*我的资产/)).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "我的资产" }));
+        fireEvent.click(await screen.findByAltText("个人图"));
+      }
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([
+        expect.objectContaining({ name: canImport ? "组织图" : "个人图" }),
+      ]));
+    } finally {
+      attach.mockRestore();
+      enabled.mockRestore();
+      fetchCatalog.mockReset().mockResolvedValue(null);
+    }
+  });
+
   it.each([true, false])("个人库默认打开，组织上传者只有获授权时能改删 %s", async granted => {
     const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
     fetchCatalog.mockImplementation(async (_project, { scope }) => {

@@ -202,6 +202,7 @@ from novelvideo.freezone.asset_copy import (
     AssetCopyError,
     allocate_target_path,
     copy_project_file,
+    copy_project_snapshot,
     parse_project_asset_url,
     resolve_source_file,
 )
@@ -6497,6 +6498,7 @@ async def freezone_copy_assets_from_project(
 
     # 第一遍：解析 + 授权 + 定位源文件，同一个源文件只排一次拷贝。
     jobs: dict[Path, tuple[Path, list[str]]] = {}
+    snapshots: dict[Path, os.stat_result] = {}
     for raw_url in dict.fromkeys(body.sources):
         parsed = parse_project_asset_url(raw_url)
         if parsed is None:
@@ -6530,12 +6532,13 @@ async def freezone_copy_assets_from_project(
             if body.freeze_same_project:
                 if source_path != Path(source.output_dir).resolve() / rel:
                     raise AssetCopyError("invalid_source")
+                expected = snapshots.setdefault(source_path, source_path.stat())
                 # 主线文件的 v 为纳秒 mtime。源已替换时不能把新版当成原图保存。
                 version = parse_qs(urlsplit(raw_url).query).get("v", [""])[0]
                 if (
                     version.isdigit()
                     and len(version) >= 18
-                    and version != str(source_path.stat().st_mtime_ns)
+                    and version != str(expected.st_mtime_ns)
                 ):
                     raise AssetCopyError("unavailable")
             job = jobs.get(source_path)
@@ -6556,11 +6559,16 @@ async def freezone_copy_assets_from_project(
     # 第二遍：有限并发地拷，失败的把半成品清掉。
     semaphore = asyncio.Semaphore(_ASSET_COPY_CONCURRENCY)
 
-    async def _copy_one(source_path: Path, target: Path) -> str | None:
+    async def _copy_one(source_path: Path, target: Path) -> str | AssetCopyError:
         async with semaphore:
             try:
-                method = await asyncio.to_thread(copy_project_file, source_path, target)
-            except OSError as exc:
+                if body.freeze_same_project:
+                    method = await asyncio.to_thread(
+                        copy_project_snapshot, source_path, target, snapshots[source_path]
+                    )
+                else:
+                    method = await asyncio.to_thread(copy_project_file, source_path, target)
+            except (AssetCopyError, OSError) as exc:
                 logger.warning(
                     "cross-project asset copy failed %s -> %s: %s", source_path, target, exc
                 )
@@ -6568,7 +6576,7 @@ async def freezone_copy_assets_from_project(
                     target.unlink(missing_ok=True)
                 except OSError:
                     pass
-                return None
+                return exc if isinstance(exc, AssetCopyError) else AssetCopyError("copy_failed")
         logger.info(
             "cross-project asset copied via %s: %s -> %s/%s",
             method,
@@ -6584,8 +6592,8 @@ async def freezone_copy_assets_from_project(
     )
     for (_target, urls), new_url in zip(jobs.values(), results):
         for raw_url in urls:
-            if new_url is None:
-                failed.append({"source": raw_url, "reason": "copy_failed"})
+            if isinstance(new_url, AssetCopyError):
+                failed.append({"source": raw_url, "reason": new_url.reason})
             else:
                 mapping[raw_url] = new_url
 

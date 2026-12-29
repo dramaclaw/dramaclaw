@@ -5073,6 +5073,7 @@
     "assetLibrary": {
       "personal": "Tài sản của tôi",
       "org": "Tài sản tổ chức",
+      "personalCopyHint": "Dự án này không thể dùng trực tiếp tài sản tổ chức. Hãy tải tệp xuống rồi tải lên Tài sản của tôi.",
       "otherCanvases": "Canvas khác",
       "save": "Thêm vào thư viện",
       "saved": "Đã thêm vào thư viện",
