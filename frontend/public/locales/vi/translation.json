@@ -1,4 +1,8 @@
 {
+  "otherCanvas": {
+    "empty": "Dự án này không có canvas nào khác.",
+    "unavailable": "Nút đã thay đổi hoặc không khả dụng. Hãy tải lại và thử lại."
+  },
   "audioTasks": {
     "estimatedCredits": "Ước tính {{cost}} điểm",
     "translatedSubtitles": "Phụ đề bản dịch",
@@ -5067,6 +5071,18 @@
       "paste": "Dán"
     },
     "assetLibrary": {
+      "personal": "Tài sản của tôi",
+      "org": "Tài sản tổ chức",
+      "otherCanvases": "Canvas khác",
+      "save": "Thêm vào thư viện",
+      "saved": "Đã thêm vào thư viện",
+      "formats": "Mọi định dạng",
+      "clearFilters": "Xóa bộ lọc",
+      "duplicate": "Tệp đã tồn tại. Tải lên bản sao khác?",
+      "nameTaken": "Tên đã tồn tại. Hãy chọn tên khác.",
+      "emptyFile": "Tệp trống hoặc bị hỏng.",
+      "tooLarge": "Giới hạn 200 MiB mỗi tệp.",
+      "unsupported": "Chỉ hỗ trợ JPG, PNG, WebP, MP4, MOV, MP3 và WAV.",
       "shared": {
         "uploadOrg": "Tải lên tổ chức",
         "uploadProject": "Tải lên dự án",

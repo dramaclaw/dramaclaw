@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // Copyright (c) 2026 ClaymoreLab
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as library from '@/api/library';
 import { AssetLibraryUploadDialog } from '@/features/canvas/ui/AssetLibraryUploadDialog';
+import { SaveLibraryAsset } from '@/features/canvas/ui/SaveLibraryAsset';
 import { ASSET_CATEGORIES } from '@/features/canvas/ui/assetLibraryItems';
+import * as runtime from '@/lib/runtime-config';
+import * as params from '@/lib/url-params';
 
 const FOLDERS = [
   {
@@ -40,6 +45,8 @@ function renderDialog(onSubmit = vi.fn(), organization = false) {
 }
 
 describe('AssetLibraryUploadDialog', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
@@ -49,6 +56,45 @@ describe('AssetLibraryUploadDialog', () => {
       configurable: true,
       value: vi.fn(),
     });
+  });
+
+  it('节点保存只提交当前素材，失败后可改名重试', async () => {
+    vi.spyOn(runtime, 'libraryOssEnabled').mockReturnValue(true);
+    vi.spyOn(params, 'readUrl').mockReturnValue({ project: 'demo', canvas: 'one', compose: null });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('image', { headers: { 'Content-Type': 'image/png' } }));
+    vi.spyOn(library, 'fetchCatalog').mockResolvedValue({ organization: true, editable: true, items: [], mine: [] });
+    const upload = vi.spyOn(library, 'uploadLibraryAsset').mockRejectedValueOnce(new Error('重名')).mockResolvedValue(true);
+    render(<QueryClientProvider client={new QueryClient()}>
+      <SaveLibraryAsset toolbar url="/node.png" label="夜景" />
+    </QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '添加到资产库' }));
+    const preview = await screen.findByTitle('node.png');
+    expect(screen.queryByLabelText('选择本地文件')).toBeNull();
+    expect(screen.queryByText('继续添加')).toBeNull();
+    expect(screen.queryByLabelText('移除 node.png')).toBeNull();
+    fireEvent.drop(preview, { dataTransfer: { files: [new File(['x'], 'new.png', { type: 'image/png' })] } });
+    expect(screen.queryByTitle('new.png')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'org' } });
+    const submit = screen.getByRole('button', { name: '上传 1 项' });
+    fireEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('重名');
+    fireEvent.change(screen.getByLabelText('资产名称'), { target: { value: '夜景2' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.queryByTitle('node.png')).toBeNull());
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenLastCalledWith('demo', upload.mock.calls[0][1], '夜景2', 'other', 'other', 'org');
+  });
+
+  it('资产管理页仍可追加文件并批量上传', () => {
+    const submit = vi.fn();
+    render(<AssetLibraryUploadDialog open destination="personal" folders={[]}
+      categories={CATEGORIES} onSubmit={submit} onClose={vi.fn()} />);
+    const files = ['a.png', 'b.png'].map(name => new File(['x'], name, { type: 'image/png' }));
+    fireEvent.change(screen.getByLabelText('选择本地文件'), { target: { files: [files[0]] } });
+    expect(screen.getByText('继续添加')).toBeInTheDocument();
+    fireEvent.drop(screen.getByTitle('a.png'), { dataTransfer: { files: [files[1]] } });
+    fireEvent.click(screen.getByRole('button', { name: '上传 2 项' }));
+    expect(submit.mock.calls[0][0]).toMatchObject(files.map(file => ({ file })));
   });
 
   it('默认不向组织发布，主动勾选共享后无需项目文件夹', () => {

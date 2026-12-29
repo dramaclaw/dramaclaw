@@ -139,6 +139,10 @@ import { openPresetProjectionInMyCanvas } from "@/features/freezone/openPresetPr
 import { analyzeVideoStory } from "@/features/canvas/application/videoAnalyzeStory";
 import { separateVideoAudio } from "@/features/canvas/application/videoSeparateAudio";
 import { openHtmlArtifact, readHtmlArtifact, exportHtmlArtifact } from "@/features/html-artifacts/api";
+import { resolveNodePrimaryAsset } from "@/features/canvas/domain/canvasAssets";
+import { resolveMediaUrl } from "@/lib/media-url";
+import { SaveLibraryAsset } from "./SaveLibraryAsset";
+import { libraryOssEnabled } from "@/lib/runtime-config";
 import { readUrl } from "@/lib/url-params";
 import { DEPTH_MAX_DURATION_SEC } from "@/features/canvas/application/depthCapture/depthMath";
 import {
@@ -644,10 +648,11 @@ export const NodeActionToolbar = memo(
     }, [node]);
     // commit 按钮现在覆盖所有媒体节点(图像/视频/音频/3GS)——只要能从节点推断出
     // 可提交的媒体 url 就显示。具体提交目标在 CommitDialog 里按 mediaType 处理。
-    const canCommitNode = useMemo(
-      () => Boolean(deriveNodeDropInfo(node)?.sourceUrl),
-      [node],
-    );
+    const media = useMemo(() => deriveNodeDropInfo(node), [node]);
+    const canCommitNode = Boolean(media?.sourceUrl);
+    // 合成视频的成片和封面是两个地址，保存时取节点原件。
+    const asset = libraryOssEnabled() ? resolveNodePrimaryAsset(node) : null;
+    const saveUrl = asset && asset.kind !== "model" ? resolveMediaUrl(asset.url) : null;
     const protectedProjectionKey =
       isProtectedProjectionGroupNode(node) &&
       typeof node.data.projection_key === "string" &&
@@ -1640,7 +1645,7 @@ export const NodeActionToolbar = memo(
         isAdjustableGroup ||
         (node.type === CANVAS_NODE_TYPES.htmlArtifact && Boolean(node.data.artifactId)) ||
         protectedProjectionKey ||
-        canCommitNode,
+        canCommitNode || saveUrl,
     );
     if (!hasToolbarActions) return null;
 
@@ -1657,7 +1662,7 @@ export const NodeActionToolbar = memo(
           <ZoomScaledToolbar origin="bottom center" mode="counter" counterMax={1}>
           {/* 节点激活时，顶部菜单从节点上沿淡入+轻微上滑浮现（而非生硬地直接出现），
               与下方操作区的入场动画呼应。motion-reduce 下退化为无动画。 */}
-          <UiPanel className={`flex animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 items-center gap-1.5 px-2 py-1.5 text-sm duration-200 ease-out motion-reduce:animate-none [&_svg]:h-4 [&_svg]:w-4 ${NODE_FLOATING_TOOLBAR_SURFACE_CLASS}`}>
+          <UiPanel className={`flex animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 items-center gap-1.5 px-2 py-1.5 text-sm duration-200 ease-out motion-reduce:animate-none [&_svg]:h-4 [&_svg]:w-4 ${saveUrl ? "max-xl:gap-0 max-xl:[&_button.ui-field]:gap-1 max-xl:[&_button.ui-field]:px-1" : ""} ${NODE_FLOATING_TOOLBAR_SURFACE_CLASS}`}>
             {/* Mainline lock indicator — shown as a leading pill when the
                 node is preset-managed (or canvas-level fallback applies).
                 The chips below remain visible for spawn-style edits; the
@@ -2980,6 +2985,15 @@ export const NodeActionToolbar = memo(
                 <Send className="h-3.5 w-3.5" />
                 {t("freezone.commit.submit")}
               </UiChipButton>
+            )}
+            {saveUrl && (
+              <SaveLibraryAsset
+                toolbar
+                url={saveUrl}
+                label={media?.label || (typeof node.data.displayName === "string" && node.data.displayName)
+                  || (typeof node.data.sourceFileName === "string" && node.data.sourceFileName)
+                  || t("canvas.assetDrop.fallbackNodeLabel")}
+              />
             )}
           </UiPanel>
           </ZoomScaledToolbar>

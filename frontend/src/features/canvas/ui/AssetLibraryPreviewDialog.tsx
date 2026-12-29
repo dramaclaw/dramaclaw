@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { resolveImageDisplayUrl } from '@/features/canvas/application/imageData';
-import { SOURCE_LABEL_KEYS, type LibraryItem } from './assetLibraryItems';
+import { SOURCE_LABEL_KEYS, LIBRARY_TAGS, type AssetCategory, type LibraryItem } from './assetLibraryItems';
 
 interface AssetLibraryPreviewDialogProps {
   entry: LibraryItem;
@@ -14,6 +14,7 @@ interface AssetLibraryPreviewDialogProps {
   onDownload: () => void;
   extraAction?: React.ReactNode;
   onSend?: () => void;
+  onCategory?: (category: AssetCategory) => void;
   onRename?: () => void;
   onShare?: () => void;
   onDelete?: () => void;
@@ -27,7 +28,7 @@ export function AssetLibraryPreviewDialog({
   extraAction,
   onSend,
   onDelete,
-  onRename,
+  onRename, onCategory,
   onShare,
 }: AssetLibraryPreviewDialogProps) {
   const { t } = useTranslation();
@@ -49,7 +50,7 @@ export function AssetLibraryPreviewDialog({
       >
         <header className="flex items-center gap-3 border-b border-[var(--ui-border-soft)] px-5 py-4">
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-sm font-semibold text-foreground">
+            <h3 className="break-words text-sm font-semibold text-foreground">
               {entry.name || t('canvas.assetLibrary.unnamed')}
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -106,6 +107,13 @@ export function AssetLibraryPreviewDialog({
             <Button size="sm" variant="outline" onClick={onShare}>
               {t(entry.raw.scope === 'org' ? 'canvas.assetLibrary.shared.import' : 'canvas.assetLibrary.shared.publish')}
             </Button>
+          )}
+          {onCategory && (
+            <select className="rounded-md border border-border bg-background p-1.5 text-xs"
+              aria-label={t('canvas.assetLibrary.upload.tag')} value={entry.category}
+              onChange={event => onCategory(event.target.value as AssetCategory)}>
+              {LIBRARY_TAGS.map(tag => <option key={tag.key} value={tag.key}>{t(tag.labelKey)}</option>)}
+            </select>
           )}
           {onRename && (
             <Button size="sm" variant="ghost" onClick={onRename}>{t('canvas.assetLibrary.rename')}</Button>

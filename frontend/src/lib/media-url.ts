@@ -91,7 +91,7 @@ export function withMediaVariant(url: string, variant: MediaVariant): string {
   const projectImage = (pathname.startsWith("/static/projects/") ||
     /^\/api\/v1\/projects\/[^/]+\/media\//.test(pathname)) && THUMBNAILABLE_EXTENSION_RE.test(pathname);
   // Organization media references are indexed files without extensions.
-  const libraryFile = /^\/api\/v1\/projects\/[^/]+\/library\/org\/[^/]+\/files\/\d+$/.test(pathname);
+  const libraryFile = /^\/api\/v1\/projects\/[^/]+\/library\/(?:org|personal)\/[^/]+\/files\/\d+$/.test(pathname);
   if (!projectImage && !libraryFile) return url;
   const params = new URLSearchParams(query);
   params.set(MEDIA_VARIANT_PARAM, variant);

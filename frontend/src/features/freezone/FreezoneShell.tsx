@@ -83,6 +83,7 @@ import { CreateIdentityDialog } from "@/pipeline-import/CreateIdentityDialog";
 import { CompareDialog } from "@/pipeline-import/CompareDialog";
 import { MaskEditor } from "@/pipeline-import/MaskEditor";
 import { AssetLibraryPanel } from "./AssetLibraryPanel";
+import { OtherCanvasContext } from "./otherCanvas";
 import { CanvasDebugPanel } from "./CanvasDebugPanel";
 import type { PushResult, PushTarget, PushTargetKind } from "@/api/push";
 import { coerceSlotTarget } from "@/features/canvas/domain/mainlineNodeTypes";
@@ -970,6 +971,15 @@ export function FreezoneShell({
     }
   }, [projectId, queryClient]);
   const sync = useCanvasSync(projectId, canvasId);
+  const pendingLocation = useRef<{ project: string; canvas: string; node: string } | null>(null);
+  const otherCanvas = useMemo(() => active ? {
+    current: canvasId,
+    collapsed: assetPanelCollapsed,
+    locate(canvas: string, node: string) {
+      pendingLocation.current = { project: projectId, canvas, node };
+      writeUrl({ canvas, compose: null });
+    },
+  } : null, [active, assetPanelCollapsed, canvasId, projectId]);
   useCanvasTextEditTracking();
   // fmv marker：画布 metadata 里出现待确认大纲时才挂方案卡（阶段B）。
   const pendingOutline = useMemo(
@@ -1141,8 +1151,17 @@ export function FreezoneShell({
     ) {
       lastRenderedCanvasKey = canvasKey(projectId, canvasId);
       setRenderedCanvasKey(lastRenderedCanvasKey);
+      const target = pendingLocation.current;
+      pendingLocation.current = null;
+      if (target?.canvas === canvasId && target.project === projectId) {
+        if (useCanvasStore.getState().nodes.some((node) => node.id === target.node)) {
+          handleLocateNode(target.node);
+        } else {
+          setToast(t("otherCanvas.unavailable"));
+        }
+      }
     }
-  }, [canvasId, projectId, sync.hydratedCanvasId, sync.hydratedProject, sync.status]);
+  }, [canvasId, handleLocateNode, projectId, sync.hydratedCanvasId, sync.hydratedProject, sync.status, t]);
 
   const projectionKeys = useMemo(
     () => projectionKeysFromMetadata(sync.metadata),
@@ -1921,6 +1940,7 @@ export function FreezoneShell({
     shouldKeepCanvasOverlaysMounted(sync.status, sync.hydratedCanvasId, canvasId);
 
   return (
+    <OtherCanvasContext.Provider value={otherCanvas}>
     <div ref={boardWorkspaceRef} className="relative w-full h-full flex flex-col overflow-hidden">
       <div className="relative flex flex-1 min-h-0">
         <main className="relative h-full min-w-0 flex-1">
@@ -2129,6 +2149,7 @@ export function FreezoneShell({
       )}
       {toast && <Toast text={toast} onClose={() => setToast(null)} />}
     </div>
+    </OtherCanvasContext.Provider>
   );
 }
 

@@ -2436,10 +2436,11 @@ export interface FreezoneAssetCopyResult {
 export async function copyFreezoneAssets(
   project: string,
   sources: string[],
+  freezeSameProject = false,
 ): Promise<FreezoneAssetCopyResult> {
   return apiCall<FreezoneAssetCopyResult>(
     `projects/${encodeURIComponent(project)}/freezone/assets/copy`,
-    { method: "POST", json: { sources }, timeout: false },
+    { method: "POST", json: freezeSameProject ? { sources, freeze_same_project: true } : { sources }, timeout: false },
   );
 }
 

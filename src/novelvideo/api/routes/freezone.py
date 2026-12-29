@@ -24,7 +24,7 @@ from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Awaitable, Callable, Literal, Optional
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from fastapi import (
     APIRouter,
@@ -6461,12 +6461,18 @@ async def freezone_copy_assets_from_project(
     前端只报「这些 URL 要拷到当前项目」，字节不再经过浏览器：OSS 可用时在服务端
     CopyObject，否则文件系统拷贝。目标项目要 editor，每个源项目要 viewer；单条失败
     只记进 `failed`（reason 为 invalid_source / not_found / forbidden / unavailable /
-    copy_failed），不影响同批其它文件。本来就属于目标项目的 URL 原样跳过。
+    copy_failed），不影响同批其它文件。默认跳过同项目 URL，快照模式只收本项目媒体。
     """
     ctx, _username, _project_name, project_dir, _output_dir = await _resolve_freezone_project(
         project, user
     )
     target_dir = uploads_dir(project_dir)
+    if body.freeze_same_project:
+        record = await get_project_registry().get_project(ctx.project_id)
+        if record is None or record.status != "active":
+            raise HTTPException(status_code=404, detail="Project not found")
+        if target_dir.resolve() != project_dir.resolve() / "freezone" / "_uploads":
+            raise HTTPException(status_code=403, detail="Invalid snapshot destination")
     target_dir.mkdir(parents=True, exist_ok=True)
 
     mapping: dict[str, str] = {}
@@ -6497,7 +6503,16 @@ async def freezone_copy_assets_from_project(
             failed.append({"source": raw_url, "reason": "invalid_source"})
             continue
         source_project_id, rel = parsed
-        if source_project_id == ctx.project_id:
+        if body.freeze_same_project:
+            if (
+                source_project_id != ctx.project_id
+                or Path(rel).is_absolute()
+                or Path(rel).suffix.lower()
+                not in upload_tickets.ALLOWED_SUFFIXES | {".sog", ".ply"}
+            ):
+                failed.append({"source": raw_url, "reason": "invalid_source"})
+                continue
+        elif source_project_id == ctx.project_id:
             continue
         source = await _source_project(source_project_id)
         if isinstance(source, str):
@@ -6512,6 +6527,17 @@ async def freezone_copy_assets_from_project(
                 mapping[raw_url] = reference
                 continue
             source_path = resolve_source_file(Path(source.output_dir), rel)
+            if body.freeze_same_project:
+                if source_path != Path(source.output_dir).resolve() / rel:
+                    raise AssetCopyError("invalid_source")
+                # 主线文件的 v 为纳秒 mtime。源已替换时不能把新版当成原图保存。
+                version = parse_qs(urlsplit(raw_url).query).get("v", [""])[0]
+                if (
+                    version.isdigit()
+                    and len(version) >= 18
+                    and version != str(source_path.stat().st_mtime_ns)
+                ):
+                    raise AssetCopyError("unavailable")
             job = jobs.get(source_path)
             if job is None:
                 job = jobs[source_path] = (allocate_target_path(target_dir, source_path.name), [])

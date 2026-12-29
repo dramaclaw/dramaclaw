@@ -464,6 +464,58 @@ async def test_copy_route_copies_source_assets_into_the_target_uploads_dir(
     assert uploads[1].name.endswith("_clip.mp4")
 
 
+async def test_same_project_snapshot_is_opt_in_and_restricted_to_local_media(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oss_client, "get_bucket", lambda: None)
+    ctx = _ctx(tmp_path, "proj", owner="bob", name="film", role="editor")
+    _patch_projects(monkeypatch, {"proj": ctx})
+    record = SimpleNamespace(status="active")
+
+    async def get_project(_project):
+        return record
+
+    monkeypatch.setattr(
+        freezone_routes, "get_project_registry", lambda: SimpleNamespace(get_project=get_project)
+    )
+    image = _source_asset(ctx, "scenes/one.png", b"original")
+    outdated = f"{image}?v=1000000000000000000"
+    other = "/static/projects/other/scene.png"
+    metadata = _source_asset(ctx, "scenes/data.json", b"{}")
+    (ctx.output_dir / "alias.png").symlink_to(ctx.output_dir / "scenes/data.json")
+    alias = "/static/projects/proj/alias.png"
+    for freeze in (False, True):
+        result = await freezone_routes.freezone_copy_assets_from_project(
+            project="proj",
+            body=FreezoneAssetCopyRequest(
+                sources=[image, other, metadata, alias, outdated], freeze_same_project=freeze
+            ),
+            user=USER,
+        )
+        if not freeze:
+            assert result["data"]["mapping"] == {}
+            continue
+        assert {item["source"] for item in result["data"]["failed"]} == {
+            other,
+            metadata,
+            alias,
+            outdated,
+        }
+        snapshot = result["data"]["mapping"][image]
+        assert snapshot.startswith("/static/projects/proj/freezone/_uploads/")
+        _source_asset(ctx, "scenes/one.png", b"changed")
+        _, rel = asset_copy.parse_project_asset_url(snapshot)
+        assert (ctx.output_dir / rel).read_bytes() == b"original"
+    record.status = "deleted"
+    with pytest.raises(HTTPException) as exc:
+        await freezone_routes.freezone_copy_assets_from_project(
+            project="proj",
+            body=FreezoneAssetCopyRequest(sources=[image], freeze_same_project=True),
+            user=USER,
+        )
+    assert exc.value.status_code == 404
+
+
 async def test_copy_route_reports_per_source_failures_without_failing_the_batch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

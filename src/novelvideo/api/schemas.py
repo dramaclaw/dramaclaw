@@ -617,8 +617,9 @@ class FreezoneThreeDViewerScreenshotRequest(BaseModel):
 
 
 class FreezoneAssetCopyRequest(BaseModel):
-    """跨项目粘贴：把别的项目里的素材拷进当前项目。"""
+    """跨项目粘贴，或在同项目内为其他画布的可变素材保留快照。"""
 
+    freeze_same_project: bool = False
     sources: list[Annotated[str, Field(max_length=MAX_SOURCE_URL_LENGTH)]] = Field(
         min_length=1,
         max_length=MAX_SOURCES_PER_REQUEST,
