@@ -1,4 +1,8 @@
 {
+  "otherCanvas": {
+    "empty": "当前项目暂无其他画布",
+    "unavailable": "节点已变更或无法访问，请刷新后重试。"
+  },
   "audioTasks": {
     "estimatedCredits": "预计 {{cost}} 积分",
     "translatedSubtitles": "译文字幕",
@@ -5181,6 +5185,19 @@
       "paste": "粘贴"
     },
     "assetLibrary": {
+      "personal": "我的资产",
+      "org": "组织资产",
+      "personalCopyHint": "此项目不能直接使用组织资产。请先下载，再上传到「我的资产」。",
+      "otherCanvases": "其他画布",
+      "save": "添加到资产库",
+      "saved": "已添加到资产库",
+      "formats": "全部格式",
+      "clearFilters": "清除筛选",
+      "duplicate": "相同文件已存在，是否继续上传？",
+      "nameTaken": "名称已存在，请修改后重试。",
+      "emptyFile": "文件为空或已损坏，请重新选择。",
+      "tooLarge": "单个文件不能超过 200 MiB。",
+      "unsupported": "仅支持 JPG、PNG、WebP、MP4、MOV、MP3 和 WAV。",
       "shared": {
         "uploadOrg": "上传到组织",
         "uploadProject": "上传到当前项目",
@@ -5292,10 +5309,10 @@
         "submitCount": "上传 {{count}} 项"
       },
       "category": {
-        "other": "其它",
+        "other": "其他",
         "character": "人物",
         "scene": "场景",
-        "prop": "物品",
+        "prop": "道具",
         "style": "风格",
         "audio": "音效"
       },

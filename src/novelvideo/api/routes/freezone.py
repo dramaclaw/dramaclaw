@@ -24,7 +24,7 @@ from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Awaitable, Callable, Literal, Optional
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from fastapi import (
     APIRouter,
@@ -202,6 +202,7 @@ from novelvideo.freezone.asset_copy import (
     AssetCopyError,
     allocate_target_path,
     copy_project_file,
+    copy_project_snapshot,
     parse_project_asset_url,
     resolve_source_file,
 )
@@ -6461,12 +6462,18 @@ async def freezone_copy_assets_from_project(
     前端只报「这些 URL 要拷到当前项目」，字节不再经过浏览器：OSS 可用时在服务端
     CopyObject，否则文件系统拷贝。目标项目要 editor，每个源项目要 viewer；单条失败
     只记进 `failed`（reason 为 invalid_source / not_found / forbidden / unavailable /
-    copy_failed），不影响同批其它文件。本来就属于目标项目的 URL 原样跳过。
+    copy_failed），不影响同批其它文件。默认跳过同项目 URL，快照模式只收本项目媒体。
     """
     ctx, _username, _project_name, project_dir, _output_dir = await _resolve_freezone_project(
         project, user
     )
     target_dir = uploads_dir(project_dir)
+    if body.freeze_same_project:
+        record = await get_project_registry().get_project(ctx.project_id)
+        if record is None or record.status != "active":
+            raise HTTPException(status_code=404, detail="Project not found")
+        if target_dir.resolve() != project_dir.resolve() / "freezone" / "_uploads":
+            raise HTTPException(status_code=403, detail="Invalid snapshot destination")
     target_dir.mkdir(parents=True, exist_ok=True)
 
     mapping: dict[str, str] = {}
@@ -6491,13 +6498,23 @@ async def freezone_copy_assets_from_project(
 
     # 第一遍：解析 + 授权 + 定位源文件，同一个源文件只排一次拷贝。
     jobs: dict[Path, tuple[Path, list[str]]] = {}
+    snapshots: dict[Path, os.stat_result] = {}
     for raw_url in dict.fromkeys(body.sources):
         parsed = parse_project_asset_url(raw_url)
         if parsed is None:
             failed.append({"source": raw_url, "reason": "invalid_source"})
             continue
         source_project_id, rel = parsed
-        if source_project_id == ctx.project_id:
+        if body.freeze_same_project:
+            if (
+                source_project_id != ctx.project_id
+                or Path(rel).is_absolute()
+                or Path(rel).suffix.lower()
+                not in upload_tickets.ALLOWED_SUFFIXES | {".sog", ".ply"}
+            ):
+                failed.append({"source": raw_url, "reason": "invalid_source"})
+                continue
+        elif source_project_id == ctx.project_id:
             continue
         source = await _source_project(source_project_id)
         if isinstance(source, str):
@@ -6512,6 +6529,18 @@ async def freezone_copy_assets_from_project(
                 mapping[raw_url] = reference
                 continue
             source_path = resolve_source_file(Path(source.output_dir), rel)
+            if body.freeze_same_project:
+                if source_path != Path(source.output_dir).resolve() / rel:
+                    raise AssetCopyError("invalid_source")
+                expected = snapshots.setdefault(source_path, source_path.stat())
+                # 主线文件的 v 为纳秒 mtime。源已替换时不能把新版当成原图保存。
+                version = parse_qs(urlsplit(raw_url).query).get("v", [""])[0]
+                if (
+                    version.isdigit()
+                    and len(version) >= 18
+                    and version != str(expected.st_mtime_ns)
+                ):
+                    raise AssetCopyError("unavailable")
             job = jobs.get(source_path)
             if job is None:
                 job = jobs[source_path] = (allocate_target_path(target_dir, source_path.name), [])
@@ -6530,11 +6559,16 @@ async def freezone_copy_assets_from_project(
     # 第二遍：有限并发地拷，失败的把半成品清掉。
     semaphore = asyncio.Semaphore(_ASSET_COPY_CONCURRENCY)
 
-    async def _copy_one(source_path: Path, target: Path) -> str | None:
+    async def _copy_one(source_path: Path, target: Path) -> str | AssetCopyError:
         async with semaphore:
             try:
-                method = await asyncio.to_thread(copy_project_file, source_path, target)
-            except OSError as exc:
+                if body.freeze_same_project:
+                    method = await asyncio.to_thread(
+                        copy_project_snapshot, source_path, target, snapshots[source_path]
+                    )
+                else:
+                    method = await asyncio.to_thread(copy_project_file, source_path, target)
+            except (AssetCopyError, OSError) as exc:
                 logger.warning(
                     "cross-project asset copy failed %s -> %s: %s", source_path, target, exc
                 )
@@ -6542,7 +6576,7 @@ async def freezone_copy_assets_from_project(
                     target.unlink(missing_ok=True)
                 except OSError:
                     pass
-                return None
+                return exc if isinstance(exc, AssetCopyError) else AssetCopyError("copy_failed")
         logger.info(
             "cross-project asset copied via %s: %s -> %s/%s",
             method,
@@ -6558,8 +6592,8 @@ async def freezone_copy_assets_from_project(
     )
     for (_target, urls), new_url in zip(jobs.values(), results):
         for raw_url in urls:
-            if new_url is None:
-                failed.append({"source": raw_url, "reason": "copy_failed"})
+            if isinstance(new_url, AssetCopyError):
+                failed.append({"source": raw_url, "reason": new_url.reason})
             else:
                 mapping[raw_url] = new_url
 

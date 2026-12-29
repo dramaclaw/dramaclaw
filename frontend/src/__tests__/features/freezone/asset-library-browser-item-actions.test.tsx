@@ -29,6 +29,8 @@ vi.mock("@/lib/browserDownload", () => ({
   downloadUrlAsFile: (...args: unknown[]) => downloadUrlAsFile(...args),
 }));
 
+import * as libraryApi from "@/api/library";
+import * as runtime from "@/lib/runtime-config";
 import { AssetLibraryBrowser } from "@/features/freezone/AssetLibraryBrowser";
 import { ConfirmDialogHost } from "@/components/confirm-dialog-host";
 
@@ -104,6 +106,27 @@ describe("AssetLibraryBrowser item actions", () => {
       UPLOADED,
       FROM_MAINLINE,
     ]);
+  });
+
+  it.each([false, true])("可编辑项目按组织目录的 can_import 控制拖入 %s", async canImport => {
+    const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
+    const fetch = vi.spyOn(libraryApi, "fetchCatalog").mockImplementation(async (_, params) => ({
+      editable: true, organization: true, mine: [], can_import: params?.scope !== "org" || canImport,
+      items: params?.scope === "org" ? [{ ...UPLOADED, scope: "org", id: "org:a" }] : [],
+    }));
+    try {
+      renderBrowser();
+      fireEvent.click(await screen.findByRole("button", { name: "组织资产" }));
+      const image = await screen.findByAltText(UPLOADED.name);
+      expect(image.closest("[draggable=true]") !== null).toBe(canImport);
+      const setData = vi.fn();
+      fireEvent.dragStart(image, { dataTransfer: { setData } });
+      expect(setData).toHaveBeenCalledTimes(canImport ? 1 : 0);
+      expect(Boolean(screen.queryByText(/请先下载.*我的资产/))).toBe(!canImport);
+    } finally {
+      fetch.mockRestore();
+      enabled.mockRestore();
+    }
   });
 
   // 封面口径要和弹窗一致：有图就拿第一张图当封面，纯音频文件夹回退到文件夹图标。

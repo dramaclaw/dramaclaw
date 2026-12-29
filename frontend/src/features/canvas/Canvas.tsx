@@ -67,6 +67,7 @@ import {
   spawnAssetNode,
   type CanvasAssetDragPayload,
 } from '@/features/canvas/domain/assetDrag';
+import { importLibraryAsset } from '@/api/library';
 import { hydrateAssetDragPayload } from '@/features/canvas/domain/assetDragHydrate';
 import type { CanvasAsset } from '@/features/canvas/domain/canvasAssets';
 import { isImmersiveViewerActive } from '@/features/viewer-kit/useViewerImmersiveBody';
@@ -149,6 +150,7 @@ import { NodeToolDialog } from './ui/NodeToolDialog';
 import { ImageViewerModal } from './ui/ImageViewerModal';
 import { openNodeVideoViewer } from './application/nodeMediaViewer';
 import { selectNodeExclusively } from './application/nodeSelection';
+import { OTHER_CANVAS_MIME, prepareOtherCanvasDrop } from '@/features/freezone/otherCanvas';
 import { VideoViewerModal } from './ui/VideoViewerModal';
 import { CanvasZoomControl } from './ui/CanvasZoomControl';
 import { useEdgeVisibilityStore } from './ui/edgeVisibilityStore';
@@ -3118,7 +3120,9 @@ export function Canvas({
   // 侧栏素材卡片拖进画布时携带的自定义 MIME(见 assetDrag.ts)。
   const hasDraggedAsset = useCallback(
     (event: ReactDragEvent<HTMLDivElement>) =>
-      Array.from(event.dataTransfer.types ?? []).includes(CANVAS_ASSET_DRAG_MIME),
+      Array.from(event.dataTransfer.types ?? []).some(
+        (type) => type === CANVAS_ASSET_DRAG_MIME || type === OTHER_CANVAS_MIME
+      ),
     []
   );
 
@@ -3178,6 +3182,21 @@ export function Canvas({
         y: event.clientY,
       });
 
+      if (Array.from(event.dataTransfer.types ?? []).includes(OTHER_CANVAS_MIME)) {
+        if (!projectId || !canvasId) return;
+        const raw = event.dataTransfer.getData(OTHER_CANVAS_MIME);
+        void prepareOtherCanvasDrop(raw, projectId, canvasId, basePosition).then((snapshot) => {
+          if (!snapshot) return;
+          if (!addStoryImport(snapshot.nodes, snapshot.edges)) {
+            toast.warning(t('canvas.story.messages.storyGroupLimit'));
+            return;
+          }
+          selectNodeExclusively(snapshot.nodes[0].id);
+          scheduleCanvasPersist(0);
+        }).catch(() => toast.error(t('otherCanvas.unavailable')));
+        return;
+      }
+
       // ── Sidebar asset drop path ──
       // 侧栏素材卡片(图片 / 视频 / 音频 / 3GS)拖进来 → 在落点直接生成对应节点。
       // 与「加入」按钮共用 spawnAssetNode,保持节点构造一致。
@@ -3185,9 +3204,23 @@ export function Canvas({
       if (assetPayload) {
         void (async () => {
           let hydratedPayload = assetPayload;
+          const source = assetPayload.source;
+          const target = readUrl();
           try {
-            hydratedPayload = await hydrateAssetDragPayload(assetPayload);
+            if (source?.origin === 'asset_library' && typeof source.libraryId === 'string') {
+              if (!target.project || source.project !== target.project) return;
+              const item = await importLibraryAsset(target.project, source.libraryId, Number(source.fileIndex ?? 0));
+              if (readUrl().project !== target.project || readUrl().canvas !== target.canvas) return;
+              hydratedPayload = { kind: item.media, label: item.name, url: item.url,
+                source: { origin: 'asset_library', asset_library_id: item.id } };
+            } else {
+              hydratedPayload = await hydrateAssetDragPayload(assetPayload);
+            }
           } catch (error) {
+            if (source?.origin === 'asset_library') {
+              toast.error(String(error));
+              return;
+            }
             console.warn('[canvas] scene director world manifest unavailable during import', error);
           }
           const newNodeId = spawnAssetNode(
@@ -3249,10 +3282,14 @@ export function Canvas({
     },
     [
       addNode,
+      addStoryImport,
+      canvasId,
       focusNewNodeIfLowZoom,
       hasDraggedAnyPayload,
+      projectId,
       reactFlowInstance,
       scheduleCanvasPersist,
+      t,
     ]
   );
 

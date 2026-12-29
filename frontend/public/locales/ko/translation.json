@@ -1,4 +1,8 @@
 {
+  "otherCanvas": {
+    "empty": "이 프로젝트에 다른 캔버스가 없습니다.",
+    "unavailable": "노드가 변경되었거나 접근할 수 없습니다. 새로고침 후 다시 시도하세요."
+  },
   "audioTasks": {
     "estimatedCredits": "예상 {{cost}} 크레딧",
     "translatedSubtitles": "번역 자막",
@@ -5181,6 +5185,19 @@
       "paste": "붙여넣기"
     },
     "assetLibrary": {
+      "personal": "내 에셋",
+      "org": "조직 에셋",
+      "personalCopyHint": "이 프로젝트에서는 조직 에셋을 바로 사용할 수 없습니다. 파일을 다운로드한 후 내 에셋에 업로드하세요.",
+      "otherCanvases": "다른 캔버스",
+      "save": "라이브러리에 추가",
+      "saved": "라이브러리에 추가됨",
+      "formats": "모든 형식",
+      "clearFilters": "필터 지우기",
+      "duplicate": "같은 파일이 있습니다. 다시 업로드할까요?",
+      "nameTaken": "이미 사용 중인 이름입니다.",
+      "emptyFile": "파일이 비어 있거나 손상되었습니다.",
+      "tooLarge": "한 파일은 200 MiB 이하여야 합니다.",
+      "unsupported": "JPG, PNG, WebP, MP4, MOV, MP3, WAV만 지원합니다.",
       "shared": {
         "uploadOrg": "조직에 업로드",
         "uploadProject": "프로젝트에 업로드",

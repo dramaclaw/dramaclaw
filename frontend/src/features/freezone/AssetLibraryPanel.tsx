@@ -26,6 +26,8 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SaveLibraryAsset } from "@/features/canvas/ui/SaveLibraryAsset";
+import { readUrl } from "@/lib/url-params";
 import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
 import type {
   AssetFolder,
@@ -306,6 +308,8 @@ function MiniThumb({
           )}
         </div>
       )}
+      {dragPayload && !isThreeD && <SaveLibraryAsset url={dragPayload.url} label={asset.label}
+        className="absolute right-1 top-1 rounded bg-black/70 p-1 opacity-0 group-hover:opacity-100 focus:opacity-100" />}
     </div>
   );
 }
@@ -1169,6 +1173,8 @@ function AssetCard({
           {asset.sublabel || asset.role}
         </div>
       </div>
+      {dragPayload && !isThreeD && <SaveLibraryAsset url={dragPayload.url} label={asset.label}
+        className="rounded p-1 text-white/70 opacity-0 group-hover:opacity-100 hover:text-white focus:opacity-100" />}
       <button
         type="button"
         className="tap-button h-6 px-2 text-[11px] opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 hover:border-white/20 hover:text-white/90 disabled:opacity-40 text-white/50 border border-white/10 rounded"
@@ -2265,7 +2271,9 @@ async function sendAssetFolderToCanvas(folder: AssetFolder): Promise<void> {
 async function sendLibraryItemToCanvas(entry: LibraryItem): Promise<void> {
   const payload = libraryItemToDragPayload(entry);
   if (!payload) return;
+  const target = readUrl();
   const ratio = await measureAspectRatio(payload);
+  if (target.project !== readUrl().project || target.canvas !== readUrl().canvas) return;
   const sized = ratio ? { ...payload, aspectRatio: ratio } : payload;
   const { width, height } = spawnedNodeSize(sized);
   const store = useCanvasStore.getState();

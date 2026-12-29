@@ -112,9 +112,7 @@ import {
   type MediaModelCatalogType,
   type MediaModelType,
 } from "@/lib/media-model-catalog-types";
-import { SharedAssetLibrary } from "./shared-asset-library";
-import { getOrgMe } from "@/lib/queries/org";
-import { isCeRuntime, libraryOssEnabled } from "@/lib/runtime-config";
+import { isCeRuntime } from "@/lib/runtime-config";
 import { AvatarUploadForm } from "@/components/account/avatar-upload-form";
 import { PasswordChangeForm } from "@/components/account/password-change-form";
 import { normalize, SUPPORTED, type Supported } from "@/i18n/languages";
@@ -138,7 +136,6 @@ interface SettingsDialogProps {
 }
 
 export type SettingsPage =
-  | "org-library"
   | "models"
   | "storage"
   | "avatar"
@@ -174,17 +171,6 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
   const ceRuntime = isCeRuntime();
   const defaultPage: SettingsPage = ceRuntime ? "models" : account ? "avatar" : "agent-keys";
   const [requestedPage, setPage] = useState<SettingsPage>(() => initialPage ?? defaultPage);
-  const [libraryAdmin, setLibraryAdmin] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setLibraryAdmin(false);
-    if (open && !ceRuntime && libraryOssEnabled()) {
-      void getOrgMe().then(me => {
-        if (active) setLibraryAdmin(me.membership?.role === "org_admin" && me.membership.membership_status === "active");
-      }).catch(() => {});
-    }
-    return () => { active = false; };
-  }, [open, ceRuntime]);
   const statusQuery = useModelGatewayConfig(open && ceRuntime);
   const settingsStatus = statusQuery.data?.data;
   const modelConfigured = Boolean(settingsStatus?.effective.configured);
@@ -216,7 +202,6 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
     ...(!ceRuntime ? [
       { page: "agent-keys" as const, icon: Plug, label: "settings.pages.agentKeys" },
     ] : []),
-    ...(libraryAdmin ? [{ page: "org-library" as const, icon: HardDrive, label: "canvas.assetLibrary.shared.manage" }] : []),
   ];
 
   const page = navigationPages.some(({ page }) => page === requestedPage) ? requestedPage : defaultPage;
@@ -282,9 +267,6 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
             ))}
           </nav>
 
-          {libraryAdmin && page === "org-library" ? (
-            <SharedAssetLibrary />
-          ) : (
             <ScrollArea key={page} className="min-h-0 min-w-0 flex-1">
               {page === "avatar" && account ? (
                 <AvatarUploadForm
@@ -339,7 +321,6 @@ export function SettingsDialog({ open, onOpenChange, initialPage, account, retur
                 <MediaStorageSection />
               ) : null}
             </ScrollArea>
-          )}
         </div>
       </SettingsDialogContent>
     </Dialog>

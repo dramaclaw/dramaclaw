@@ -1,4 +1,8 @@
 {
+  "otherCanvas": {
+    "empty": "Não há outras telas neste projeto.",
+    "unavailable": "O nó mudou ou está indisponível. Atualize e tente novamente."
+  },
   "audioTasks": {
     "estimatedCredits": "Estimativa: {{cost}} créditos",
     "translatedSubtitles": "Legendas traduzidas",
@@ -5181,6 +5185,19 @@
       "paste": "Colar"
     },
     "assetLibrary": {
+      "personal": "Os meus recursos",
+      "org": "Recursos da organização",
+      "personalCopyHint": "Este projeto não pode usar diretamente os recursos da organização. Transfira o ficheiro e carregue-o em «Os meus recursos».",
+      "otherCanvases": "Outras telas",
+      "save": "Adicionar à biblioteca",
+      "saved": "Adicionado à biblioteca",
+      "formats": "Todos os formatos",
+      "clearFilters": "Limpar filtros",
+      "duplicate": "O arquivo já existe. Enviar outra cópia?",
+      "nameTaken": "O nome já está em uso.",
+      "emptyFile": "Arquivo vazio ou danificado.",
+      "tooLarge": "Limite de 200 MiB por arquivo.",
+      "unsupported": "Use JPG, PNG, WebP, MP4, MOV, MP3 ou WAV.",
       "shared": {
         "uploadOrg": "Carregar na organização",
         "uploadProject": "Carregar no projeto",

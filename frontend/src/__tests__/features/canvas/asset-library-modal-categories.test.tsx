@@ -42,6 +42,7 @@ vi.mock("@/api/ops", async (importOriginal) => ({
     deleteFreezoneAssetLibraryFolder(...args),
 }));
 
+import * as runtime from "@/lib/runtime-config";
 import * as libraryApi from "@/api/library";
 import { ApiError } from "@/features/canvas/domain/backendErrors";
 import { AssetLibraryModal } from "@/features/canvas/ui/AssetLibraryModal";
@@ -164,6 +165,129 @@ describe("AssetLibraryModal 类目与文件夹", () => {
     deleteFreezoneVideoCharacterLibraryItem.mockResolvedValue({ ok: true });
   });
 
+
+  it("账号未加入组织时仅展示个人和其他画布，拖入文件先确认保存位置", async () => {
+    const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
+    const upload = vi.spyOn(libraryApi, "uploadLibraryAsset").mockResolvedValue(true);
+    fetchCatalog.mockResolvedValue({ organization: false, editable: true, can_manage: true, total: 0, items: [] });
+    try {
+      renderModal();
+      await waitFor(() => expect(fetchCatalog).toHaveBeenCalled());
+      expect(screen.queryByRole("button", { name: "组织资产" })).toBeNull();
+      const file = new File(["png"], "scene.png", { type: "image/png" });
+      fireEvent.drop(screen.getByRole("dialog", { name: "资产库" }), { dataTransfer: { files: [file] } });
+      const dialog = within(await screen.findByRole("dialog", { name: "上传资产" }));
+      expect(upload).not.toHaveBeenCalled();
+      expect(dialog.getByRole("combobox")).toHaveValue("personal");
+      expect(dialog.queryByRole("option", { name: "组织资产" })).toBeNull();
+      fireEvent.change(dialog.getByRole("textbox"), { target: { value: "夜景" } });
+      fireEvent.click(dialog.getByRole("button", { name: "上传 1 项" }));
+      await waitFor(() => expect(upload).toHaveBeenCalledWith("demo", file, "夜景", "other", "other", "personal"));
+    } finally {
+      upload.mockRestore();
+      enabled.mockRestore();
+      fetchCatalog.mockReset().mockResolvedValue(null);
+    }
+  });
+
+  it("按资产分页保留整组图片，搜索、分类和格式可同时筛选并一键清除", async () => {
+    const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
+    const items = Array.from({ length: 20 }, (_, i) => ({
+      id: "personal:" + i, scope: "personal", name: "图片" + i,
+      image_urls: i === 19 ? ["/a.png", "/b.png"] : ["/" + i + ".png"],
+    }));
+    fetchCatalog.mockResolvedValue({ organization: false, editable: true, can_manage: true, total: 20, items });
+    try {
+      renderModal();
+      await waitFor(() => expect(screen.getAllByAltText("图片19")).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "分类 场景" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "全部格式" }), { target: { value: "image" } });
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "夜景" } });
+      await waitFor(() => expect(fetchCatalog).toHaveBeenLastCalledWith("demo",
+        expect.objectContaining({ scope: "personal", q: "夜景", media: "image", category: "scene" })));
+      fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+      await waitFor(() => expect(fetchCatalog).toHaveBeenLastCalledWith("demo",
+        { scope: "personal", q: "", media: "", page: 1, size: 20 }));
+    } finally {
+      enabled.mockRestore();
+      fetchCatalog.mockReset().mockResolvedValue(null);
+    }
+  });
+
+  it.each([false, true])("组织资产可预览下载，发送和选材服从 can_import %s", async canImport => {
+    const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
+    const attach = vi.spyOn(libraryApi, "forProject").mockImplementation(async (_, item) => item);
+    fetchCatalog.mockImplementation(async (_, { scope }) => ({
+      organization: true, editable: true, total: 1, mine: [], can_import: scope === "personal" || canImport,
+      items: [{ id: scope + ":a", name: scope === "org" ? "组织图" : "个人图", scope, image_urls: ["/a.png"] }],
+    }));
+    try {
+      const onSendItemToCanvas = vi.fn();
+      const manage = renderModal({ onSendItemToCanvas });
+      fireEvent.click(await screen.findByRole("button", { name: "组织资产" }));
+      fireEvent.click(await screen.findByAltText("组织图"));
+      const details = within(screen.getByRole("dialog", { name: "资产详情" }));
+      expect(details.getByRole("button", { name: "下载" })).toBeEnabled();
+      const send = details.queryByRole("button", { name: "发送到画布" });
+      expect(Boolean(send)).toBe(canImport);
+      if (send) {
+        fireEvent.click(send);
+        await waitFor(() => expect(onSendItemToCanvas).toHaveBeenCalledOnce());
+      }
+      manage.unmount();
+      const onConfirm = vi.fn();
+      renderModal({ mode: "pick", onConfirm });
+      fireEvent.click(await screen.findByRole("button", { name: "组织资产" }));
+      fireEvent.click(await screen.findByAltText("组织图"));
+      const confirm = screen.getByRole("button", { name: "确定" });
+      if (!canImport) {
+        expect(confirm).toBeDisabled();
+        expect(attach).not.toHaveBeenCalled();
+        expect(screen.getByText(/请先下载.*我的资产/)).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "我的资产" }));
+        fireEvent.click(await screen.findByAltText("个人图"));
+      }
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([
+        expect.objectContaining({ name: canImport ? "组织图" : "个人图" }),
+      ]));
+    } finally {
+      attach.mockRestore();
+      enabled.mockRestore();
+      fetchCatalog.mockReset().mockResolvedValue(null);
+    }
+  });
+
+  it.each([true, false])("个人库默认打开，组织上传者只有获授权时能改删 %s", async granted => {
+    const enabled = vi.spyOn(runtime, "libraryOssEnabled").mockReturnValue(true);
+    fetchCatalog.mockImplementation(async (_project, { scope }) => {
+      const personal = scope === "personal";
+      return {
+        organization: true, editable: true, total: 1, mine: [], can_manage: personal || granted,
+        items: [{ id: scope + ":a", name: personal ? "个人图片" : "本人上传", scope, mine: true,
+          image_urls: ["/" + scope + ".png"], can_manage: personal || granted }],
+      };
+    });
+    try {
+      renderModal();
+      expect(await screen.findByAltText("个人图片")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "我的资产" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "其他画布" })).toBeInTheDocument();
+      expect(fetchFreezoneVideoCharacterLibrary).not.toHaveBeenCalled();
+      expect(fetchFreezoneAssetLibraryFolders).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "组织资产" }));
+      fireEvent.click(await screen.findByRole("button", { name: "查看 本人上传 详情" }));
+      const details = within(screen.getByRole("dialog", { name: "资产详情" }));
+      expect(Boolean(details.queryByRole("button", { name: "删除" }))).toBe(granted);
+      expect(Boolean(details.queryByRole("button", { name: "重命名" }))).toBe(granted);
+      expect(Boolean(details.queryByRole("combobox"))).toBe(granted);
+      expect(details.getByRole("button", { name: "下载" })).toBeEnabled();
+    } finally {
+      enabled.mockRestore();
+      fetchCatalog.mockReset().mockResolvedValue(null);
+    }
+  });
   it.each([true, false])("组织资产管理权限 %s，筛选不混入项目素材", async canManage => {
     fetchCatalog.mockResolvedValueOnce({
       organization: true, editable: true, mine: [],

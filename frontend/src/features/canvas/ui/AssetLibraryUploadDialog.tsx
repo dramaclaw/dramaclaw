@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 
+import type { AssetDestination } from '@/api/library';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { AssetLibraryNewFolderDialog } from './AssetLibraryNewFolderDialog';
@@ -34,12 +35,17 @@ import {
 
 export interface AssetLibraryUploadPick {
   file: File;
+  name?: string;
   media: AssetLibraryMedia;
 }
 
 export interface AssetLibraryUploadDialogProps {
   open: boolean;
   /** 可作为保存位置的文件夹（主线已被调用方剔除）。 */
+  destination?: AssetDestination;
+  initialFiles?: AssetLibraryUploadPick[];
+  /** 从节点保存时只允许编辑该素材的信息。 */
+  nodeAsset?: AssetLibraryUploadPick;
   organization?: boolean;
   orgOnly?: boolean;
   orgFolder?: string;
@@ -51,13 +57,13 @@ export interface AssetLibraryUploadDialogProps {
   /** 调用方允许的媒介，决定 accept 与提示文案。 */
   allowedMedia?: AssetLibraryMedia[];
   /** 现场新建文件夹，返回新文件夹的 key，弹窗会直接选中它。 */
-  onCreateFolder: (name: string) => Promise<AssetFolderKey>;
+  onCreateFolder?: (name: string) => Promise<AssetFolderKey>;
   onSubmit: (
     picks: AssetLibraryUploadPick[],
     folder: AssetFolderKey,
     category: AssetCategory | null,
-    target?: 'project' | 'org',
-  ) => void;
+    target?: 'project' | AssetDestination,
+  ) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -73,7 +79,7 @@ const MEDIA_ACCEPT: Record<AssetLibraryMedia, string> = {
 };
 const MEDIA_HINT: Record<AssetLibraryMedia, string> = {
   image: 'jpg/jpeg/png/webp',
-  video: 'mp4',
+  video: 'mp4/mov',
   audio: 'mp3/wav',
 };
 function pickId(): string {
@@ -83,7 +89,7 @@ function pickId(): string {
 export function AssetLibraryUploadDialog({
   open,
   folders,
-  organization,
+  organization, destination, initialFiles, nodeAsset,
   orgOnly,
   orgFolder,
   defaultFolderKey,
@@ -97,6 +103,7 @@ export function AssetLibraryUploadDialog({
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const pickedRef = useRef<PickedFile[]>([]);
   pickedRef.current = picked;
+  const [submitting, setSubmitting] = useState(false);
   const [shared, setShared] = useState(false);
   const [folderKey, setFolderKey] = useState<AssetFolderKey | null>(null);
   const [category, setCategory] = useState<AssetCategory | null>(null);
@@ -116,7 +123,13 @@ export function AssetLibraryUploadDialog({
   // 每次打开都从干净状态起：保存位置带上当前正在看的文件夹，标签留空（不猜）。
   useEffect(() => {
     if (!open) return;
-    setShared(Boolean(orgOnly));
+    setShared(destination ? destination === 'org' : Boolean(orgOnly));
+    const files = nodeAsset ? [nodeAsset] : initialFiles;
+    if (files) {
+      setPicked(files.map(pick => ({
+        ...pick, previewUrl: URL.createObjectURL(pick.file), id: pickId(),
+      })));
+    }
     setFolderKey(defaultFolderKey ?? null);
     setCategory(null);
     setFolderOpen(false);
@@ -124,7 +137,7 @@ export function AssetLibraryUploadDialog({
     setNewFolderOpen(false);
     setIsDragging(false);
     setFileError(null);
-  }, [open, defaultFolderKey, orgOnly]);
+  }, [open, defaultFolderKey, orgOnly, destination, initialFiles, nodeAsset]);
 
   useEffect(() => {
     if (open) return;
@@ -160,6 +173,7 @@ export function AssetLibraryUploadDialog({
         known.add(signature);
         next.push({
           id: pickId(),
+          name: file.name.replace(/\.[^.]+$/, '').slice(0, 60),
           file,
           media: kind,
           previewUrl: URL.createObjectURL(file),
@@ -185,12 +199,21 @@ export function AssetLibraryUploadDialog({
 
   if (typeof document === 'undefined' || !open) return null;
 
+  const heading = t(nodeAsset ? 'canvas.assetLibrary.save' : 'canvas.assetLibrary.upload.title');
   const selectedFolder = folders.find((folder) => folder.key === folderKey);
   const selectedCategory = categories.find((c) => c.key === category);
-  const canSubmit = picked.length > 0 && (shared || Boolean(folderKey));
+  const canSubmit = !submitting && picked.length > 0 &&
+    (destination ? picked.every(p => p.name?.trim()) : shared || Boolean(folderKey));
 
   const handleSubmit = () => {
     if (!canSubmit) return;
+    if (destination) {
+      const result = onSubmit(picked, 'other', category, shared ? 'org' : 'personal');
+      if (!result) return onClose();
+      setSubmitting(true);
+      void result.then(onClose).catch(err => setFileError(String(err))).finally(() => setSubmitting(false));
+      return;
+    }
     if (shared) {
       onSubmit(picked.map(({ file, media }) => ({ file, media })), orgFolder ?? 'other', category, 'org');
       onClose();
@@ -218,16 +241,16 @@ export function AssetLibraryUploadDialog({
     }}>
       <DialogContent
         showCloseButton={false}
-        aria-label={t('canvas.assetLibrary.upload.title')}
+        aria-label={heading}
         overlayClassName="z-[310] bg-black/60"
         className="ui-scrollbar z-[310] flex max-h-[88vh] w-[min(860px,92vw)] max-w-none sm:max-w-none flex-col overflow-y-auto rounded-xl border border-[var(--ui-border-strong)] bg-[var(--ui-surface-modal)] p-0 gap-0 ring-0 shadow-[0_18px_48px_rgba(0,0,0,0.5)]"
       >
         <div className="flex items-start justify-between gap-4 px-5 pb-3 pt-5">
           <div>
-            <h3 className="text-lg font-semibold text-foreground">{t('canvas.assetLibrary.upload.title')}</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <h3 className="text-lg font-semibold text-foreground">{heading}</h3>
+            {!nodeAsset && <p className="mt-1 text-xs text-muted-foreground">
               {t('canvas.assetLibrary.upload.subtitle')}
-            </p>
+            </p>}
           </div>
           <button
             type="button"
@@ -249,21 +272,23 @@ export function AssetLibraryUploadDialog({
                 : 'border-[var(--ui-border-soft)]'
             }`}
             onDragOver={(event) => {
+              event.stopPropagation();
               event.preventDefault();
-              setIsDragging(true);
+              if (!nodeAsset) setIsDragging(true);
             }}
             onDragLeave={(event) => {
               if (event.currentTarget === event.target) setIsDragging(false);
             }}
             onDrop={(event) => {
+              event.stopPropagation();
               event.preventDefault();
               setIsDragging(false);
-              if (event.dataTransfer?.files?.length) {
+              if (!nodeAsset && event.dataTransfer?.files?.length) {
                 addFiles(event.dataTransfer.files);
               }
             }}
           >
-            <input
+            {!nodeAsset && <input
               ref={fileInputRef}
               type="file"
               aria-label={t('canvas.assetLibrary.upload.pickLocalFiles')}
@@ -274,8 +299,8 @@ export function AssetLibraryUploadDialog({
                 if (event.target.files) addFiles(event.target.files);
                 event.target.value = '';
               }}
-            />
-            {picked.length === 0 ? (
+            />}
+            {!nodeAsset && picked.length === 0 && (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -294,20 +319,21 @@ export function AssetLibraryUploadDialog({
                   </span>
                 </span>
               </button>
-            ) : (
+            )}
+            {picked.length > 0 && (
               <>
                 <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-3">
                   <span className="text-xs text-muted-foreground">
                     {t('canvas.assetLibrary.upload.selectedCount', { count: picked.length })}
                   </span>
-                  <button
+                  {!nodeAsset && <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs text-primary transition-colors hover:bg-secondary"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {t('canvas.assetLibrary.upload.addMore')}
-                  </button>
+                  </button>}
                 </div>
                 <div className="flex flex-wrap gap-2.5 px-4 pb-4">
                   {picked.map((p) => (
@@ -336,17 +362,21 @@ export function AssetLibraryUploadDialog({
                           <Music className="h-8 w-8" />
                         </div>
                       )}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/85 to-black/30 px-2 pb-1.5 pt-5 text-xs text-white/90">
+                      {destination ? (
+                        <input aria-label={t('canvas.assetLibrary.shared.name')} className="absolute inset-x-0 bottom-0 w-full bg-black/80 p-1 text-xs text-white"
+                          maxLength={60} value={p.name ?? ''} onChange={event => setPicked(rows => rows.map(row =>
+                            row.id === p.id ? { ...row, name: event.target.value } : row))} />
+                      ) : <div className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/85 to-black/30 px-2 pb-1.5 pt-5 text-xs text-white/90">
                         {p.file.name}
-                      </div>
-                      <button
+                      </div>}
+                      {!nodeAsset && <button
                         type="button"
                         onClick={() => removePicked(p.id)}
                         aria-label={t('canvas.assetLibrary.upload.removeFile', { name: p.file.name })}
                         className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
                       >
                         <X className="h-3 w-3" />
-                      </button>
+                      </button>}
                     </div>
                   ))}
                 </div>
@@ -370,7 +400,17 @@ export function AssetLibraryUploadDialog({
               {t('canvas.assetLibrary.upload.settingsHint')}
             </p>
             <div className="mt-4 space-y-4">
-              {organization && (
+              {destination ? (
+                <label className="block text-xs font-medium">
+                  {t('canvas.assetLibrary.upload.destination')}
+                  <select className={fieldButtonClass + ' mt-1.5 bg-background'} value={shared ? 'org' : 'personal'}
+                    onChange={event => setShared(event.target.value === 'org')}>
+                    <option value="personal">{t('canvas.assetLibrary.personal')}</option>
+                    {organization && <option value="org">{t('canvas.assetLibrary.org')}</option>}
+                  </select>
+                  {shared && <span className="mt-1 block text-muted-foreground">{t('canvas.assetLibrary.shared.notice')}</span>}
+                </label>
+              ) : organization && (
                 <div>
                   <label className="flex items-center gap-2 text-xs font-medium">
                     <input type="checkbox" checked={shared} disabled={orgOnly}
@@ -380,7 +420,7 @@ export function AssetLibraryUploadDialog({
                   {shared && <p className="mt-1 text-xs text-muted-foreground">{t('canvas.assetLibrary.shared.notice')}</p>}
                 </div>
               )}
-              <div className="relative" hidden={shared}>
+              <div className="relative" hidden={shared || !!destination}>
                 <div className="mb-1.5 text-xs font-medium text-foreground">
                   {t('canvas.assetLibrary.upload.destination')} <span className="text-destructive">*</span>
                 </div>
@@ -533,6 +573,7 @@ export function AssetLibraryUploadDialog({
         z={330}
         onClose={() => setNewFolderOpen(false)}
         onSubmit={async (name) => {
+          if (!onCreateFolder) return;
           const key = await onCreateFolder(name);
           setFolderKey(key);
           setNewFolderOpen(false);

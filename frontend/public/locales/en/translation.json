@@ -1,4 +1,8 @@
 {
+  "otherCanvas": {
+    "empty": "No other canvases in this project",
+    "unavailable": "This node changed or is unavailable. Refresh and try again."
+  },
   "audioTasks": {
     "estimatedCredits": "Est. {{cost}} credits",
     "translatedSubtitles": "Translated subtitles",
@@ -5181,6 +5185,19 @@
       "paste": "Paste"
     },
     "assetLibrary": {
+      "personal": "My assets",
+      "org": "Organization assets",
+      "personalCopyHint": "This project cannot use organization assets directly. Download the file, then upload it to My assets.",
+      "otherCanvases": "Other canvases",
+      "save": "Add to library",
+      "saved": "Added to library",
+      "formats": "All formats",
+      "clearFilters": "Clear filters",
+      "duplicate": "This file already exists. Upload another copy?",
+      "nameTaken": "Name already in use. Choose another.",
+      "emptyFile": "Empty or damaged file. Select another file.",
+      "tooLarge": "Each file must be 200 MiB or smaller.",
+      "unsupported": "Use JPG, PNG, WebP, MP4, MOV, MP3 or WAV.",
       "shared": {
         "uploadOrg": "Upload to organization",
         "uploadProject": "Upload to project",

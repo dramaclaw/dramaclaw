@@ -31,6 +31,7 @@ export interface LibraryItem {
   folder: AssetFolderKey;
   /** 该条目在其 media 类型下的主展示 / 引用地址。 */
   url: string;
+  fileIndex?: number;
   raw: Record<string, unknown>;
 }
 
@@ -54,6 +55,7 @@ export function libraryItemDownloadFilename(entry: LibraryItem): string {
   const path = entry.url.split(/[?#]/, 1)[0] ?? '';
   const extension =
     FILE_EXTENSION_PATTERN.exec(path)?.[1]?.toLowerCase() ??
+    (typeof entry.raw.ext === 'string' && /^[a-z0-9]{2,5}$/i.test(entry.raw.ext) ? entry.raw.ext : null) ??
     MEDIA_FALLBACK_EXTENSION[entry.media];
   const base =
     entry.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || entry.media;
@@ -89,6 +91,8 @@ export const ASSET_CATEGORIES: AssetCategoryDef[] = [
   { key: 'style', labelKey: 'canvas.assetLibrary.category.style', media: ['image', 'video'] },
   { key: 'audio', labelKey: 'canvas.assetLibrary.category.audio', media: ['audio'] },
 ];
+
+export const LIBRARY_TAGS = [...ASSET_CATEGORIES.slice(1), ASSET_CATEGORIES[0]];
 
 /** 类目筛选器的「全部类别」key。文件夹范围由独立导航控制，不再混入同一排。 */
 export const ALL_CATEGORY_KEY = 'all';
@@ -335,5 +339,12 @@ export function normalizeLibraryList(payload: unknown): LibraryItem[] {
         raw: it,
       };
     })
-    .filter((it) => Boolean(it.url));
+    .filter((it) => Boolean(it.url))
+    .flatMap((entry): LibraryItem[] => {
+      const urls = entry.raw.image_urls;
+      const catalogItem = entry.raw.scope === 'personal' || entry.raw.scope === 'org' || entry.id?.startsWith('oss:');
+      return catalogItem && entry.media === 'image' && Array.isArray(urls) && urls.length > 1
+        ? urls.flatMap((url, fileIndex) => typeof url === 'string' && url ? [{ ...entry, url, fileIndex }] : [])
+        : [entry];
+    });
 }

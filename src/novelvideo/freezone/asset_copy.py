@@ -16,6 +16,7 @@ URL 解析只认 `/static/projects/<pid>/<rel>` 与 `/api/v1/projects/<pid>/medi
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Literal
@@ -167,6 +168,32 @@ def _copy_via_oss(source: Path, target: Path) -> bool:
     if not visible:
         logger.warning("OSS copy_object done but %s not visible on mount; falling back", target)
     return visible
+
+
+def copy_project_snapshot(source: Path, target: Path, expected: os.stat_result) -> CopyMethod:
+    """主线槽位可被覆盖，按路径或 OSS 对象键重新读取可能拷到另一个版本。"""
+    try:
+        stream = source.open("rb")
+    except FileNotFoundError as exc:
+        raise AssetCopyError("unavailable") from exc
+
+    def verify_version() -> None:
+        current = os.fstat(stream.fileno())
+        if (
+            not os.path.samestat(expected, current)
+            or current.st_size != expected.st_size
+            or current.st_mtime_ns != expected.st_mtime_ns
+            or current.st_ctime_ns != expected.st_ctime_ns
+        ):
+            raise AssetCopyError("unavailable")
+
+    with stream:
+        verify_version()
+        with target.open("wb") as destination:
+            shutil.copyfileobj(stream, destination)
+        # 描述符锁定的是文件身份，仍要排除复制期间原地改写的情况。
+        verify_version()
+    return "filesystem"
 
 
 def copy_project_file(source: Path, target: Path, *, create_parent: bool = True) -> CopyMethod:

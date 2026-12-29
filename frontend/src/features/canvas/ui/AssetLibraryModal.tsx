@@ -25,11 +25,13 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { LibraryScopes, OtherCanvasAssets } from '@/features/freezone/LibraryScopes';
+import { readUrl } from '@/lib/url-params';
 import { libraryOssEnabled } from '@/lib/runtime-config';
-import { ApiError } from '@/features/canvas/domain/backendErrors';
+import { ApiError, BackendStatusError } from '@/features/canvas/domain/backendErrors';
 import {
-  fetchCatalog, orgFolder, forProject, publishAsset, removeLibraryAsset, renameOrgAsset, uploadLibraryAsset,
-  type Catalog, type LibraryScope,
+  canImportFromCatalog, fetchCatalog, orgFolder, forProject, publishAsset, removeLibraryAsset, updateLibraryAsset, uploadLibraryAsset,
+  type AssetDestination, type Catalog, type LibraryScope,
 } from '@/api/library';
 
 import {
@@ -64,7 +66,7 @@ import {
 // 条目模型与类目定义和左侧面板的「资产库」tab 共用，见 ./assetLibraryItems
 import {
   ALL_CATEGORY_KEY,
-  ASSET_CATEGORIES,
+  ASSET_CATEGORIES, LIBRARY_TAGS,
   ASSET_LIBRARY_CARD_CLASS,
   ASSET_LIBRARY_CARD_HOVER_CLASS,
   SOURCE_LABEL_KEYS,
@@ -95,7 +97,9 @@ export type { AssetLibraryMedia };
 interface PendingUpload {
   id: string;
   fileName: string;
-  scope: 'project' | 'org';
+  scope: 'project' | AssetDestination;
+  file: File;
+  name: string;
   previewUrl: string;
   media: AssetLibraryMedia;
   /** 标签可以不选，后端会按媒介兜底推一个。 */
@@ -174,24 +178,29 @@ export function AssetLibraryModal({
   const { t } = useTranslation();
   const [view, setView] = useState(initialView);
   useEffect(() => { if (open) setView(initialView); }, [open, project, initialView]);
-  const showRecent = !allowedMedia || allowedMedia.includes('audio');
+  const restrictUploads = projectOnly || projectUploadsOnly;
+  const accountLibrary = !restrictUploads && libraryOssEnabled() && initialView !== 'recent';
+  const showRecent = !accountLibrary && (!allowedMedia || allowedMedia.includes('audio'));
+  const [otherCanvases, setOtherCanvases] = useState(false);
+  const [format, setFormat] = useState('');
+  const [revision, setRevision] = useState(0);
   // 类目（标签）按用途分，不按媒介分；allowedMedia 只在两个地方起作用：整类都装
   // 不下的类目（如只收音频的「音效」在只要图片的节点里）不出现在筛选条上，条目
   // 本身再过滤一遍。
   const categories = useMemo(
     () =>
-      ASSET_CATEGORIES.filter(
+      accountLibrary ? LIBRARY_TAGS : ASSET_CATEGORIES.filter(
         (category) =>
           !allowedMedia || category.media.some((m) => allowedMedia.includes(m)),
       ),
-    [allowedMedia],
+    [allowedMedia, accountLibrary],
   );
   // 回调不参与初始化依赖，避免父组件渲染导致重复加载。
   const onSuccessRef = useRef(onSuccess);
   onSuccessRef.current = onSuccess;
-  const [scope, setScope] = useState<LibraryScope>('project');
+  const [scope, setScope] = useState<LibraryScope>(accountLibrary ? 'personal' : 'project');
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [renameOrg, setRenameOrg] = useState<LibraryItem | null>(null);
+  const [renameEntry, setRenameEntry] = useState<LibraryItem | null>(null);
   const [library, setLibrary] = useState<LibraryItem[]>([]);
   const [customFolders, setCustomFolders] = useState<FreezoneAssetLibraryFolder[]>([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
@@ -212,6 +221,7 @@ export function AssetLibraryModal({
     useState<AssetFolderKey | null>(null);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [droppedFiles, setDroppedFiles] = useState<AssetLibraryUploadPick[]>();
   // 批量删除只属于管理态；选材态的选择只服务于节点确认，两种任务不复用状态。
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkIds, setBulkIds] = useState<string[]>([]);
@@ -241,7 +251,7 @@ export function AssetLibraryModal({
 
   useEffect(() => {
     setPage(1);
-  }, [activeCategoryKey, activeFolderKey, assetQuery, pageSize]);
+  }, [activeCategoryKey, activeFolderKey, assetQuery, format, pageSize]);
 
   // allowedMedia 变了(不同节点复用同一弹窗)时，把类目筛选收敛回允许集合。
   useEffect(() => {
@@ -256,6 +266,10 @@ export function AssetLibraryModal({
   // 只读加载已有库；失败显示错误，避免把加载失败误当成空库。
   const refreshLibrary = useCallback(async (): Promise<LibraryItem[]> => {
     if (!project) return [];
+    if (accountLibrary) {
+      setRevision(n => n + 1);
+      return [];
+    }
     try {
       const [payload, shared] = await Promise.all([
         fetchFreezoneVideoCharacterLibrary(project),
@@ -281,7 +295,7 @@ export function AssetLibraryModal({
       setScope('project');
       return [];
     }
-  }, [project, projectOnly]);
+  }, [project, projectOnly, accountLibrary]);
 
   // 自建文件夹是后加的路由，老后端会 404；当成「还没有自建文件夹」处理，系统
   // 文件夹照常可用，不要因此整个弹窗报错。
@@ -296,15 +310,14 @@ export function AssetLibraryModal({
     }
   }, [project]);
 
-  const restrictUploads = projectOnly || projectUploadsOnly;
   const initialScope = useRef<string | null>(null);
   useEffect(() => {
     if (!open) initialScope.current = null;
-    else if (catalog?.organization && initialScope.current !== project && !restrictUploads) {
+    else if (!accountLibrary && catalog?.organization && initialScope.current !== project && !restrictUploads) {
       initialScope.current = project ?? null;
       setScope('org');
     }
-  }, [catalog, open, project, restrictUploads]);
+  }, [catalog, open, project, restrictUploads, accountLibrary]);
 
   const initializeLibrary = useCallback(
     async (isCancelled?: () => boolean) => {
@@ -318,14 +331,14 @@ export function AssetLibraryModal({
   );
 
   useEffect(() => {
-    if (!open || !project) return;
+    if (!open || !project || accountLibrary) return;
     // 关闭后不再更新加载状态。
     let cancelled = false;
     void initializeLibrary(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [open, project, initializeLibrary]);
+  }, [open, project, initializeLibrary, accountLibrary]);
 
   useEffect(() => {
     if (open) return;
@@ -334,7 +347,9 @@ export function AssetLibraryModal({
       setPendingUploads([]);
       setLibrary([]);
       setCatalog(null);
-      setScope('project');
+      setScope(accountLibrary ? 'personal' : 'project');
+      setOtherCanvases(false);
+      setFormat('');
       setCustomFolders([]);
       setLibraryError(null);
       setIsDragging(false);
@@ -345,12 +360,13 @@ export function AssetLibraryModal({
       setActiveFolderKey(null);
       setNewFolderOpen(false);
       setUploadOpen(false);
+      setDroppedFiles(undefined);
       setBulkMode(false);
       setBulkIds([]);
       setAssetQuery('');
     }, 240);
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [open, accountLibrary]);
 
   useEffect(() => {
     if (mode === 'manage') {
@@ -408,12 +424,13 @@ export function AssetLibraryModal({
   }, []);
 
   const uploadOne = useCallback(
-    async (entry: PendingUpload, file: File) => {
+    async (entry: PendingUpload) => {
+      const { file } = entry;
       if (!project) return;
       try {
         if (!restrictUploads && libraryOssEnabled()) {
-          await uploadLibraryAsset(project, file, stripExtension(file.name).slice(0, 60),
-            entry.category ?? (entry.media === 'audio' ? 'audio' : 'other'), entry.folder, entry.scope);
+          const saved = await uploadLibraryAsset(project, file, entry.name, entry.category ?? 'other', entry.folder, entry.scope);
+          if (!saved) return removePending(entry.id);
         } else {
           const uploaded =
             entry.media === 'image'
@@ -444,7 +461,7 @@ export function AssetLibraryModal({
         );
       }
     },
-    [project, refreshLibrary, onSuccess, restrictUploads],
+    [project, refreshLibrary, onSuccess, restrictUploads, removePending],
   );
 
   const openUpload = useCallback(() => {
@@ -463,32 +480,32 @@ export function AssetLibraryModal({
       picks: AssetLibraryUploadPick[],
       folder: AssetFolderKey,
       category: AssetCategory | null,
-      target: 'project' | 'org' = 'project',
+      target: 'project' | AssetDestination = 'project',
     ) => {
       if (!project || picks.length === 0) return;
-      const accepted = picks.map(({ file, media }) => ({
-        file,
-        entry: {
-          id: makeId(),
-          fileName: file.name,
-          scope: target,
-          previewUrl: URL.createObjectURL(file),
-          media,
-          category,
-          folder,
-          status: 'uploading' as const,
-        },
+      const accepted = picks.map(({ file, media, name }): PendingUpload => ({
+        file, name: name?.trim() || stripExtension(file.name).slice(0, 60),
+        id: makeId(), fileName: file.name, scope: target, previewUrl: URL.createObjectURL(file),
+        media, category, folder, status: 'uploading',
       }));
-      setPendingUploads((prev) => [...prev, ...accepted.map((a) => a.entry)]);
+      setPendingUploads((prev) => [...prev, ...accepted]);
       // 把范围切到目标文件夹，并保留本次指定的类目，确保上传进度立刻可见。
       setActiveCategoryKey(category ?? ALL_CATEGORY_KEY);
       setScope(target);
-      setActiveFolderKey(target === 'org' && folder === 'other' ? null : folder);
-      accepted.forEach(({ entry, file }) => {
-        void uploadOne(entry, file);
-      });
+      setBulkIds([]);
+      setBulkMode(false);
+      setActiveFolderKey(accountLibrary || (target === 'org' && folder === 'other') ? null : folder);
+      setFormat('');
+      setAssetQuery('');
+      setPage(1);
+      if (accountLibrary) {
+        // 共用确认框一次只能确认一个重复文件。
+        void (async () => { for (const entry of accepted) await uploadOne(entry); })();
+      } else {
+        accepted.forEach(entry => void uploadOne(entry));
+      }
     },
-    [project, uploadOne],
+    [project, uploadOne, accountLibrary],
   );
 
   const handleDeleteEntry = useCallback(
@@ -562,8 +579,8 @@ export function AssetLibraryModal({
       const alive = new Set(remaining.map((entry) => entry.id));
       const retryIds: string[] = [];
       for (const [id, error] of failed) {
-        if (id.startsWith('org:')) {
-          if (error instanceof ApiError && [403, 404, 410].includes(error.status)) continue;
+        if (id.startsWith('org:') || id.startsWith('personal:')) {
+          if ((error instanceof ApiError || error instanceof BackendStatusError) && [403, 404, 410].includes(error.status)) continue;
           retryIds.push(id);
         } else if (alive.has(id)) {
           retryIds.push(id);
@@ -589,7 +606,7 @@ export function AssetLibraryModal({
   const scopedLibrary = useMemo(() => library.filter(entry =>
     scope === 'all' || (scope === 'mine' ? entry.raw.mine : (entry.raw.scope ?? 'project') === scope)
   ), [scope, library]);
-  const canManage = (entry: LibraryItem) => entry.raw.scope === 'org' || entry.id?.startsWith('oss:')
+  const canManage = (entry: LibraryItem) => accountLibrary || entry.raw.scope === 'org' || entry.id?.startsWith('oss:')
     ? entry.raw.can_manage === true : catalog?.editable !== false && (!catalog?.organization || catalog.admin);
   const allowedItems = useMemo(
     () =>
@@ -716,8 +733,14 @@ export function AssetLibraryModal({
               : null;
         if (!media) return;
         if (allowedMedia && !allowedMedia.includes(media)) return;
-        picks.push({ file, media });
+        picks.push({ file, media, name: stripExtension(file.name).slice(0, 60) });
       });
+      if (accountLibrary) {
+        if (!picks.length) return toast.error(t('canvas.assetLibrary.unsupported'));
+        setDroppedFiles(picks);
+        openUpload();
+        return;
+      }
       if (scope === 'org' || catalog?.editable === false) {
         if (!projectUploadsOnly) toast.info(t('canvas.assetLibrary.shared.explicit'));
         openUpload();
@@ -725,7 +748,7 @@ export function AssetLibraryModal({
       }
       startUploads(picks, dropTarget.folder, dropTarget.category);
     },
-    [dropTarget, allowedMedia, startUploads, scope, catalog, t, openUpload, projectUploadsOnly],
+    [dropTarget, allowedMedia, startUploads, scope, catalog, t, openUpload, projectUploadsOnly, accountLibrary],
   );
 
   const visibleItems = useMemo(() => {
@@ -748,8 +771,9 @@ export function AssetLibraryModal({
   const [remote, setRemote] = useState<Catalog | null>(null);
   const [fetching, setFetching] = useState(false);
   const [remoteError, setRemoteError] = useState('');
-  const paginated = open && !projectOnly && catalog?.organization && catalog.total != null && scope !== 'project';
-  const mediaFilter = allowedMedia?.join(',') ?? '';
+  const legacyPaging = accountLibrary ? null : catalog;
+  const paginated = open && !otherCanvases && (accountLibrary || (!projectOnly && catalog?.organization && catalog.total != null && scope !== 'project'));
+  const mediaFilter = format || allowedMedia?.join(',') || '';
   const localTotal = visibleItems.length;
   useEffect(() => {
     setRemote(null);
@@ -760,12 +784,16 @@ export function AssetLibraryModal({
     setFetching(true);
     const timer = window.setTimeout(() => {
       void fetchCatalog(project, {
-        start: Math.max(0, (page - 1) * pageSize - localTotal), size: pageSize,
-        q: assetQuery.trim(), media: mediaFilter, mine: scope === 'mine',
+        ...(accountLibrary ? { scope, page } : { start: Math.max(0, (page - 1) * pageSize - localTotal), mine: scope === 'mine' }),
+        size: pageSize, q: assetQuery.trim(), media: mediaFilter,
         ...(activeFolderKey ? { folder: activeFolderKey } : {}),
         ...(activeCategoryKey !== ALL_CATEGORY_KEY ? { category: activeCategoryKey } : {}),
       }).then(data => {
         if (!current) return;
+        if (accountLibrary) {
+          setCatalog(data);
+          if (!data?.can_manage) { setBulkMode(false); setBulkIds([]); }
+        }
         const last = Math.max(1, Math.ceil(((data?.total ?? 0) + localTotal) / pageSize));
         if (page > last) setPage(last);
         else setRemote(data);
@@ -773,7 +801,7 @@ export function AssetLibraryModal({
         .finally(() => { if (current) setFetching(false); });
     }, assetQuery ? 180 : 0);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [project, paginated, catalog, page, pageSize, assetQuery, mediaFilter, scope,
+  }, [project, paginated, legacyPaging, accountLibrary, revision, page, pageSize, assetQuery, mediaFilter, scope,
     activeFolderKey, activeCategoryKey, localTotal]);
 
   const visiblePending = useMemo(() => {
@@ -799,7 +827,7 @@ export function AssetLibraryModal({
 
   const selectionKey = useCallback(
     (entry: LibraryItem) =>
-      `${entry.media}:${entry.id ?? `url:${entry.url}`}`,
+      `${entry.media}:${entry.id ?? entry.url}:${entry.fileIndex ?? 0}`,
     [],
   );
 
@@ -834,6 +862,7 @@ export function AssetLibraryModal({
       return;
     }
     if (onConfirm) {
+      const target = readUrl();
       const byKey = new Map(selectedRefs.current);
       for (const entry of library) byKey.set(selectionKey(entry), entry);
       const selections: AssetLibrarySelection[] = [];
@@ -841,7 +870,7 @@ export function AssetLibraryModal({
         const entry = byKey.get(key);
         if (entry && entry.url) {
           try {
-            const ref = entry.raw.scope === 'org' ? await forProject(project, entry) : entry;
+            const ref = entry.raw.scope === 'org' || entry.raw.scope === 'personal' ? await forProject(project, entry) : entry;
             selections.push({ media: ref.media, url: ref.url, name: ref.name });
           } catch (err) {
             toast.error(String(err));
@@ -849,6 +878,7 @@ export function AssetLibraryModal({
           }
         }
       }
+      if (readUrl().project !== target.project || readUrl().canvas !== target.canvas) return;
       onConfirm(selections);
     }
     onClose();
@@ -865,7 +895,15 @@ export function AssetLibraryModal({
   const safePage = paginated ? page : Math.min(page, pageCount);
   const pageStart = (safePage - 1) * pageSize;
   const pagedItems = visibleItems.slice(pageStart, pageStart + pageSize);
-  if (paginated) pagedItems.push(...normalizeLibraryList(remote?.items).slice(0, pageSize - pagedItems.length));
+  // 按资产分页。一个旧条目可能含多张图，在分页后展开才不会截掉最后几张。
+  if (paginated) pagedItems.push(...normalizeLibraryList(remote?.items.slice(0, pageSize - pagedItems.length)));
+  const hasFilters = accountLibrary && (assetQuery || format || activeCategoryKey !== ALL_CATEGORY_KEY);
+  const clearFilters = () => {
+    setAssetQuery('');
+    setActiveCategoryKey(ALL_CATEGORY_KEY);
+    setFormat('');
+    setPage(1);
+  };
   const selectedCount = selectedKeys.length;
   // 配额按媒介算（selectionKey 前缀即 media），所以「选满禁选」也得按条目自己的
   // 媒介判断——文件夹里图片和视频是混着的。
@@ -882,8 +920,11 @@ export function AssetLibraryModal({
       label: t(category.labelKey),
     })),
   ];
+  const canImportEntry = (entry: LibraryItem) =>
+    (entry.raw.scope !== 'org' && entry.raw.scope !== 'personal') || canImportFromCatalog(catalog);
+  const needsPersonalCopy = scope === 'org' && catalog?.editable && !canImportFromCatalog(catalog);
   const voiceAction = (entry: LibraryItem) => {
-    if (!onSelectVoiceAsset || entry.media !== 'audio') return null;
+    if (!onSelectVoiceAsset || entry.media !== 'audio' || !canImportEntry(entry)) return null;
     const { id, name } = entry;
     // Shared preview URLs may omit the extension.
     const extension = entry.url.split(/[?#]/)[0]?.match(/\.([^./]+)$/)?.[1]
@@ -918,7 +959,7 @@ export function AssetLibraryModal({
     );
   };
 
-  const activeScopeLabel = activeFolder?.label ?? (catalog?.organization
+  const activeScopeLabel = accountLibrary ? t(scope === 'org' ? 'canvas.assetLibrary.org' : 'canvas.assetLibrary.personal') : activeFolder?.label ?? (catalog?.organization
     ? t(`canvas.assetLibrary.shared.${scope}`)
     : t('voiceDesign.projectAssets'));
 
@@ -931,20 +972,29 @@ export function AssetLibraryModal({
         aria-label={t('canvas.assetLibrary.title')}
         onClick={(event) => event.stopPropagation()}
         onDragOver={(event) => {
-          if (view !== 'assets') return;
+          if (view !== 'assets' || otherCanvases) return;
           event.preventDefault();
           setIsDragging(true);
         }}
         onDragLeave={(event) => {
           if (event.currentTarget === event.target) setIsDragging(false);
         }}
-        onDrop={view === 'assets' ? handleDrop : undefined}
+        onDrop={view === 'assets' && !otherCanvases ? handleDrop : undefined}
       >
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle>{t('canvas.assetLibrary.title')}</DialogTitle>
         </DialogHeader>
+        {accountLibrary && <LibraryScopes value={otherCanvases ? 'otherCanvases' : scope === 'org' ? 'org' : 'personal'}
+          organization={catalog?.organization} other={mode === 'manage'} onChange={next => {
+            setOtherCanvases(next === 'otherCanvases');
+            if (next !== 'otherCanvases') setScope(next);
+            clearFilters();
+            setBulkMode(false);
+            setBulkIds([]);
+            setLibraryError(null);
+          }} />}
         <div className="flex min-h-0 flex-1">
-          <aside className="ui-scrollbar flex w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border px-2 py-4 max-sm:w-14 sm:px-3 md:w-52">
+          {!accountLibrary && <aside className="ui-scrollbar flex w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border px-2 py-4 max-sm:w-14 sm:px-3 md:w-52">
             <button
               type="button"
               title={t('canvas.assetLibrary.allAssets')}
@@ -1028,9 +1078,11 @@ export function AssetLibraryModal({
                 />
               ))}
             </div>
-          </aside>
+          </aside>}
 
-          {view === 'recent' && showRecent && project ? (
+          {otherCanvases && project ? (
+            <div className="flex min-w-0 flex-1 flex-col"><OtherCanvasAssets project={project} onClose={onClose} /></div>
+          ) : view === 'recent' && showRecent && project ? (
             <VoiceDesignHistoryPanel
               key={project}
               project={project}
@@ -1050,10 +1102,15 @@ export function AssetLibraryModal({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h3 className="truncate font-heading text-sm font-medium">{activeScopeLabel}</h3>
-                    <p className="mt-1.5 text-xs text-muted-foreground">{t(scope === 'org' ? 'canvas.assetLibrary.shared.notice' : 'canvas.assetLibrary.subtitle')}</p>
+                    {(!accountLibrary || scope === 'org') && (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        {t(needsPersonalCopy ? 'canvas.assetLibrary.personalCopyHint'
+                          : scope === 'org' ? 'canvas.assetLibrary.shared.notice' : 'canvas.assetLibrary.subtitle')}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {scope !== 'org' && (
+                    {!accountLibrary && scope !== 'org' && (
                       <Button size="sm" variant="outline"
                         type="button"
                         onClick={() => void handleSyncFromMainline()}
@@ -1068,7 +1125,7 @@ export function AssetLibraryModal({
                         {t('canvas.assetLibrary.syncMainline')}
                       </Button>
                     )}
-                    {mode === 'manage' && (
+                    {mode === 'manage' && (!accountLibrary || remote?.can_manage) && (
                       <Button size="sm" variant="outline"
                         type="button"
                         onClick={() => {
@@ -1091,14 +1148,14 @@ export function AssetLibraryModal({
                         )}
                       </Button>
                     )}
-                    <Button size="sm" variant="outline"
+                    {!accountLibrary && <Button size="sm" variant="outline"
                       type="button"
                       onClick={() => setNewFolderOpen(true)}
                       disabled={!project || (scope === 'org' ? !catalog?.admin : scope !== 'project' || catalog?.editable === false)}
                     >
                       <FolderPlus className="size-3.5" />
                       {t('canvas.assetLibrary.newFolder')}
-                    </Button>
+                    </Button>}
                     <Button size="sm"
                       type="button"
                       onClick={openUpload}
@@ -1111,7 +1168,7 @@ export function AssetLibraryModal({
                     </Button>
                   </div>
                 </div>
-                {catalog?.organization && (
+                {!accountLibrary && catalog?.organization && (
                   <div className="flex shrink-0 gap-1 overflow-x-auto mt-3">
                     {(['all', 'project', 'org', 'mine'] as const).map(key => (
                       <button key={key} type="button" aria-pressed={scope === key}
@@ -1129,6 +1186,13 @@ export function AssetLibraryModal({
                   </div>
                 )}
                 <div className="mt-4 flex items-center gap-3">
+                  {accountLibrary && mode === 'manage' && (
+                    <select aria-label={t('canvas.assetLibrary.formats')} value={format} onChange={event => setFormat(event.target.value)}
+                      className="h-9 rounded-md border border-border bg-background px-2 text-xs">
+                      <option value="">{t('canvas.assetLibrary.formats')}</option>
+                      {['video', 'image', 'audio'].map(key => <option key={key} value={key}>{t(`canvas.assetLibrary.media.${key}`)}</option>)}
+                    </select>
+                  )}
                   <div className="relative min-w-0 flex-1">
                     <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -1150,6 +1214,11 @@ export function AssetLibraryModal({
                       </button>
                     )}
                   </div>
+                  {hasFilters && (
+                    <Button size="sm" variant="ghost" onClick={clearFilters}>
+                      {t('canvas.assetLibrary.clearFilters')}
+                    </Button>
+                  )}
                   {(isLoadingLibrary || fetching) && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-text-muted" />
                   )}
@@ -1238,6 +1307,12 @@ export function AssetLibraryModal({
                           </>
                         )}
                       </div>
+                      {p.status === 'failed' && accountLibrary && (
+                        <Button size="xs" className="absolute bottom-2 left-2" onClick={() => {
+                          setPendingUploads(rows => rows.map(row => row.id === p.id ? { ...row, status: 'uploading' } : row));
+                          void uploadOne(p);
+                        }}>{t('common.retry')}</Button>
+                      )}
                       {p.status === 'failed' && (
                         <button
                           type="button"
@@ -1262,8 +1337,9 @@ export function AssetLibraryModal({
                     const selected = pickMode
                       ? isSelected(key)
                       : Boolean(bulkEligible && entry.id && bulkIds.includes(entry.id));
+                    const blocked = pickMode && !canImportEntry(entry);
                     const disabledPick =
-                      pickMode && !selected && selectedCountOf(entry.media) >= maxSelectable;
+                      pickMode && !selected && (blocked || selectedCountOf(entry.media) >= maxSelectable);
                     const openDetails = () => setPreviewEntry(entry);
                     const activateCard = () => {
                       if (pickMode) {
@@ -1274,7 +1350,7 @@ export function AssetLibraryModal({
                     };
                     return (
                       <div
-                        key={entry.id ?? `idx-${idx}`}
+                        key={entry.id ? key : `idx-${idx}`}
                         className={`group relative aspect-square ${ASSET_LIBRARY_CARD_CLASS} ${
                           selected
                             ? bulkMode
@@ -1306,6 +1382,7 @@ export function AssetLibraryModal({
                                       ? 'canvas.assetLibrary.deselect'
                                       : 'canvas.assetLibrary.markForDelete',
                                   )
+                                : blocked ? undefined
                                 : disabledPick
                                   ? t('canvas.assetLibrary.maxSelectable', {
                                       count: maxSelectable,
@@ -1383,7 +1460,7 @@ export function AssetLibraryModal({
                           {t(
                             assetQuery
                               ? 'canvas.assetLibrary.emptySearchTitle'
-                              : activeCategoryKey === ALL_CATEGORY_KEY
+                              : !format && activeCategoryKey === ALL_CATEGORY_KEY
                                 ? 'canvas.assetLibrary.emptyAllTitle'
                                 : 'canvas.assetLibrary.emptyCategoryTitle',
                           )}
@@ -1392,13 +1469,13 @@ export function AssetLibraryModal({
                           {t(
                             assetQuery
                               ? 'canvas.assetLibrary.emptySearchHint'
-                              : activeCategoryKey === ALL_CATEGORY_KEY
+                              : !format && activeCategoryKey === ALL_CATEGORY_KEY
                                 ? scope === 'org' && !projectUploadsOnly ? 'canvas.assetLibrary.shared.uploadOrg' : 'canvas.assetLibrary.emptyAllHint'
                                 : 'canvas.assetLibrary.emptyCategoryHint',
                           )}
                         </p>
                       </div>
-                      {assetQuery && (
+                      {!accountLibrary && assetQuery && (
                         <Button size="sm" variant="outline" onClick={() => setAssetQuery('')}>
                           {t('canvas.assetLibrary.clearSearch')}
                         </Button>
@@ -1468,10 +1545,18 @@ export function AssetLibraryModal({
         <AssetLibraryPreviewDialog
           entry={previewEntry}
           extraAction={voiceAction(previewEntry)}
-          onRename={previewEntry.raw.scope === 'org' && canManage(previewEntry)
-            ? () => { setRenameOrg(previewEntry); setPreviewEntry(null); } : undefined}
-          onShare={catalog?.organization && previewEntry.id && (previewEntry.raw.scope === 'org'
-            ? catalog.editable : previewEntry.raw.can_publish === true) ? async () => {
+          onCategory={accountLibrary && canManage(previewEntry) ? async category => {
+            if (!project || !previewEntry.id) return;
+            try {
+              await updateLibraryAsset(project, previewEntry.id, { category });
+              setPreviewEntry({ ...previewEntry, category });
+              await refreshLibrary();
+            } catch (err) { toast.error(String(err)); }
+          } : undefined}
+          onRename={(accountLibrary || previewEntry.raw.scope === 'org') && canManage(previewEntry)
+            ? () => { setRenameEntry(previewEntry); setPreviewEntry(null); } : undefined}
+          onShare={!accountLibrary && catalog?.organization && previewEntry.id && (previewEntry.raw.scope === 'org'
+            ? canImportEntry(previewEntry) : previewEntry.raw.can_publish === true) ? async () => {
             if (!project || !previewEntry.id) return;
             const shared = previewEntry.raw.scope === 'org';
             if (!shared && !await confirmDialog({
@@ -1494,12 +1579,15 @@ export function AssetLibraryModal({
           onClose={() => setPreviewEntry(null)}
           onDownload={() => void handleDownloadEntry(previewEntry)}
           onSend={
-            onSendItemToCanvas
+            onSendItemToCanvas && canImportEntry(previewEntry)
               ? async () => {
                   if (!project) return;
                   try {
-                    onSendItemToCanvas(previewEntry.raw.scope === 'org'
-                      ? await forProject(project, previewEntry) : previewEntry);
+                    const target = readUrl();
+                    const entry = previewEntry.raw.scope === 'org' || previewEntry.raw.scope === 'personal'
+                      ? await forProject(project, previewEntry) : previewEntry;
+                    if (target.canvas !== readUrl().canvas || target.project !== readUrl().project) return;
+                    onSendItemToCanvas(entry);
                   } catch (err) {
                     toast.error(String(err));
                     return;
@@ -1534,31 +1622,34 @@ export function AssetLibraryModal({
       />
 
       <AssetLibraryNewFolderDialog
-        open={!!renameOrg}
+        open={!!renameEntry}
         mode="rename"
         maxLength={60}
-        initialName={renameOrg?.name}
+        initialName={renameEntry?.name}
         title={t('canvas.assetLibrary.rename')}
         fieldLabel={t('canvas.assetLibrary.shared.name')}
-        onClose={() => setRenameOrg(null)}
+        onClose={() => setRenameEntry(null)}
         onSubmit={async name => {
-          if (!project || !renameOrg?.id) return;
-          await renameOrgAsset(project, renameOrg.id, name);
+          if (!project || !renameEntry?.id) return;
+          await updateLibraryAsset(project, renameEntry.id, { name });
+          setRenameEntry(null);
           await refreshLibrary();
         }}
       />
       <AssetLibraryUploadDialog
+        destination={accountLibrary ? (scope === 'org' ? 'org' : 'personal') : undefined}
         organization={!restrictUploads && catalog?.organization}
         orgOnly={!restrictUploads && (catalog?.editable === false || scope === 'org')}
         orgFolder={scope === 'org' ? catalog?.folders?.find(f => f.id === activeFolderKey)?.id : undefined}
         open={uploadOpen}
+        initialFiles={droppedFiles}
         folders={uploadableFolders}
         defaultFolderKey={activeFolder?.uploadable ? activeFolder.key : null}
         categories={categories}
         allowedMedia={allowedMedia}
         onCreateFolder={handleCreateFolder}
         onSubmit={startUploads}
-        onClose={() => setUploadOpen(false)}
+        onClose={() => { setUploadOpen(false); setDroppedFiles(undefined); }}
       />
 
       <AssetLibraryNewFolderDialog
